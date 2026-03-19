@@ -42,6 +42,20 @@ class SettingsBinding:
     allowed_values: tuple[Any, ...] | None = None
 
 
+class ProfileSwitchConfig(GObject.Object):
+
+    profile_1 = GObject.Property(type=str, default="")
+    profile_2 = GObject.Property(type=str, default="")
+    profile_3 = GObject.Property(type=str, default="")
+    profile_4 = GObject.Property(type=str, default="")
+    profile_5 = GObject.Property(type=str, default="")
+    profile_6 = GObject.Property(type=str, default="")
+    profile_7 = GObject.Property(type=str, default="")
+    profile_8 = GObject.Property(type=str, default="")
+    profile_9 = GObject.Property(type=str, default="")
+    profile_10 = GObject.Property(type=str, default="")
+
+
 class RootConfig(GObject.Object):
     SETTINGS_SCHEMA_ID = APP_ID
     MIGRATION_KEY = "key-mapping-config-migrated"
@@ -72,13 +86,19 @@ class RootConfig(GObject.Object):
         ),
         SettingsBinding("mouse_hover", "default-handler-mouse-hover", "b"),
     )
+    PROFILE_SWITCH_SETTINGS = tuple(
+        SettingsBinding(f"profile_{slot}", f"profile-switch-{slot}", "s")
+        for slot in range(1, 11)
+    )
     SETTINGS_GROUPS = (
         ("cage", CAGE_SETTINGS),
         ("default_handler", DEFAULT_HANDLER_SETTINGS),
+        ("profile_switch", PROFILE_SWITCH_SETTINGS),
     )
     
     cage = GObject.Property(type=object)
     default_handler = GObject.Property(type=object)
+    profile_switch = GObject.Property(type=object)
     
     def __init__(
         self,
@@ -91,6 +111,7 @@ class RootConfig(GObject.Object):
         self._legacy_file_manager = legacy_file_manager
         self.cage = CageConfig()
         self.default_handler = DefaultHandlerConfig()
+        self.profile_switch = ProfileSwitchConfig()
         self.load_from_settings()
 
         if migrate_legacy:
