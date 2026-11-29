@@ -7,11 +7,12 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from collections.abc import Coroutine, Iterable
 from enum import IntEnum
 from gettext import gettext as _
-from typing import Any, TypedDict, TypeGuard
+from typing import Any, TypedDict, TypeGuard, cast
 from dataclasses import dataclass
 
 import aiofiles
@@ -19,6 +20,7 @@ import httpx
 import yaml
 from gi.repository import GLib, GObject
 
+from waydroid_helper.builtin_extensions import local_file, merge_catalog
 from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.abx_reader import AbxReader
 from waydroid_helper.util.arch import host
@@ -180,10 +182,13 @@ class PackageManager(GObject.Object):
 
     async def update_extension_json(self):
         extensions = await self.fetch_extension_json()
-        self.extensions_json = extensions
-        logger.info("extension json has been updated")
         if extensions:
+            self.extensions_json = merge_catalog(extensions)
+            logger.info("extension json has been updated")
             self._task.create_task(self.save_extension_json())
+        elif not self.extensions_json:
+            # Keep the bundled catalog visible even when the remote is offline.
+            self.extensions_json = merge_catalog([])
 
     def is_installed(self, name: str, version: str):
         package: PackageInfo | None = self.installed_packages.get(name)
@@ -197,7 +202,7 @@ class PackageManager(GObject.Object):
             await self.update_extension_json()
         else:
             async with aiofiles.open(json_path, "r") as f:
-                self.extensions_json = json.loads(await f.read())
+                self.extensions_json = merge_catalog(json.loads(await f.read()))
         self.grab_meta()
         await self.load_installed()
         self.state = ExtensionManagerState.READY
@@ -436,7 +441,13 @@ class PackageManager(GObject.Object):
             for file in package_info["files"]:
                 url = f'{self.remote}{package_info["path"]}/{file}'
                 dest = f'{self.cache_dir}/extensions/{package_info["name"]}/{file}'
-                tasks.append(self.download_file(client, url, dest))
+                bundled = local_file(cast(dict[str, Any], package_info), file)
+                if bundled is None:
+                    tasks.append(self.download_file(client, url, dest))
+                else:
+                    # Bundled extensions carry their package script/props here.
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    shutil.copyfile(bundled, dest)
 
             # Determine source and checksum lists, preferring SHA-256 over MD5
             if f"source_{self.arch}" in package_info.keys():
@@ -519,6 +530,8 @@ class PackageManager(GObject.Object):
             "13": "33",  # Android 13
             "14": "34",  # Android 14
             "15": "35",  # Android 15
+            "16": "36",  # Android 16
+            "17": "37",  # Android 17
         }
 
         # 精确匹配

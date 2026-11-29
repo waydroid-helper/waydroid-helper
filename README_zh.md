@@ -16,6 +16,7 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
   - [Magisk](https://github.com/HuskyDG/magisk-files/)
   - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
   - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
+  - [Teto](https://github.com/denialwm/teto) (适用于 Android 17 的开源 ARM64 转译)
   - [OpenGapps](https://sourceforge.net/projects/opengapps/)
   - [MindTheGapps](https://github.com/MindTheGapps)
   - [MicroG](https://microg.org/)

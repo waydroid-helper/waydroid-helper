@@ -65,6 +65,12 @@ install_subdir(
     install_dir: get_option('datadir') / meson.project_name() / 'data',
 )
 
+# Built-in extensions (currently Teto) and their catalog fragment
+install_subdir(
+    'extensions',
+    install_dir: get_option('datadir') / meson.project_name() / 'data',
+)
+
 compile_schemas = find_program('glib-compile-schemas', required: false, disabler: true)
 test(
     'Validate schema file',

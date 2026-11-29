@@ -1,0 +1,24 @@
+name=teto
+version=917021cf3ecd-android17-15885347
+description="Open-source ARM64-to-x86_64 translation based on Berberis"
+provides=("arm_translaton")
+conflicts=("arm_translaton")
+android_version=17
+arch=("x86_64")
+
+package() {
+    # The release is a .tar.zst whose top directory mirrors the system partition.
+    local archive="$startdir/${name}-${version}-x86_64.tar.zst"
+    local extracted="$startdir/${name}-${version}-x86_64"
+
+    mkdir -p "$pkgdir/system"
+
+    if tar --zstd -tf "$archive" >/dev/null 2>&1; then
+        tar --zstd -xf "$archive" -C "$startdir"
+    else
+        # GNU tar without zstd support (or older distributions).
+        zstd -dc "$archive" | tar -xf - -C "$startdir"
+    fi
+
+    cp -a "$extracted/system/." "$pkgdir/system/"
+}

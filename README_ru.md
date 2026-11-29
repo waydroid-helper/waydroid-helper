@@ -16,6 +16,7 @@ Waydroid Helper - это графическое приложение, напис
   - [Magisk](https://github.com/HuskyDG/magisk-files/)
   - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
   - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
+  - [Teto](https://github.com/denialwm/teto) (open-source ARM64 translation for Android 17)
   - [OpenGapps](https://sourceforge.net/projects/opengapps/)
   - [MindTheGapps](https://github.com/MindTheGapps)
   - [MicroG](https://microg.org/)

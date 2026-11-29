@@ -1,0 +1,39 @@
+[
+  {
+    "name": "ARM translation",
+    "description": "Run ARM/ARM64 Android apps on x86_64 hosts",
+    "path": "arm_translation",
+    "list": [
+      {
+        "name": "teto",
+        "description": "Open-source ARM64-to-x86_64 translation based on Berberis",
+        "path": "teto",
+        "list": [
+          {
+            "path": "teto-android17",
+            "list": [
+              {
+                "name": "teto",
+                "description": "Open-source ARM64-to-x86_64 translation based on Berberis. Built for Android 17 (AOSP build CP2A.260605.016).",
+                "version": "917021cf3ecd-android17-15885347",
+                "path": "teto-917021cf3ecd-android17-15885347",
+                "local_path": "arm_translation/teto",
+                "android_version": "17",
+                "arch": ["x86_64"],
+                "files": ["prop.json", "EXTENSION"],
+                "provides": ["arm_translaton"],
+                "conflicts": ["arm_translaton"],
+                "source_x86_64": [
+                  "teto-917021cf3ecd-android17-15885347-x86_64.tar.zst::https://github.com/denialwm/droidloom/releases/download/packages/teto-917021cf3ecd-android17-15885347-x86_64.tar.zst"
+                ],
+                "sha256sums_x86_64": [
+                  "eb2610acc8cab63ca20d00f11d2a88d20c57507453af12a273fdaecba6a34428"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

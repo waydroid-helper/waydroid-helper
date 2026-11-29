@@ -46,6 +46,7 @@ waydroid_helper_sources = [
     'main.py',
     'window.py',
     'waydroid.py',
+    'builtin_extensions.py',
     'general_page.py',
     'instance_detail_page.py',
     'gsf_retriever.py',
