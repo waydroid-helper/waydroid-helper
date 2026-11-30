@@ -4,6 +4,24 @@
 
 Waydroid Helper is a graphical user interface application written in Python using PyGObject. It provides a user-friendly way to configure Waydroid and install extensions, including Magisk and ARM translation.
 
+## Features
+
+- Configure Waydroid settings
+- **Key Mapper**: Keyboard and mouse mapping for Android apps and games
+  - Multiple control widgets (buttons, directional pad, aim controls, macros)
+  - Customizable key bindings and layouts
+  - Support for complex gaming scenarios (FPS, MOBA)
+  - See the [Key Mapping Guide](docs/KEY_MAPPING.md) for detailed instructions
+- Install extensions for Waydroid
+  - [Magisk](https://github.com/topjohnwu/Magisk)
+  - ~~[Magisk](https://github.com/HuskyDG/magisk-files/)~~
+  - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
+  - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
+  - [OpenGapps](https://sourceforge.net/projects/opengapps/)
+  - [MindTheGapps](https://github.com/MindTheGapps)
+  - [MicroG](https://microg.org/)
+  - [SmartDock](https://github.com/axel358/smartdock)
+
 ## Installation
 
 [Install from Open Build Service](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)
@@ -28,24 +46,6 @@ pip install meson -r requirements.txt
 meson setup --prefix /usr build
 sudo ninja -C build install
 ```
-
-## Features
-
-- Configure Waydroid settings
-- **Key Mapper**: Keyboard and mouse mapping for Android apps and games
-  - Multiple control widgets (buttons, directional pad, aim controls, macros)
-  - Customizable key bindings and layouts
-  - Support for complex gaming scenarios (FPS, MOBA)
-  - See the [Key Mapping Guide](docs/KEY_MAPPING.md) for detailed instructions
-- Install extensions for Waydroid
-  - [Magisk](https://github.com/topjohnwu/Magisk)
-  - ~~[Magisk](https://github.com/HuskyDG/magisk-files/)~~
-  - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
-  - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
-  - [OpenGapps](https://sourceforge.net/projects/opengapps/)
-  - [MindTheGapps](https://github.com/MindTheGapps)
-  - [MicroG](https://microg.org/)
-  - [SmartDock](https://github.com/axel358/smartdock)
 
 ## Screenshots
 

@@ -4,6 +4,23 @@
 
 Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面应用程序。它提供了一种用户友好的方式来配置 Waydroid 并安装扩展，包括 Magisk 和 ARM 兼容层。
 
+## 功能特性
+
+- 配置 Waydroid 设置
+- **按键映射系统**：为 Android 应用和游戏提供键盘和鼠标映射
+  - 多种控制组件（按钮、方向键盘、瞄准控制、宏）
+  - 可自定义的按键绑定和布局
+  - 支持复杂的游戏场景（FPS、MOBA）
+  - 查看[按键映射指南](docs/KEY_MAPPING_zh.md)获取详细说明
+- 为 Waydroid 安装扩展
+  - [Magisk](https://github.com/HuskyDG/magisk-files/)
+  - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
+  - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
+  - [OpenGapps](https://sourceforge.net/projects/opengapps/)
+  - [MindTheGapps](https://github.com/MindTheGapps)
+  - [MicroG](https://microg.org/)
+  - [SmartDock](https://github.com/axel358/smartdock)
+
 ## 安装
 
 [从 Open Build Service 安装](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)
@@ -29,23 +46,6 @@ pip install meson -r requirements.txt
 meson setup --prefix /usr build
 sudo ninja -C build install
 ```
-
-## 功能特性
-
-- 配置 Waydroid 设置
-- **按键映射系统**：为 Android 应用和游戏提供键盘和鼠标映射
-  - 多种控制组件（按钮、方向键盘、瞄准控制、宏）
-  - 可自定义的按键绑定和布局
-  - 支持复杂的游戏场景（FPS、MOBA）
-  - 查看[按键映射指南](docs/KEY_MAPPING_zh.md)获取详细说明
-- 为 Waydroid 安装扩展
-  - [Magisk](https://github.com/HuskyDG/magisk-files/)
-  - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
-  - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
-  - [OpenGapps](https://sourceforge.net/projects/opengapps/)
-  - [MindTheGapps](https://github.com/MindTheGapps)
-  - [MicroG](https://microg.org/)
-  - [SmartDock](https://github.com/axel358/smartdock)
 
 ## 截图
 
