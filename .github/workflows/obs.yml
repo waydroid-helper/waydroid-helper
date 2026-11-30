@@ -49,7 +49,7 @@ jobs:
           printf '[general]\napiurl = https://api.opensuse.org\n[https://api.opensuse.org]\nuser = %s\npass = %s\n' \
             "$OBS_USER" "$OBS_PASS" > "$config"
           unset OBS_PASS
-          obs() { osc -c "$config" "$@"; }
+          obs() { osc --config "$config" "$@"; }
           obs checkout "$OBS_PROJECT" "$OBS_PACKAGE"
           cd "$OBS_PROJECT/$OBS_PACKAGE"
 

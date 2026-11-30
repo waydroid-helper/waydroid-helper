@@ -27,6 +27,8 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
 
 每次推送到 `main`，openSUSE Build Service 都会为 openSUSE Tumbleweed、Fedora、Mageia、Debian、Ubuntu、Raspbian 和 Arch Linux 构建原生软件包。选择自己的发行版和版本，添加仓库后即可通过系统包管理器更新。 [安装说明](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper) · [软件仓库目录](https://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/)
 
+在较早的 Debian、Ubuntu 和 Raspbian 版本上，请先启用 Waydroid 本体的软件源。Debian 13 也可以使用 backports。 [Waydroid 安装说明](https://docs.waydro.id/usage/install-on-desktops)
+
 在 Tumbleweed 上，Waydroid 本体可从 [Emulators:Waydroid 仓库](https://build.opensuse.org/project/show/Emulators:Waydroid) 安装。
 
 ### Arch

@@ -28,6 +28,8 @@ Waydroid Helper is a graphical user interface application written in Python usin
 
 Every push to `main` triggers native builds on the openSUSE Build Service for openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian and Arch Linux. Select your distribution and release to add the repository and receive updates with your package manager. [Installation instructions](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper) · [Repository index](https://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/)
 
+On older Debian, Ubuntu and Raspbian releases, enable the Waydroid runtime repository (or Debian backports on Debian 13) before installing the helper. [Waydroid installation guide](https://docs.waydro.id/usage/install-on-desktops)
+
 On Tumbleweed, install Waydroid itself from the [Emulators:Waydroid repository](https://build.opensuse.org/project/show/Emulators:Waydroid).
 
 ### Arch
