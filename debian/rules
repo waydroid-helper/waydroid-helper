@@ -6,4 +6,8 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 	dh $@
 
 override_dh_auto_configure:
-	dh_auto_configure -- --prefix=/usr
+	# Some minimal Debian and Raspbian builders do not ship systemd.pc. Give
+	# Meson both fallback paths so the system and user units are always packaged.
+	dh_auto_configure -- --prefix=/usr \
+		-Dsystemd-system-unit-dir=/usr/lib/systemd/system \
+		-Dsystemd-user-unit-dir=/usr/lib/systemd/user
