@@ -4,6 +4,10 @@
 
 Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面应用程序。它提供了一种用户友好的方式来配置 Waydroid 并安装扩展，包括 Magisk 和 ARM 兼容层。
 
+## 安装
+
+[从 Open Build Service 安装](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)
+
 ## 功能特性
 
 - 配置 Waydroid 设置
@@ -21,80 +25,7 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
   - [MicroG](https://microg.org/)
   - [SmartDock](https://github.com/axel358/smartdock)
 
-## 安装
-
-### 安装 GitHub main 的持续构建版本
-
-每次推送到 `main`，openSUSE Build Service 都会为 openSUSE Tumbleweed、Fedora、Mageia、Debian、Ubuntu、Raspbian 和 Arch Linux 构建原生软件包。选择自己的发行版和版本，添加仓库后即可通过系统包管理器更新。 [安装说明](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper) · [软件仓库目录](https://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/)
-
-在较早的 Debian、Ubuntu 和 Raspbian 版本上，请先启用 Waydroid 本体的软件源。Debian 13 也可以使用 backports。 [Waydroid 安装说明](https://docs.waydro.id/usage/install-on-desktops)
-
-在 Tumbleweed 上，Waydroid 本体可从 [Emulators:Waydroid 仓库](https://build.opensuse.org/project/show/Emulators:Waydroid) 安装。
-
-### Arch
-
-对于 Arch 用户，Waydroid Helper 在 AUR 中可用：
-```
-yay -S waydroid-helper
-```
-
-### Debian
-
-##### 对于 **Debian Unstable** 运行以下命令：
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_Unstable/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_Unstable/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-##### 对于 **Debian Testing** 运行以下命令
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_Testing/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_Testing/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-##### 对于 **Debian 12** 运行以下命令：
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_12/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_12/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-##### 对于 **Debian 13** 运行以下命令：
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_13/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_13/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-### Fedora
-
-```
-sudo dnf copr enable cuteneko/waydroid-helper
-sudo dnf install waydroid-helper
-```
-
-### Ubuntu
-
-```
-sudo add-apt-repository ppa:ichigo666/ppa
-echo -e "Package: python3-pywayland\nPin: origin \"ppa.launchpadcontent.net\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-ichigo666-ppa.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
+## 其他安装方式
 
 ### 从发布版本安装
 1. 前往[发布页面](https://github.com/waydroid-helper/waydroid-helper/releases)

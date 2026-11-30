@@ -4,6 +4,10 @@
 
 Waydroid Helper is a graphical user interface application written in Python using PyGObject. It provides a user-friendly way to configure Waydroid and install extensions, including Magisk and ARM translation.
 
+## Installation
+
+[Install from Open Build Service](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)
+
 ## Features
 
 - Configure Waydroid settings
@@ -22,80 +26,7 @@ Waydroid Helper is a graphical user interface application written in Python usin
   - [MicroG](https://microg.org/)
   - [SmartDock](https://github.com/axel358/smartdock)
 
-## Installation
-
-### Packages from GitHub main
-
-Every push to `main` triggers native builds on the openSUSE Build Service for openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian and Arch Linux. Select your distribution and release to add the repository and receive updates with your package manager. [Installation instructions](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper) · [Repository index](https://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/)
-
-On older Debian, Ubuntu and Raspbian releases, enable the Waydroid runtime repository (or Debian backports on Debian 13) before installing the helper. [Waydroid installation guide](https://docs.waydro.id/usage/install-on-desktops)
-
-On Tumbleweed, install Waydroid itself from the [Emulators:Waydroid repository](https://build.opensuse.org/project/show/Emulators:Waydroid).
-
-### Arch
-
-For Arch users, Waydroid Helper is available in the AUR:
-```
-yay -S waydroid-helper
-```
-
-### Debian
-
-##### For **Debian Unstable** run the following:
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_Unstable/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_Unstable/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-##### For **Debian Testing** run the following
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_Testing/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_Testing/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-##### For **Debian 12** run the following:
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_12/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_12/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-##### For **Debian 13** run the following:
-
-```
-echo 'deb http://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/Debian_13/ /' | sudo tee /etc/apt/sources.list.d/home:CuteNeko:waydroid-helper.list
-curl -fsSL https://download.opensuse.org/repositories/home:CuteNeko:waydroid-helper/Debian_13/Release.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/home_CuteNeko_waydroid-helper.gpg > /dev/null
-echo -e "Package: python3-pywayland\nPin: origin \"download.opensuse.org\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-pywayland.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
-
-### Fedora
-
-```
-sudo dnf copr enable cuteneko/waydroid-helper
-sudo dnf install waydroid-helper
-```
-
-### Ubuntu
-
-```
-sudo add-apt-repository ppa:ichigo666/ppa
-echo -e "Package: python3-pywayland\nPin: origin \"ppa.launchpadcontent.net\"\nPin-Priority: 1001" | sudo tee /etc/apt/preferences.d/99-ichigo666-ppa.pref
-sudo apt update
-sudo apt install waydroid-helper
-```
+## Other installation methods
 
 ### Installing from Releases
 1. Go to the [releases](https://github.com/waydroid-helper/waydroid-helper/releases) page
