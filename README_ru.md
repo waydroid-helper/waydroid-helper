@@ -10,25 +10,6 @@ Waydroid Helper - это графическое приложение, напис
 
 Поддерживаются openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian и Arch Linux.
 
-## Особенности
-
-- Настройка параметров Waydroid
-- **Привязка клавиш**: Использование клавиатуры и мыши для приложений и игр на Android
-  - Множество виджетов управления (кнопки, панель управления направлением, элементы управления прицеливанием, макросы)
-  - Настраиваемые привязки клавиш и их расположение
-  - Поддержка сложных игровых сценариев (FPS, MOBA)
-  - Подробные инструкции см. в [Руководстве по привязке клавиш](docs/KEY_MAPPING.md)
-- Установите расширения для Waydroid
-  - [Magisk](https://github.com/HuskyDG/magisk-files/)
-  - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
-  - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
-  - [OpenGapps](https://sourceforge.net/projects/opengapps/)
-  - [MindTheGapps](https://github.com/MindTheGapps)
-  - [MicroG](https://microg.org/)
-  - [SmartDock](https://github.com/axel358/smartdock)
-
-## Другие способы установки
-
 ### Установка Релизных сборок
 
 1. Перейдите на страницу [releases](https://github.com/waydroid-helper/waydroid-helper/releases)
@@ -48,6 +29,23 @@ pip install meson -r requirements.txt
 meson setup --prefix /usr build
 sudo ninja -C build install
 ```
+
+## Особенности
+
+- Настройка параметров Waydroid
+- **Привязка клавиш**: Использование клавиатуры и мыши для приложений и игр на Android
+  - Множество виджетов управления (кнопки, панель управления направлением, элементы управления прицеливанием, макросы)
+  - Настраиваемые привязки клавиш и их расположение
+  - Поддержка сложных игровых сценариев (FPS, MOBA)
+  - Подробные инструкции см. в [Руководстве по привязке клавиш](docs/KEY_MAPPING.md)
+- Установите расширения для Waydroid
+  - [Magisk](https://github.com/HuskyDG/magisk-files/)
+  - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
+  - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
+  - [OpenGapps](https://sourceforge.net/projects/opengapps/)
+  - [MindTheGapps](https://github.com/MindTheGapps)
+  - [MicroG](https://microg.org/)
+  - [SmartDock](https://github.com/axel358/smartdock)
 
 ## Скриншоты
 
