@@ -73,4 +73,6 @@ jobs:
           if [[ -n $(obs status) ]]; then
             obs commit -m "GitHub main $GITHUB_SHA (run $GITHUB_RUN_NUMBER)"
           fi
-          obs results --watch --fail-on-error "$OBS_PROJECT" "$OBS_PACKAGE"
+          obs api "/source/$OBS_PROJECT/$OBS_PACKAGE" > "$RUNNER_TEMP/obs-revision.xml"
+          python3 "$GITHUB_WORKSPACE/packaging/obs/wait.py" "$OBS_PROJECT" "$OBS_PACKAGE" \
+            "$RUNNER_TEMP/obs-revision.xml" "${new_dsc[0]}"
