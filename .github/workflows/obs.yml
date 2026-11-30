@@ -1,86 +1,73 @@
-name: OBS Debian Auto Upload
+name: Publish main to the Open Build Service
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Each push owns the OBS package until its builds finish. Queuing prevents a
+# second push from replacing a revision that OBS has not built yet.
+concurrency:
+  group: waydroid-helper-obs-main
+  queue: max
 
 jobs:
-  build-and-upload:
-    runs-on: ubuntu-22.04
-
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Install build dependencies
+      - name: Install source packaging tools
         run: |
-          sudo apt update
-          sudo apt install -y devscripts build-essential dh-make fakeroot git osc
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dpkg-dev osc
 
-      - name: Configure OSC
+      - name: Prepare DEB, RPM and Arch sources from the pushed commit
+        run: packaging/obs/prepare.sh "$RUNNER_TEMP/sources" "$GITHUB_RUN_NUMBER"
+
+      - name: Commit all recipes to OBS and watch the native builds
         env:
-          OSC_USER: ${{ secrets.OBS_USER }}
-          OSC_PASS: ${{ secrets.OBS_PASS }}
-        run: |
-          mkdir -p ~/.config/osc
-          cat > ~/.config/osc/oscrc << EOF
-          [general]
-          apiurl = https://api.opensuse.org
-          
-          [https://api.opensuse.org]
-          user = $OSC_USER
-          pass = $OSC_PASS
-          EOF
-
-      - name: Set version with git hash
-        id: version
-        run: |
-          BASE_VERSION=$(dpkg-parsechangelog --show-field Version | cut -d- -f1)
-          TIMESTAMP=$(date +%Y%m%d%H%M)
-          FULL_VERSION="${BASE_VERSION}-0~${TIMESTAMP}"
-          echo "FULL_VERSION=$FULL_VERSION" >> $GITHUB_ENV
-          echo "Using version: $FULL_VERSION"
-
-      - name: Update debian/changelog
-        env:
-          DEBEMAIL: "ayasa0520@gmail.com"
-          DEBFULLNAME: "rikka"
-        run: |
-          dch -b --newversion "$FULL_VERSION" "Automated build from GitHub Actions"
-
-      - name: Build source package
-        run: |
-          dpkg-source -b .
-
-      - name: Upload to OBS
-        env:
+          OBS_USER: ${{ secrets.OBS_USER }}
+          OBS_PASS: ${{ secrets.OBS_PASS }}
           OBS_PROJECT: ${{ secrets.OBS_PROJECT }}
           OBS_PACKAGE: ${{ secrets.OBS_PACKAGE }}
+        shell: bash
         run: |
-          # 记录当前工作目录
-          WORK_DIR=$(pwd)
-          echo "Current directory: $WORK_DIR"
-          
-          # 列出生成的源码包文件
-          echo "Generated source package files:"
-          ls -la ../*.dsc ../*.tar.* || echo "Files not in parent directory"
-          ls -la *.dsc *.tar.* 2>/dev/null || echo "Files not in current directory"
-          
-          # Checkout OBS 项目
-          osc co "$OBS_PROJECT" "$OBS_PACKAGE"
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          umask 077
+          config=$(mktemp)
+          trap 'rm -f "$config"' EXIT
+          printf '[general]\napiurl = https://api.opensuse.org\n[https://api.opensuse.org]\nuser = %s\npass = %s\n' \
+            "$OBS_USER" "$OBS_PASS" > "$config"
+          unset OBS_PASS
+          obs() { osc -c "$config" "$@"; }
+          obs checkout "$OBS_PROJECT" "$OBS_PACKAGE"
           cd "$OBS_PROJECT/$OBS_PACKAGE"
 
-          osc rm *.dsc *.tar.* 2>/dev/null || true
-          
-          # 从工作目录复制文件（注意路径调整）
-          cp "$WORK_DIR"/../*.dsc . 2>/dev/null || cp "$WORK_DIR"/*.dsc .
-          cp "$WORK_DIR"/../*.tar.* . 2>/dev/null || cp "$WORK_DIR"/*.tar.* .
-          
-          # 验证文件是否复制成功
-          echo "Files in OBS package directory:"
-          ls -la
-          
-          # 添加并提交
-          osc addremove
-          osc commit -m "Auto-update $FULL_VERSION from GitHub Actions"
+          # Replace only archives owned by this publisher. A manual rerun of an
+          # earlier push must never roll a newer repository snapshot back.
+          shopt -s nullglob
+          new_dsc=("$RUNNER_TEMP"/sources/*.dsc)
+          new_version=$(sed -n 's/^Version: //p' "${new_dsc[0]}")
+          for dsc in waydroid-helper_*.dsc; do
+            old_version=$(sed -n 's/^Version: //p' "$dsc")
+            if dpkg --compare-versions "$old_version" gt "$new_version"; then
+              echo "OBS already has $old_version, newer than $new_version."
+              exit 0
+            fi
+          done
+          for file in waydroid-helper_*.dsc waydroid-helper_*.tar.*; do
+            if [[ ! -e "$RUNNER_TEMP/sources/$file" ]]; then obs remove "$file"; fi
+          done
+          cp "$RUNNER_TEMP"/sources/* .
+          obs addremove
+          if [[ -n $(obs status) ]]; then
+            obs commit -m "GitHub main $GITHUB_SHA (run $GITHUB_RUN_NUMBER)"
+          fi
+          obs results --watch --fail-on-error "$OBS_PROJECT" "$OBS_PACKAGE"

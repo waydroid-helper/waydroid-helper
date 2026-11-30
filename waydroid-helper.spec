@@ -7,42 +7,43 @@ License:        GPLv3+
 URL:            https://github.com/waydroid-helper/waydroid-helper
 Source:        {{{ git_dir_pack }}}
 
-%if 0%{?suse_version}
-BuildRequires:  ninja
-BuildRequires:  dbus-1-devel
-Requires:       libvte-2_91-0
-Requires:       python3-dbus-python
-%else
-BuildRequires:  ninja-build
-BuildRequires:  dbus-devel
-Requires:       vte291-gtk4
-Requires:       python3-dbus
-%endif
-BuildRequires:  meson
-BuildRequires:  pkgconfig
-BuildRequires:  gcc
-BuildRequires:  python3-devel
-BuildRequires:  cairo-devel
-BuildRequires:  gtk4-devel
-BuildRequires:  libadwaita-devel
-BuildRequires:  gobject-introspection-devel
+BuildArch:      noarch
+BuildRequires:  meson >= 0.62
 BuildRequires:  gettext
-BuildRequires:  systemd
+BuildRequires:  python3
 BuildRequires:  desktop-file-utils
+BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  pkgconfig(glib-2.0)
+BuildRequires:  pkgconfig(systemd)
 
 Requires:       python3
-Requires:       gtk4
-Requires:       libadwaita
+Requires:       typelib(Gtk) = 4.0
+Requires:       typelib(Adw) = 1
+Requires:       typelib(Vte) = 3.91
 Requires:       waydroid
 Requires:       fakeroot
+Requires:       android-tools
+%if 0%{?suse_version}
+# Tumbleweed can install multiple Python flavors simultaneously. Its python3-*
+# aliases select modules for the interpreter used by the installed launcher.
 Requires:       python3-aiofiles
 Requires:       python3-httpx
-Requires:       python3-cairo
+Requires:       python3-pycairo
 Requires:       python3-gobject >= 3.50
+Requires:       python3-gobject-cairo
 Requires:       python3-pywayland
-Requires:       python3-yaml
-Requires:       android-tools
-
+Requires:       python3-PyYAML
+Requires:       python3-dbus-python
+%else
+Requires:       python3dist(aiofiles)
+Requires:       python3dist(httpx)
+Requires:       python3dist(pycairo)
+Requires:       python3dist(pygobject) >= 3.50
+Requires:       python3dist(pywayland)
+Requires:       python3dist(pyyaml)
+Requires:       python3dist(dbus-python)
+Requires:       python3-gobject
+%endif
 Recommends:     bindfs
 
 %description
@@ -54,13 +55,13 @@ including Magisk, ARM translation, and various Google services alternatives.
 %autosetup -n %{name}
 
 %build
-%meson
-%meson_build
+meson setup build --prefix=%{_prefix}
+meson compile -C build
 
 %global debug_package %{nil}
 
 %install
-%meson_install
+DESTDIR=%{buildroot} meson install -C build --no-rebuild
 
 %files
 %license COPYING
@@ -96,13 +97,9 @@ including Magisk, ARM translation, and various Google services alternatives.
 %{_datadir}/dbus-1/system-services/id.waydro.Mount.service
 
 # Systemd services
-%{_unitdir}/waydroid-mount.service
-%{_userunitdir}/waydroid-monitor.service
+%{_prefix}/lib/systemd/system/waydroid-mount.service
+%{_prefix}/lib/systemd/user/waydroid-monitor.service
 
 %changelog
-%if 0%{?suse_version}
-* Sun Mar 08 2026 Name <ayasa0520@gmail.com>
+* Sun Mar 08 2026 Rikka <ayasa0520@gmail.com> - 0.2.9-1
 - Initial build
-%else
-%autochangelog
-%endif
