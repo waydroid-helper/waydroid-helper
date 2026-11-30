@@ -1,0 +1,10 @@
+{
+    "ro.dalvik.vm.native.bridge": "libberberis_arm64.so",
+    "ro.dalvik.vm.isa.arm64": "x86_64",
+    "ro.enable.native.bridge.exec": "0",
+    "ro.enable.native.bridge.exec64": "0",
+    "ro.berberis.flags": "android-mmap-noreserve",
+    "ro.product.cpu.abilist": "x86_64,arm64-v8a,x86",
+    "ro.product.cpu.abilist32": "x86",
+    "ro.product.cpu.abilist64": "x86_64,arm64-v8a"
+}

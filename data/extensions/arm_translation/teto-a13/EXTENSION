@@ -1,0 +1,29 @@
+name=teto-a13
+version=v1.0.0
+description="Open-source ARM64-to-x86_64 translation based on Berberis, adapted for Android 13"
+provides=("arm_translaton")
+conflicts=("arm_translaton")
+android_version=13
+arch=("x86_64")
+
+package() {
+    # The release asset is a zip whose top directory mirrors the system partition.
+    local archive="$startdir/teto-a13-files.zip"
+    local extracted="$srcdir/teto-a13"
+
+    mkdir -p "$srcdir" "$pkgdir/system"
+
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -o -q "$archive" -d "$srcdir"
+    else
+        # waydroid-helper already requires Python; use it when unzip is absent.
+        python3 -m zipfile -e "$archive" "$srcdir"
+    fi
+
+    if [ ! -d "$extracted/system" ]; then
+        echo "teto-a13: archive is missing the system directory" >&2
+        return 1
+    fi
+
+    cp -a "$extracted/system/." "$pkgdir/system/"
+}

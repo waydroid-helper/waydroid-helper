@@ -1,9 +1,9 @@
 """Extensions shipped with waydroid-helper itself.
 
-The main extension catalog lives in a separate repository.  Teto is bundled
-here because it is pinned to one specific Android system image: shipping the
-manifest next to the application keeps the archive, its checksum, the package
-script and the properties in sync.
+The main extension catalog lives in a separate repository.  The Teto builds
+are bundled here because each one is pinned to a specific Android system
+image: shipping the manifests next to the application keeps the archives,
+their checksums, the package scripts and the properties in sync.
 """
 
 from __future__ import annotations
