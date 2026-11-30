@@ -25,7 +25,10 @@ jobs:
       - name: Install source packaging tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dpkg-dev osc
+          sudo apt-get install -y --no-install-recommends dpkg-dev python3-venv
+          python3 -m venv "$RUNNER_TEMP/obs-client"
+          "$RUNNER_TEMP/obs-client/bin/pip" install 'osc==1.28.0'
+          echo "$RUNNER_TEMP/obs-client/bin" >> "$GITHUB_PATH"
 
       - name: Prepare DEB, RPM and Arch sources from the pushed commit
         run: packaging/obs/prepare.sh "$RUNNER_TEMP/sources" "$GITHUB_RUN_NUMBER"

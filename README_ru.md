@@ -23,6 +23,12 @@ Waydroid Helper - это графическое приложение, напис
 
 ## Установка
 
+### Пакеты из ветки main на GitHub
+
+При каждом обновлении `main` openSUSE Build Service собирает пакеты для openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian и Arch Linux. Выберите свой дистрибутив и версию, чтобы подключить репозиторий и получать обновления через пакетный менеджер. [Инструкция по установке](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper) · [Каталог репозиториев](https://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/)
+
+В Tumbleweed сам Waydroid можно установить из [репозитория Emulators:Waydroid](https://build.opensuse.org/project/show/Emulators:Waydroid).
+
 ### Arch
 
 Для пользователей Arch-linux, Waydroid Helper доступен в AUR:

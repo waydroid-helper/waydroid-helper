@@ -12,6 +12,12 @@ BuildRequires:  meson >= 0.62
 BuildRequires:  gettext
 BuildRequires:  python3
 BuildRequires:  desktop-file-utils
+BuildRequires:  hicolor-icon-theme
+%if 0%{?suse_version}
+BuildRequires:  gtk4-tools
+%else
+BuildRequires:  gtk-update-icon-cache
+%endif
 BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(systemd)
