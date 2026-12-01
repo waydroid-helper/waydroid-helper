@@ -23,9 +23,17 @@ BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(systemd)
 
 Requires:       python3
+# Both openSUSE and Mageia expose versioned typelib() capabilities.
+# Fedora ships the same typelibs in the runtime library packages below.
+%if 0%{?suse_version} || 0%{?mageia}
 Requires:       typelib(Gtk) = 4.0
 Requires:       typelib(Adw) = 1
 Requires:       typelib(Vte) = 3.91
+%else
+Requires:       gtk4
+Requires:       libadwaita
+Requires:       vte291-gtk4
+%endif
 Requires:       waydroid
 Requires:       fakeroot
 Requires:       android-tools
