@@ -53,7 +53,9 @@ mapping_pkg = install_package_stub(
     "waydroid_helper.controller.core.handler.mapping",
     CONTROLLER_DIR / "core" / "handler" / "mapping",
 )
-util_pkg = install_package_stub("waydroid_helper.util")
+util_pkg = install_package_stub(
+    "waydroid_helper.util", ROOT / "waydroid_helper" / "util"
+)
 log_module = types.ModuleType("waydroid_helper.util.log")
 log_module.logger = DummyLogger()
 
@@ -65,6 +67,13 @@ setattr(controller_pkg, "core", core_pkg)
 setattr(core_pkg, "handler", handler_pkg)
 setattr(handler_pkg, "mapping", mapping_pkg)
 setattr(util_pkg, "log", log_module)
+setattr(util_pkg, "logger", log_module.logger)
+
+from waydroid_helper.util.task import Task as _UtilTask
+from waydroid_helper.util.weak_ref import connect_weakly as _util_connect_weakly
+
+setattr(util_pkg, "Task", _UtilTask)
+setattr(util_pkg, "connect_weakly", _util_connect_weakly)
 
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
 from waydroid_helper.controller.core.key_system import KeyCombination, KeyRegistry

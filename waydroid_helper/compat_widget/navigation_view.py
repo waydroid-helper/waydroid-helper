@@ -38,12 +38,25 @@ class NavigationViewMeta(type(GObject.Object)):
 
         if ADW_VERSION >= (1, 4, 0):
 
+            def on_destroy(widget):
+                widget._pushed_pages.clear()
+                widget._pages.clear()
+                child = widget.get_first_child()
+                if child is not None:
+                    child.unparent()
+
             def __init__(self):
                 super(self.__class__, self).__init__()
                 self._navigation_view = Adw.NavigationView()
+                self._pages = set()
+                self._pushed_pages = set()
+                pushed_pages = self._pushed_pages
+                self._navigation_view.connect(
+                    "popped", lambda _view, page: pushed_pages.discard(page)
+                )
                 self.set_layout_manager(Gtk.BinLayout())
                 self._navigation_view.set_parent(self)
-                self.connect("destroy", self.on_destroy)
+                self.connect("destroy", on_destroy)
 
             def get_navigation_stack(self):
                 return list(self._navigation_view.get_navigation_stack())
@@ -53,20 +66,35 @@ class NavigationViewMeta(type(GObject.Object)):
 
             def push(self, page: NavigationPage):
                 self._navigation_view.push(page)
+                if page in self._navigation_view.get_navigation_stack():
+                    self._pushed_pages.add(page)
 
             def add(self, page):
                 self._navigation_view.add(page)
+                self._pages.add(page)
 
             def remove(self, page):
                 self._navigation_view.remove(page)
+                self._pages.discard(page)
 
             def pop(self) -> bool:
                 return self._navigation_view.pop()
 
             def push_by_tag(self, tag):
                 self._navigation_view.push_by_tag(tag)
+                page = self._navigation_view.get_visible_page()
+                if page is not None and page.get_tag() == tag:
+                    self._pushed_pages.add(page)
 
         else:
+
+            def on_destroy(widget):
+                widget._navigation_stack.clear()
+                widget._pages.clear()
+                widget.maybe_removed = None
+                child = widget.get_first_child()
+                if child is not None:
+                    child.unparent()
 
             def __init__(self):
                 super(self.__class__, self).__init__()
@@ -81,7 +109,7 @@ class NavigationViewMeta(type(GObject.Object)):
                 )
                 self.set_layout_manager(Gtk.BinLayout())
                 self._navigation_view.set_parent(self)
-                self.connect("destroy", self.on_destroy)
+                self.connect("destroy", on_destroy)
 
             def get_navigation_stack(self):
                 return self._navigation_stack
@@ -129,6 +157,7 @@ class NavigationViewMeta(type(GObject.Object)):
                     self.maybe_removed = self._navigation_stack.pop()
                     self._navigation_view.get_page(self.maybe_removed).set_navigatable(False)
                     self._navigation_view.set_visible_child(self._navigation_stack[-1])
+                    self._on_visible_child_changed(self._navigation_view, None)
                     return True
                 return False
 
@@ -138,10 +167,6 @@ class NavigationViewMeta(type(GObject.Object)):
                 """
                 if not self._navigation_view.get_child_transition_running():
                     current_page = self._navigation_view.get_visible_child()
-
-                    # 如果当前页面就是栈顶页面，说明没有导航变化
-                    if current_page == self._navigation_stack[-1]:
-                        return
 
                     # 检查是否有 maybe_removed 页面需要处理
                     if self.maybe_removed is not None:
@@ -154,7 +179,7 @@ class NavigationViewMeta(type(GObject.Object)):
                         return
 
                     # 检查当前页面是否在导航栈中
-                    if current_page not in self._navigation_stack:
+                    if current_page == self._navigation_stack[-1] or current_page not in self._navigation_stack:
                         return
 
                     # 找到当前页面在栈中的位置
@@ -186,10 +211,6 @@ class NavigationViewMeta(type(GObject.Object)):
 
             attrs["_on_visible_child_changed"] = _on_visible_child_changed
 
-        def on_destroy(self, widget):
-            self._navigation_view.unparent()
-            self._navigation_view = None
-
         attrs["__init__"] = __init__
         attrs["get_navigation_stack"] = get_navigation_stack
         attrs["find_page"] = find_page
@@ -198,7 +219,6 @@ class NavigationViewMeta(type(GObject.Object)):
         attrs["remove"] = remove
         attrs["pop"] = pop
         attrs["push_by_tag"] = push_by_tag
-        attrs["on_destroy"] = on_destroy
 
         return super().__new__(mcs, name, bases, attrs)
 
@@ -228,9 +248,6 @@ class NavigationView(Gtk.Widget, metaclass=NavigationViewMeta):
         pass
 
     def push_by_tag(self, tag: str):
-        pass
-
-    def on_destroy(self, widget):
         pass
 
 

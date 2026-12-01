@@ -2,9 +2,44 @@
 
 # /var/lib/waydroid
 # ~/.local/share/waydroid/data
-# user=$(logname)
-DATA_DIR=$(realpath "/home/$(logname)/.local/share/waydroid/data")
-VAR_DIR=$(realpath "/var/lib/waydroid")
+set -o pipefail
+
+resolve_user_home() {
+    local target_home=""
+    if [ -n "${PKEXEC_UID:-}" ]; then
+        target_home=$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f6)
+    fi
+    if [ -z "$target_home" ] && [ -n "${SUDO_USER:-}" ]; then
+        target_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
+    fi
+    if [ -z "$target_home" ]; then
+        local login_user
+        login_user=$(logname 2>/dev/null || true)
+        if [ -n "$login_user" ]; then
+            target_home=$(getent passwd "$login_user" 2>/dev/null | cut -d: -f6)
+        fi
+    fi
+    if [ -z "$target_home" ]; then
+        target_home="${HOME:-/root}"
+    fi
+    echo "$target_home"
+}
+
+if (( EUID == 0 )) && [[ -n "${WAYDROID_CLI_TEST_DATA_DIR+x}${WAYDROID_CLI_TEST_VAR_DIR+x}" ]]; then
+    echo "Temporary Waydroid test directories require an unprivileged user." >&2
+    exit 1
+fi
+USER_HOME=$(resolve_user_home)
+if [ "${EUID:-$(id -u)}" -ne 0 ] && [ -n "${WAYDROID_CLI_TEST_DATA_DIR:-}" ]; then
+    DATA_DIR=$(realpath -m "$WAYDROID_CLI_TEST_DATA_DIR")
+else
+    DATA_DIR=$(realpath -m "$USER_HOME/.local/share/waydroid/data")
+fi
+if [ "${EUID:-$(id -u)}" -ne 0 ] && [ -n "${WAYDROID_CLI_TEST_VAR_DIR:-}" ]; then
+    VAR_DIR=$(realpath -m "$WAYDROID_CLI_TEST_VAR_DIR")
+else
+    VAR_DIR=$(realpath -m "/var/lib/waydroid")
+fi
 OVERLAY_DIR="$VAR_DIR/overlay"
 OVERLAY_RW_DIR="$VAR_DIR/overlay_rw"
 
@@ -19,177 +54,95 @@ function run_waydroid_upgrade {
 
 function get_android_id {
     waydroid shell -- sh -c "am start -a android.settings.ADD_ACCOUNT_SETTINGS"
-    
-    # 捕获 sqlite3 命令的输出
+
     local output
     output=$(waydroid shell -- sh -c "sqlite3 /data/data/*/*/gservices.db 'select * from main where name = \"android_id\";'" 2>&1)
-    
-    # 检查输出是否匹配预期的 android_id 格式
+
     if [[ "$output" =~ ^android_id\|([0-9]+)$ ]]; then
-        # 提取数字部分并输出
         echo "$output"
     else
-        # 如果不是正常格式，重定向到标准错误流
         echo "$output" >&2
     fi
 }
 
 function get_gpu_info {
     for render in /dev/dri/renderD*; do
-        pci_path=$(readlink -f /sys/class/drm/$(basename $render)/device)
-        pci_addr=$(basename $pci_path)
+        pci_path=$(readlink -f /sys/class/drm/$(basename "$render")/device)
+        pci_addr=$(basename "$pci_path")
         gpu_info=$(lspci -nn -s "$pci_addr" | grep '\[03')
-       
+
         if [ -n "$gpu_info" ]; then
-            # e.g. "Display controller [0380]: Red Hat, Inc. Virtio 1.0 GPU [1af4:1050] (rev 01)"
             short_name=$(echo "$gpu_info" | sed -E 's/.*]:\s*(.*)\s*\[.*$/\1/')
             echo "$render : $short_name"
         fi
     done
 }
 
-# $1: source
-# $2: /var/lib/waydroid/$2
-function copy_to_var() {
-    dest_path=$(realpath -m "$VAR_DIR/$2")
-    if [[ "$dest_path" == "$VAR_DIR"/* ]]; then
-        # copy -rf "$1" "$dest_path"
-        if [ ! -e "$dest_path" ]; then
-            if [[ "${2: -1}" == "/" ]]; then
-                mkdir -p "$dest_path"
-                cp -rf "$1" "$dest_path/"
-            else
-                mkdir -p $(dirname "$dest_path")
-                cp -rf "$1" "$dest_path"
-            fi
-        else
-            cp -rf "$1" "$dest_path"
-        fi
-    else
-        echo "Error: $dest_path is outside of $VAR_DIR" >&2
-        exit 1
-    fi
-    
-}
-
-function rm_var() {
-    dest_path=$(realpath -m "$VAR_DIR/$1")
-    if [[ "$dest_path" == "$VAR_DIR"/* ]]; then
-        rm -rf "$dest_path"
-    else
-        echo "Error: $dest_path is outside of $VAR_DIR" >&2
-        exit 1
-    fi
-    
-}
-
-function rm_overlay() {
-    local files=("$@")
-    for file in "${files[@]}"; do
-        rm_var "overlay/$file"
-    done
-}
-
-function rm_overlay_rw() {
-    local files=("$@")
-    for file in "${files[@]}"; do
-        rm_var "overlay_rw/$file"
-    done
-}
-
-
 # $1 startdir
 # $2 name
 # $3 version
 function call_package() {
-    startdir=$1
-    name=$2
-    version=$3
-    echo $name $version
-    srcdir="$startdir/src"
-    pkgdir="$startdir/pkg"
-    rm -rf $srcdir && mkdir -p $srcdir
-    rm -rf $pkgdir && mkdir -p $pkgdir
+    local startdir="$1"
+    local name="$2"
+    local version="$3"
+    echo "$name $version"
+    local srcdir="$startdir/src"
+    local pkgdir="$startdir/pkg"
+    local archive="${name}-${version}.tar.gz"
+    local manifest="$startdir/manifest.json"
+    rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
+    rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
 
-    # 尝试使用 fakeroot，如果失败则使用 fakeroot-sysv
-    if ! fakeroot bash -c "set -e;CARCH=$CARCH startdir=$startdir srcdir=$srcdir pkgdir=$pkgdir;cd $startdir;source $startdir/EXTENSION && package; tar -czpf \"${name}-${version}.tar.gz\" -C pkg ."; then
+    local build_cmd='
+        set -e
+        cd "$startdir"
+        source "$startdir/EXTENSION"
+        if declare -F prepare >/dev/null 2>&1; then
+            prepare
+        fi
+        package
+        tar -czpf "$archive" -C "$pkgdir" .
+    '
+
+    if ! CARCH="$CARCH" SDK="$SDK" startdir="$startdir" srcdir="$srcdir" pkgdir="$pkgdir" archive="$archive" \
+        fakeroot bash -c "$build_cmd"; then
         echo "fakeroot failed, checking for fakeroot-sysv..."
         if command -v fakeroot-sysv >/dev/null 2>&1; then
             echo "Using fakeroot-sysv as fallback..."
-            rm -rf $srcdir && mkdir -p $srcdir
-            rm -rf $pkgdir && mkdir -p $pkgdir
-            fakeroot-sysv bash -c "set -e;CARCH=$CARCH startdir=$startdir srcdir=$srcdir pkgdir=$pkgdir;cd $startdir;source $startdir/EXTENSION && package; tar -czpf \"${name}-${version}.tar.gz\" -C pkg ."
+            rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
+            rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
+            CARCH="$CARCH" SDK="$SDK" startdir="$startdir" srcdir="$srcdir" pkgdir="$pkgdir" archive="$archive" \
+                fakeroot-sysv bash -c "$build_cmd" || return 1
         else
             echo "Error: fakeroot-sysv not found, cannot proceed" >&2
             exit 1
         fi
     fi
-}
-function install_tar_gz() {
-    tar -xzpf "$1" -C "$OVERLAY_DIR"
-}
 
-function cp_to_data() {
-    src_path=$1
-    dest_path=$(realpath -m "$DATA_DIR/$2")
-    if [[ "$dest_path" == "$DATA_DIR"/* ]]; then
-        # copy -rf "$1" "$dest_path"
-        if [ ! -e "$dest_path" ]; then
-            if [[ "${2: -1}" == "/" ]]; then
-                mkdir -p "$dest_path"
-                cp -rf "$src_path" "$dest_path/"
-            else
-                mkdir -p $(dirname "$dest_path")
-                cp -rf "$src_path" "$dest_path"
-            fi
-        else
-            cp -rf "$src_path" "$dest_path"
-        fi
-    else
-        echo "Error: $dest_path is outside of $DATA_DIR" >&2
-        exit 1
-    fi
-    
+    # Record exact installed file list from the generated archive (preserves files, symlinks, and whiteout devices).
+    python3 - "$startdir/$archive" "$manifest" <<'PYEOF'
+import json
+import sys
+import tarfile
+
+archive_path, manifest_path = sys.argv[1], sys.argv[2]
+files = []
+with tarfile.open(archive_path, "r:gz") as tf:
+    for member in tf.getmembers():
+        name = member.name.removeprefix("./")
+        if not name or member.isdir():
+            continue
+        files.append(name)
+files.sort()
+with open(manifest_path, "w", encoding="utf-8") as fh:
+    json.dump({"files": files}, fh, indent=2)
+PYEOF
 }
 
 function rm_apk() {
     local apks=("$@")
     for apk in "${apks[@]}"; do
-        waydroid shell -- sh -c "pm uninstall $apk"
-    done
-}
-
-function rm_data(){
-    local patterns=("$@")
-    for pattern in "${patterns[@]}"; do
-        # Change to DATA_DIR to perform glob expansion
-        pushd "$DATA_DIR" > /dev/null 2>&1
-
-        # Expand the pattern using shell globbing
-        local expanded_files=()
-        shopt -s nullglob  # Don't include pattern itself if no matches
-        expanded_files=($pattern)
-        shopt -u nullglob
-
-        popd > /dev/null 2>&1
-
-        # If no files matched the pattern, show a warning
-        if [ ${#expanded_files[@]} -eq 0 ]; then
-            echo "Warning: No files matched pattern '$pattern' in $DATA_DIR" >&2
-            continue
-        fi
-
-        # Process each expanded file
-        for file in "${expanded_files[@]}"; do
-            dest_path=$(realpath -m "$DATA_DIR/$file")
-            if [[ "$dest_path" == "$DATA_DIR"/* ]]; then
-                echo "Removing: $dest_path"
-                rm -rf "$dest_path"
-            else
-                echo "Error: $dest_path is outside of $DATA_DIR" >&2
-                exit 1
-            fi
-        done
+        waydroid shell -- pm uninstall "$apk" || true
     done
 }
 
@@ -197,16 +150,283 @@ function clear_package_data() {
     local packages=("$@")
     for package in "${packages[@]}"; do
         echo "Clearing all data for package: $package"
-        # 使用 pm clear 命令清除包的所有数据
-        waydroid shell -- sh -c "pm clear $package"
-        
-        # 检查命令执行结果
-        if [ $? -eq 0 ]; then
+        if waydroid shell -- pm clear "$package"; then
             echo "Successfully cleared data for package: $package"
         else
             echo "Failed to clear data for package: $package" >&2
         fi
     done
+}
+
+# Keep stdin available for the desktop process to acknowledge session transitions.
+function file_operation() {
+    python3 -I /dev/fd/3 "$VAR_DIR" "$DATA_DIR" "$0" "$@" 3<<'PYTHON'
+import configparser
+import errno
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+var, data = map(Path, sys.argv[1:3])
+overlay = var / "overlay"
+cli, action, *args = sys.argv[3:]
+
+
+def jailed(base, relative):
+    # Manifests name the link itself. Resolve only the containing directory.
+    path = Path(os.path.normpath(base / relative))
+    if not path.is_relative_to(base) or path == base:
+        raise ValueError(f"Invalid path in {base}: {relative}")
+    path = path.parent.resolve() / path.name
+    if not path.is_relative_to(base):
+        raise ValueError(f"Path leaves {base}: {relative}")
+    return path
+
+
+def tree(path):
+    yield path
+    if not path.is_symlink() and path.is_dir():
+        for child in path.iterdir():
+            yield from tree(child)
+
+
+def remove(path):
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path)
+
+
+def remove_empty(path):
+    try:
+        path.rmdir()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        if exc.errno != errno.ENOTEMPTY:
+            raise
+        return False
+
+
+def run(*argv, **kwargs):
+    subprocess.run(argv, stdin=subprocess.DEVNULL, check=True, **kwargs)
+
+
+class Journal:
+    """Save the original entries and directory metadata affected by each host step."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.entries = []
+
+    def save(self, base, paths, removed_trees=()):
+        paths = set(paths)
+        for path in tuple(paths):
+            if not path.is_relative_to(base):
+                raise ValueError(f"Path leaves {base}: {path}")
+            while path != base:
+                path = path.parent
+                if path in paths:
+                    break
+                paths.add(path)
+        if not paths:
+            return
+        existing = {}
+        missing = set()
+        for path in sorted(paths):
+            if os.path.lexists(path):
+                existing[path] = not path.is_symlink() and path.is_dir()
+            else:
+                missing.add(path)
+        archive = self.directory / f"{len(self.entries)}.tar"
+        if existing:
+            names = b"".join(os.fsencode(p.relative_to("/")) + b"\0" for p in existing)
+            subprocess.run(
+                ["tar", "-C", "/", "--acls", "--xattrs", "--selinux", "-cpf", archive,
+                 "--no-recursion", "--null", "-T", "-"],
+                input=names, check=True,
+            )
+        self.entries.append((archive, existing, missing, removed_trees))
+
+    def restore(self):
+        for archive, existing, missing, removed_trees in reversed(self.entries):
+            for path in removed_trees:
+                remove(path)
+            for path in sorted(missing, key=lambda p: len(p.parts), reverse=True):
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                else:
+                    path.unlink(missing_ok=True)
+            for path, was_dir in existing.items():
+                if os.path.lexists(path) and (path.is_symlink() or not path.is_dir() or not was_dir):
+                    remove(path)
+            if existing:
+                run("tar", "-C", "/", "--acls", "--xattrs", "--selinux",
+                    "--delay-directory-restore", "-xpf", archive)
+
+
+def apply_step(step, journal=None):
+    def save(base, paths, removed_trees=()):
+        if journal is not None:
+            journal.save(base, paths, removed_trees)
+
+    op = step["action"]
+    if op in ("rm_overlay_manifest", "rm_overlay"):
+        paths = [jailed(overlay, name) for name in step["files"] if name]
+        save(var, paths)
+        for path in paths:
+            if op == "rm_overlay":
+                remove(path)
+                continue
+            if not os.path.lexists(path):
+                continue
+            if path.is_dir() and not path.is_symlink():
+                remove_empty(path)
+            else:
+                path.unlink(missing_ok=True)
+            parent = path.parent
+            while parent != overlay and remove_empty(parent):
+                parent = parent.parent
+    elif op == "extract_overlay":
+        archive = step["archive"]
+        if journal is not None:
+            paths = {overlay}
+            with tarfile.open(archive, "r|gz") as package:
+                for member in package:
+                    if member.name not in (".", "./"):
+                        paths.add(jailed(overlay, member.name))
+            save(var, paths)
+        overlay.mkdir(parents=True, exist_ok=True)
+        run("tar", "-xzpf", archive, "-C", overlay)
+    elif op in ("rm_overlay_rw", "rm_data"):
+        base = var / "overlay_rw" if op == "rm_overlay_rw" else data
+        paths = {jailed(base, match) for pattern in step["paths"]
+                 for match in glob.iglob(pattern, root_dir=base)}
+        save(base, (entry for path in paths for entry in tree(path)), removed_trees=paths)
+        for path in paths:
+            remove(path)
+    elif op in ("cp_to_data", "copy_to_var"):
+        base = data if op == "cp_to_data" else var
+        src = Path(step["src"])
+        dest = jailed(base, step["dest"])
+        if dest.is_symlink():
+            raise ValueError(f"Copy destination is a symbolic link: {dest}")
+        if dest.is_dir() or step["dest"].endswith("/"):
+            dest = dest / src.name
+        paths = []
+        for item in tree(src):
+            target = dest / item.relative_to(src)
+            if item.is_dir() and not item.is_symlink() and target.is_symlink():
+                raise ValueError(f"Copy destination is a symbolic link: {target}")
+            paths.append(target)
+        save(base, paths)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        run("cp", "-rT", "--remove-destination", "--", src, dest)
+    elif op == "set_props":
+        cfg = var / "waydroid.cfg"
+        save(var, [cfg])
+        parser = configparser.ConfigParser()
+        parser.optionxform = str
+        if cfg.exists():
+            with cfg.open(encoding="utf-8") as fh:
+                parser.read_file(fh)
+        if not parser.has_section("properties"):
+            parser.add_section("properties")
+        props = parser["properties"]
+        for key in step.get("remove", []):
+            props.pop(key, None)
+        for key, value in step.get("set", {}).items():
+            if value is None or value == "":
+                props.pop(key, None)
+            else:
+                props[key] = str(value)
+        var.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=var, delete=False) as fh:
+            tmp = Path(fh.name)
+            try:
+                parser.write(fh)
+                fh.flush()
+                os.fchmod(fh.fileno(), cfg.stat().st_mode & 0o7777 if cfg.exists() else 0o644)
+                tmp.replace(cfg)
+            finally:
+                tmp.unlink(missing_ok=True)
+    elif op == "upgrade_offline":
+        run("waydroid", "upgrade", "-o")
+    elif op in ("rm_apk", "clear_apk_data"):
+        if step["apks"]:
+            command = "rm_apk" if op == "rm_apk" else "clear_package_data"
+            run("bash", cli, command, *step["apks"])
+    else:
+        raise ValueError(f"Unsupported transaction action: {op}")
+
+
+def checkpoint(phase):
+    print(f"[TX_PHASE] {phase}", flush=True)
+    if sys.stdin.readline().strip() != "ok":
+        raise RuntimeError(f"Transaction stopped at {phase}")
+
+
+def transaction(plan_file):
+    with open(plan_file, encoding="utf-8") as fh:
+        plan = json.load(fh)
+    steps = plan["steps"]
+    checkpoints = plan.get("checkpoints", {})
+    allowed = {"rm_overlay_manifest", "extract_overlay", "rm_overlay_rw", "rm_data",
+               "cp_to_data", "copy_to_var", "set_props", "upgrade_offline", "rm_apk", "clear_apk_data"}
+    if any(step["action"] not in allowed for step in steps):
+        raise ValueError("Unsupported transaction action")
+    backup = Path(tempfile.mkdtemp(prefix="waydroid-tx-"))
+    journal = Journal(backup)
+    upgrade_attempted = False
+    try:
+        for i, step in enumerate(steps):
+            if str(i) in checkpoints:
+                checkpoint(checkpoints[str(i)])
+            print(f"[TX_STEP {i+1}/{len(steps)}] {step['action']}", flush=True)
+            upgrade_attempted |= step["action"] == "upgrade_offline"
+            apply_step(step, journal)
+        if str(len(steps)) in checkpoints:
+            checkpoint(checkpoints[str(len(steps))])
+    except BaseException:
+        try:
+            if journal.entries and checkpoints:
+                try:
+                    checkpoint("rollback")
+                except (RuntimeError, BrokenPipeError):
+                    pass
+            journal.restore()
+            if upgrade_attempted:
+                run("waydroid", "upgrade", "-o")
+        except Exception as exc:
+            raise RuntimeError(f"Rollback failed. Backup retained at {backup}: {exc}") from exc
+        shutil.rmtree(backup)
+        raise
+    shutil.rmtree(backup)
+
+
+try:
+    if action == "run_tx":
+        transaction(args[0])
+    elif action == "rm_overlay_manifest":
+        apply_step({"action": action, "files": Path(args[0]).read_text().splitlines()})
+    elif action == "rm_overlay":
+        apply_step({"action": action, "files": args})
+    elif action == "install":
+        apply_step({"action": "extract_overlay", "archive": args[0]})
+    elif action in ("rm_overlay_rw", "rm_data"):
+        apply_step({"action": action, "paths": args})
+    elif action in ("cp_to_data", "copy_to_var"):
+        apply_step({"action": action, "src": args[0], "dest": args[1]})
+except (OSError, ValueError, RuntimeError, tarfile.TarError, subprocess.CalledProcessError, IndexError, KeyError) as exc:
+    sys.exit(f"Error: {exc}")
+PYTHON
 }
 
 action=$1
@@ -225,39 +445,8 @@ case "$action" in
     restart_container)
         waydroid container restart
     ;;
-    # copy)
-    #     if [ $# -lt 2 ]; then
-    #         echo "Usage: $0 copy <source> <destination> [--contents-only]"
-    #         exit 1
-    #     fi
-    #     source=$1
-    #     destination=$2
-    #     contents_only="false"
-    #     if [ "$3" == "--contents-only" ]; then
-    #         contents_only="true"
-    #     fi
-    #     copy "$source" "$destination" "$contents_only"
-    # ;;
-    rm)
-        if [ $# -lt 1 ]; then
-            echo "Usage: $0 rm <files>"
-            exit 1
-        fi
-        remove_files_and_directories "$@"
-    ;;
-    rm_overlay)
-        if [ $# -lt 1 ]; then
-            echo "Usage: $0 rm_overlay <files>"
-            exit 1
-        fi
-        rm_overlay "$@"
-    ;;
-    rm_overlay_rw)
-        if [ $# -lt 1 ]; then
-            echo "Usage: $0 rm_overlay_rw <files>"
-            exit 1
-        fi
-        rm_overlay_rw "$@"
+    run_tx|rm_overlay|rm_overlay_manifest|rm_overlay_rw|rm_data|copy_to_var|cp_to_data|install)
+        file_operation "$action" "$@"
     ;;
     rm_apk)
         if [ $# -lt 1 ]; then
@@ -266,13 +455,6 @@ case "$action" in
         fi
         rm_apk "$@"
     ;;
-    rm_data)
-        if [ $# -lt 1 ]; then
-            echo "Usage: $0 rm_data <files>"
-            exit 1
-        fi
-        rm_data "$@"
-    ;;
     clear_package_data)
         if [ $# -lt 1 ]; then
             echo "Usage: $0 clear_package_data <package_names>"
@@ -280,37 +462,12 @@ case "$action" in
         fi
         clear_package_data "$@"
     ;;
-    install)
-        if [ $# -lt 1 ]; then
-            echo "Usage: $0 install <package>"
-            exit 1
-        fi
-        install_tar_gz "$1"
-    ;;
     call_package)
-        if [ $# -lt 1 ]; then
-            echo "Usage: $0 call_package <startdir>"
+        if [ $# -lt 3 ]; then
+            echo "Usage: $0 call_package <startdir> <name> <version>"
             exit 1
         fi
         call_package "$1" "$2" "$3"
-    ;;
-    copy_to_var)
-        if [ $# -lt 2 ]; then
-            echo "Usage: $0 copy_to_var <source> <destination>"
-            exit 1
-        fi
-        source=$1
-        destination=$2
-        copy_to_var "$source" "$destination"
-    ;;
-    cp_to_data)
-        if [ $# -lt 2 ]; then
-            echo "Usage: $0 cp_to_data <source> <destination>"
-            exit 1
-        fi
-        source=$1
-        destination=$2
-        cp_to_data "$source" "$destination"
     ;;
     get_android_id)
         get_android_id

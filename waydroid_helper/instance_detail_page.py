@@ -33,7 +33,7 @@ from waydroid_helper.compat_widget import (
 )
 from waydroid_helper.compat_widget.message_dialog import MessageDialog
 from waydroid_helper.props_page import PropsPage
-from waydroid_helper.extensions_page import ExtensionsPage
+from waydroid_helper.extensions.ui import ExtensionsPage
 from waydroid_helper.scripts_page import ScriptsPage
 from waydroid_helper.cage_command import build_cage_command
 from waydroid_helper.config.models import RootConfig

@@ -1224,3 +1224,495 @@ msgstr "显示快捷键"
 msgctxt "shortcut window"
 msgid "Quit"
 msgstr "退出"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "All"
+msgstr "全部"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Android did not finish booting"
+msgstr "Android 未能完成启动"
+
+#: waydroid_helper/extensions/resolver.py
+#, python-brace-format
+msgid "Android version mismatch. Supported: {0}, Current: {1}"
+msgstr "此版本支持 Android {0}，当前为 Android {1}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Android {0}"
+msgstr "Android {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Android: {0}  ·  Architecture: {1}"
+msgstr "Android {0} · 架构 {1}"
+
+#: waydroid_helper/extensions/ui/extensions_page.py
+msgid "Browse"
+msgstr "浏览"
+
+#: waydroid_helper/extensions/ui/installed_view.py
+msgid "Browse Extensions"
+msgstr "浏览扩展"
+
+#: waydroid_helper/extensions/ui/installed_view.py
+msgid "Browse available extensions to install ARM translation, Google Apps, MicroG, root managers, launchers, and more."
+msgstr "前往浏览页查找要安装的扩展。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Building package in fakeroot..."
+msgstr "正在用 fakeroot 构建扩展包……"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Category"
+msgstr "分类"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Clear Filters"
+msgstr "清除筛选"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Compatibility"
+msgstr "兼容性"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Compatibility Warning ({0})"
+msgstr "版本 {0} 可能不兼容"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Compatibility warning:"
+msgstr "兼容性提示："
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Compatible only"
+msgstr "仅显示兼容的扩展"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Completed"
+msgstr "已完成"
+
+#: waydroid_helper/extensions/ui/extension_row.py
+msgid "Conflict"
+msgstr "有冲突"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Conflicting extensions installed: {0}"
+msgstr "已安装的扩展存在冲突：{0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Conflicts with Installed Extension"
+msgstr "与已安装扩展冲突"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Conflicts: {0}"
+msgstr "冲突项：{0}"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Could not fetch the extension catalog."
+msgstr "无法获取扩展目录。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Could not start Waydroid"
+msgstr "无法启动 Waydroid 会话"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Could not stop Waydroid"
+msgstr "无法停止 Waydroid 会话"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Declarative pre/post operations executed with scoped privileges"
+msgstr "安装、升级或卸载时执行的操作"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Description"
+msgstr "说明"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Do you want to uninstall {0} ({1})?"
+msgstr "要卸载 {0}（{1}）吗？"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Downgrade"
+msgstr "降级"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Downgrade {0}"
+msgstr "降级 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Downgrade {0} from {1} to {2}?"
+msgstr "要将 {0} 从 {1} 降级到 {2} 吗？"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Downloading {0} ({1:.1f} / {2:.1f} MB)"
+msgstr "正在下载 {0}（{1:.1f} / {2:.1f} MB）"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Downloading {0} ({1:.1f} MB)"
+msgstr "正在下载 {0}（{1:.1f} MB）"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Downloading {0} {1}..."
+msgstr "正在下载 {0} {1}……"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Executing {0} ({1}/{2})..."
+msgstr "正在执行 {0}（{1}/{2}）……"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Execution Logs"
+msgstr "执行日志"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Failed to Load Catalog"
+msgstr "无法加载扩展目录"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Filters"
+msgstr "筛选"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+#, python-brace-format
+msgid "Filters ({0})"
+msgstr "筛选（{0}）"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Homepage"
+msgstr "项目主页"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Incompatible"
+msgstr "不兼容"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Install"
+msgstr "安装"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Install {0}"
+msgstr "安装 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Install {0} version {1}?"
+msgstr "要安装 {0} 的 {1} 版本吗？"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Installation completed"
+msgstr "安装完成"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Installed"
+msgstr "已安装"
+
+#: waydroid_helper/extensions/ui/extensions_page.py
+#, python-brace-format
+msgid "Installed ({0})"
+msgstr "已安装（{0}）"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Installing this extension will uninstall the conflicting extension(s) first."
+msgstr "安装此扩展前会先卸载有冲突的扩展。"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Lifecycle Hooks ({0})"
+msgstr "操作钩子（{0}）"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "More actions"
+msgstr "更多操作"
+
+#: waydroid_helper/extensions/ui/installed_view.py
+msgid "No Extensions Installed"
+msgstr "尚未安装扩展"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "No Matching Extensions"
+msgstr "找不到匹配的扩展"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Operation failed: {0}"
+msgstr "操作失败：{0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Package Relations"
+msgstr "软件包关系"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Package build failed with exit code {0}"
+msgstr "扩展包构建失败，退出码为 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Post-Operation Notice"
+msgstr "操作提示"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Preparing..."
+msgstr "正在准备……"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Privileged transaction failed with exit code {0}"
+msgstr "扩展操作失败，退出码为 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Provides: {0}"
+msgstr "提供：{0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Reinstall"
+msgstr "重新安装"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Reinstall {0}"
+msgstr "重新安装 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Reinstall {0} version {1}?"
+msgstr "要重新安装 {0} 的 {1} 版本吗？"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+#, python-brace-format
+msgid "Search Results ({0})"
+msgstr "搜索结果（{0}）"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Search extensions"
+msgstr "搜索扩展"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Switch"
+msgstr "切换"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Switch Variant"
+msgstr "切换变体"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Switch {0} to {1} ({2})?"
+msgstr "要将 {0} 切换到 {1}（{2}）吗？"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "System properties applied automatically during installation"
+msgstr "安装时应用的系统属性"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "The following conflicting extension(s) will be uninstalled first:"
+msgstr "将先卸载这些有冲突的扩展："
+
+#: waydroid_helper/extensions/manager.py
+msgid "Timed out waiting for the Waydroid session"
+msgstr "等待 Waydroid 会话超时"
+
+#: waydroid_helper/extensions/ui/browse_view.py
+msgid "Try adjusting your search keywords or filters."
+msgstr "试试其他关键词，或清除筛选条件。"
+
+#: waydroid_helper/extensions/ui/extension_row.py
+msgid "Unavailable in catalog"
+msgstr "目录中暂无此扩展"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Unexpected transaction phase"
+msgstr "扩展操作步骤顺序异常"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Uninstall"
+msgstr "卸载"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Uninstall {0}"
+msgstr "卸载 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Uninstallation completed"
+msgstr "卸载完成"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Uninstalled"
+msgstr "已卸载"
+
+#: waydroid_helper/extensions/manager.py
+#, python-brace-format
+msgid "Uninstalling {0}..."
+msgstr "正在卸载 {0}……"
+
+#: waydroid_helper/extensions/ui/extension_row.py
+msgid "Unknown Extension"
+msgstr "未知扩展"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Update"
+msgstr "更新"
+
+#: waydroid_helper/extensions/ui/extension_row.py
+msgid "Update available"
+msgstr "有可用更新"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Update {0}"
+msgstr "更新 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Update {0} from {1} to {2}?"
+msgstr "要将 {0} 从 {1} 更新到 {2} 吗？"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Waydroid Properties ({0})"
+msgstr "Waydroid 属性（{0}）"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "{0} ({1}) — conflicts on: {2}"
+msgstr "{0}（{1}），冲突项：{2}"
+
+#. Extension catalog
+msgid "Arm Translation"
+msgstr "ARM 转译"
+
+#. Extension catalog
+msgid "GApps"
+msgstr "Google 应用"
+
+#. Extension catalog
+msgid "MicroG"
+msgstr "microG"
+
+#. Extension catalog
+msgid "Root Manager"
+msgstr "Root 管理"
+
+#. Extension catalog
+msgid "Launchers"
+msgstr "启动器"
+
+#. Extension catalog
+msgid "Other"
+msgstr "其他"
+
+#. Extension catalog
+msgid "Intel's libhoudini ARM binary translation layer for x86_64"
+msgstr "Intel 为 x86_64 提供的 libhoudini ARM 转译层"
+
+#. Extension catalog
+msgid "Google's libndk_translation ARM translation layer for x86_64"
+msgstr "Google 为 x86_64 提供的 libndk_translation ARM 转译层"
+
+#. Extension catalog
+msgid "Lightweight Google Apps package supporting Android 11 and 13"
+msgstr "适用于 Android 11 和 13 的轻量 Google 应用包"
+
+#. Extension catalog
+msgid "Minimal Google Apps package for Android 13"
+msgstr "适用于 Android 13 的精简 Google 应用包"
+
+#. Extension catalog
+msgid "Classic Open GApps Pico package for Android 11"
+msgstr "适用于 Android 11 的 Open GApps Pico 应用包"
+
+#. Extension catalog
+msgid "FOSS microG installer by ale5000 with FakeStore and F-Droid PrivExt"
+msgstr "ale5000 提供的开源 microG 安装器，包含 FakeStore 和 F-Droid 特权扩展"
+
+#. Extension catalog
+msgid "Modular open-source MicroG installer with multiple editions"
+msgstr "提供多种组合的开源 microG 安装器"
+
+#. Extension catalog
+msgid "Fork of KitsuneMagisk patched for Waydroid"
+msgstr "为 Waydroid 适配的 KitsuneMagisk 分支"
+
+#. Extension catalog
+msgid "The Magic Mask for Android (Waydroid system-mode builds)"
+msgstr "适配 Waydroid 系统模式的 Magisk"
+
+#. Extension catalog
+msgid "Legacy Magisk Delta builds for Waydroid Android 11"
+msgstr "适用于 Waydroid Android 11 的旧版 Magisk Delta"
+
+#. Extension catalog
+msgid "Search-focused open-source Android launcher"
+msgstr "以搜索为主的开源 Android 启动器"
+
+#. Extension catalog
+msgid "Desktop-mode Android launcher with taskbar and app menu"
+msgstr "带任务栏和应用菜单的桌面模式 Android 启动器"
+
+#. Extension catalog
+msgid "Prebuilt Widevine L3 DRM extracted from ChromeOS recovery images"
+msgstr "来自 ChromeOS 恢复镜像的 Widevine L3 DRM 模块"
+
+#. Extension catalog
+msgid "System overlay to hide the Android status bar"
+msgstr "隐藏 Android 状态栏的系统覆盖层"
+
+#. Extension catalog
+msgid "Fake GPS HAL provider for Android 13 Waydroid"
+msgstr "为 Waydroid Android 13 提供模拟 GPS 定位"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Latest"
+msgstr "最新"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Recommended"
+msgstr "推荐"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Variant"
+msgstr "变体"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Update to {0}"
+msgstr "更新到 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Downgrade to {0}"
+msgstr "降级到 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Switch to {0}"
+msgstr "切换到 {0}"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+#, python-brace-format
+msgid "Available Versions ({0})"
+msgstr "可用版本（{0}）"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Any Android"
+msgstr "所有 Android 版本"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Any Arch"
+msgstr "所有架构"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Details & Hooks"
+msgstr "详情与钩子"

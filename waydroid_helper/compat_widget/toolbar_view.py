@@ -24,6 +24,11 @@ GLIB_VERSION = GLib.MAJOR_VERSION, GLib.MINOR_VERSION, GLib.MICRO_VERSION
 
 class ToolbarViewMeta(type(GObject.Object)):
     def __new__(mcs, name, bases, attrs):
+        def on_destroy(widget):
+            child = widget.get_first_child()
+            if child is not None:
+                child.unparent()
+
         replace = False
         if ADW_VERSION < (1, 4, 0) and (Gtk.Widget in bases):
             replace = True
@@ -38,7 +43,7 @@ class ToolbarViewMeta(type(GObject.Object)):
                 self._bottom_bar = None
                 self.set_layout_manager(Gtk.BinLayout())
                 self._toolbar_view.set_parent(self)
-                self.connect("destroy", self.on_destroy)
+                self.connect("destroy", on_destroy)
 
             def set_content(self, content: Gtk.Widget|None = None) -> None:
                 if self._content:
@@ -62,15 +67,10 @@ class ToolbarViewMeta(type(GObject.Object)):
                 if widget:
                     self._toolbar_view.append(widget)
 
-            def on_destroy(self, widget):
-                self._toolbar_view.unparent()
-                self._toolbar_view = None
-
             attrs["__init__"] = __init__
             attrs["set_content"] = set_content
             attrs["add_top_bar"] = add_top_bar
             attrs["add_bottom_bar"] = add_bottom_bar
-            attrs["on_destroy"] = on_destroy
 
         if not replace:
 
@@ -79,7 +79,7 @@ class ToolbarViewMeta(type(GObject.Object)):
                 self._toolbar_view = Adw.ToolbarView.new()
                 self.set_layout_manager(Gtk.BinLayout())
                 self._toolbar_view.set_parent(self)
-                self.connect("destroy", self.on_destroy)
+                self.connect("destroy", on_destroy)
 
             def set_content(self, content:Gtk.Widget|None = None) -> None:
                 self._toolbar_view.set_content(content)
@@ -90,15 +90,10 @@ class ToolbarViewMeta(type(GObject.Object)):
             def add_bottom_bar(self, widget: Gtk.Widget):
                 self._toolbar_view.add_bottom_bar(widget)
 
-            def on_destroy(self, widget):
-                self._toolbar_view.unparent()
-                self._toolbar_view = None
-
             attrs["__init__"] = __init__
             attrs["set_content"] = set_content
             attrs["add_top_bar"] = add_top_bar
             attrs["add_bottom_bar"] = add_bottom_bar
-            attrs["on_destroy"] = on_destroy
 
         return super().__new__(mcs, name, bases, attrs)
 

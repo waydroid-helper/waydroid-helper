@@ -1,10 +1,14 @@
-from .extensions_manager import ExtensionManagerState, PackageManager
+from waydroid_helper.extensions import ExtensionManager, ExtensionManagerState
+
 from .monitor_service import start as start_monitor
 from .mount_service import start as start_mount
 
+PackageManager = ExtensionManager
+
 __all__ = [
-    'PackageManager',
-    'ExtensionManagerState',
+    "ExtensionManager",
+    "ExtensionManagerState",
+    "PackageManager",
     "start_monitor",
-    "start_mount"
+    "start_mount",
 ]

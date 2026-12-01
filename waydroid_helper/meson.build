@@ -52,8 +52,6 @@ waydroid_helper_sources = [
     'props_page.py',
     'extensions_page.py',
     'infobar.py',
-    'extension_row.py',
-    'available_version_page.py',
     'shared_folder.py',
     'model_controller.py',
     'models.py',
@@ -84,8 +82,27 @@ util_sources = [
 tools_sources = [
     'tools/__init__.py',
     'tools/monitor_service.py',
-    'tools/extensions_manager.py',
     'tools/mount_service.py',
+]
+
+extensions_sources = [
+    'extensions/__init__.py',
+    'extensions/models.py',
+    'extensions/repository.py',
+    'extensions/resolver.py',
+    'extensions/downloader.py',
+    'extensions/hooks.py',
+    'extensions/manager.py',
+]
+
+extensions_ui_sources = [
+    'extensions/ui/__init__.py',
+    'extensions/ui/styles.py',
+    'extensions/ui/extension_row.py',
+    'extensions/ui/installed_view.py',
+    'extensions/ui/browse_view.py',
+    'extensions/ui/detail_page.py',
+    'extensions/ui/extensions_page.py',
 ]
 
 compat_widget_sources = [
@@ -229,6 +246,8 @@ install_data(config_sources, install_dir: moduledir / 'config')
 install_data(util_sources, install_dir: utildir)
 install_data(compat_widget_sources, install_dir: compatwidgetdir)
 install_data(tools_sources, install_dir: toolsdir)
+install_data(extensions_sources, install_dir: moduledir / 'extensions')
+install_data(extensions_ui_sources, install_dir: moduledir / 'extensions' / 'ui')
 
 # 按子目录结构安装 controller 文件
 install_data(controller_root_sources, install_dir: controllerdir)

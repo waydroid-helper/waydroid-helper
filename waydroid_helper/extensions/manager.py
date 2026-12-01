@@ -1,0 +1,723 @@
+"""Orchestrator for v2 extension catalog, compatibility/conflict resolution, and transactions."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import tempfile
+import time
+from collections.abc import Awaitable, Callable
+from gettext import gettext as _
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import GLib, GObject
+
+from waydroid_helper.extensions.downloader import ExtensionDownloader
+from waydroid_helper.extensions.hooks import (
+    ExecutionPlan,
+    build_install_execution_plan,
+    build_uninstall_execution_plan,
+    resolve_installed_apk_data_paths,
+)
+from waydroid_helper.extensions.models import (
+    Catalog,
+    Category,
+    CompatibilityReport,
+    ConflictInfo,
+    Extension,
+    ExtensionManagerState,
+    InstalledPackage,
+    OperationKind,
+    OperationPlan,
+    Release,
+    Variant,
+)
+from waydroid_helper.extensions.repository import ExtensionRepository
+from waydroid_helper.extensions.resolver import (
+    check_compatibility,
+    detect_conflicts,
+    find_available_update,
+    has_compatible_release,
+    plan_install,
+    plan_uninstall,
+    recommend_release,
+    recommend_variant,
+)
+from waydroid_helper.models import SessionState as WaydroidState
+from waydroid_helper.util.arch import host as detect_host_arch
+from waydroid_helper.util.log import logger
+from waydroid_helper.util.state_waiter import wait_for_state
+from waydroid_helper.util.task import Task
+
+if TYPE_CHECKING:
+    from waydroid_helper.waydroid import Waydroid
+
+ANDROID_VERSION_TO_SDK: dict[str, str] = {
+    "11": "30",
+    "12": "31",
+    "12L": "32",
+    "13": "33",
+    "14": "34",
+    "15": "35",
+}
+
+LineHandler = Callable[[str], Awaitable[bool] | None]
+CommandRunner = Callable[
+    [list[str], dict[str, str] | None, LineHandler | None],
+    Awaitable[int],
+]
+
+
+async def default_command_runner(
+    argv: list[str],
+    env: dict[str, str] | None = None,
+    on_line: LineHandler | None = None,
+) -> int:
+    proc_env = os.environ.copy()
+    if env:
+        proc_env.update(env)
+
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE if "run_tx" in argv else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        env=proc_env,
+    )
+    assert proc.stdout is not None
+    try:
+        async for raw_line in proc.stdout:
+            line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+            answer = on_line(line) if on_line else None
+            if answer is not None:
+                accepted = await answer
+                assert proc.stdin is not None
+                proc.stdin.write(b"ok\n" if accepted else b"abort\n")
+                await proc.stdin.drain()
+        return await proc.wait()
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        if proc.returncode is None:
+            # EOF tells the worker to roll back, including when this task is cancelled.
+            await proc.communicate()
+
+
+class ExtensionManager(GObject.Object):
+    """High-level v2 extension manager with GObject signals for reactive GTK4 UI."""
+
+    __gsignals__ = {
+        "catalog-updated": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "installed-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "operation-started": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
+        "operation-progress": (
+            GObject.SignalFlags.RUN_FIRST,
+            None,
+            (str, str, str, str, float),
+        ),
+        "operation-log": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
+        "operation-completed": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str, str)),
+        "operation-failed": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
+    }
+
+    state = GObject.Property(type=object)
+    waydroid: Any = GObject.Property(type=object)
+
+    def __init__(
+        self,
+        waydroid: "Waydroid | Any | None" = None,
+        *,
+        storage_dir: str | Path | None = None,
+        cache_dir: str | Path | None = None,
+        remote_base: str | None = None,
+        host_arch: str | None = None,
+        command_runner: CommandRunner | None = None,
+        auto_init: bool = True,
+    ) -> None:
+        super().__init__()
+        self.state = ExtensionManagerState.UNINITIALIZED
+        self.error_message: str = ""
+        if waydroid is not None:
+            self.set_property("waydroid", waydroid)
+
+        project_name = os.getenv("PROJECT_NAME", "waydroid-helper")
+        self.storage_dir = Path(
+            storage_dir or os.path.join(GLib.get_user_data_dir(), project_name)
+        )
+        self.cache_dir = Path(
+            cache_dir or os.path.join(GLib.get_user_cache_dir(), project_name)
+        )
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+        self.arch: str = host_arch or detect_host_arch()
+        self.repository = ExtensionRepository(self.storage_dir, remote_base=remote_base)
+        self.downloader = ExtensionDownloader(self.cache_dir, self.repository)
+        self._run_command: CommandRunner = command_runner or default_command_runner
+
+        self.catalog: Catalog = Catalog.empty()
+        self.installed: dict[str, InstalledPackage] = {}
+
+        self._lock = asyncio.Lock()
+        self._task = Task()
+        self._active_op: tuple[str, str, str] | None = None
+        self._last_progress: dict[str, tuple[str, str, float]] = {}
+        self._operation_logs: dict[str, list[str]] = {}
+
+        if auto_init:
+            self._task.create_task(self.initialize())
+
+    @property
+    def current_android_version(self) -> str:
+        if self.waydroid is None:
+            return ""
+        try:
+            return str(self.waydroid.get_android_version() or "")
+        except Exception:
+            return ""
+
+    @property
+    def active_operation(self) -> tuple[str, str, str] | None:
+        return self._active_op
+
+    def is_busy(self) -> bool:
+        return self._active_op is not None
+
+    def get_operation_logs(self, extension_id: str) -> list[str]:
+        return list(self._operation_logs.get(extension_id, []))
+
+    def get_last_progress(self, extension_id: str) -> tuple[str, str, float] | None:
+        return self._last_progress.get(extension_id)
+
+    def android_version_to_sdk(self, android_version: str) -> str:
+        if android_version in ANDROID_VERSION_TO_SDK:
+            return ANDROID_VERSION_TO_SDK[android_version]
+        logger.warning(f"Unknown Android version '{android_version}', falling back to SDK 30")
+        return "30"
+
+    async def initialize(self) -> None:
+        self.state = ExtensionManagerState.LOADING
+        self.error_message = ""
+        try:
+            self.catalog = await self.repository.load_or_fetch_index()
+            self.installed = await self.repository.load_installed(self.catalog)
+            self.state = ExtensionManagerState.READY
+            self.emit("catalog-updated")
+            self.emit("installed-changed")
+        except Exception as exc:
+            logger.error(f"Failed to initialize ExtensionManager: {exc}")
+            self.error_message = str(exc)
+            # Even if offline and no cache exists, still load installed packages.
+            try:
+                self.installed = await self.repository.load_installed(self.catalog)
+            except Exception:
+                pass
+            self.state = ExtensionManagerState.ERROR
+            self.emit("installed-changed")
+
+    async def refresh_catalog(self) -> bool:
+        self.error_message = ""
+        try:
+            self.catalog = await self.repository.fetch_remote_index()
+            self.installed = await self.repository.load_installed(self.catalog)
+            self.state = ExtensionManagerState.READY
+            self.emit("catalog-updated")
+            self.emit("installed-changed")
+            return True
+        except Exception as exc:
+            logger.error(f"Failed to refresh v2 extension catalog: {exc}")
+            self.error_message = str(exc)
+            if not self.catalog.extensions:
+                self.state = ExtensionManagerState.ERROR
+            return False
+
+    # --- Query helpers ---
+
+    def get_categories(self) -> list[Category]:
+        return list(self.catalog.categories)
+
+    def get_extensions(
+        self,
+        *,
+        category_id: str | None = None,
+        query: str = "",
+        compatible_only: bool = False,
+    ) -> list[Extension]:
+        results: list[Extension] = []
+        for ext in self.catalog.extensions:
+            if category_id and ext.category != category_id:
+                continue
+            if query and not ext.match_query(query):
+                category = self.catalog.get_category(ext.category)
+                localized = [_(ext.summary), _(category.name) if category else ""]
+                if not any(query.strip().casefold() in text.casefold() for text in localized):
+                    continue
+            if compatible_only and not self.has_compatible_release(ext):
+                continue
+            results.append(ext)
+        return results
+
+    def get_extension(self, extension_id: str) -> Extension | None:
+        return self.catalog.get_extension(extension_id)
+
+    def get_installed(self, extension_id: str) -> InstalledPackage | None:
+        return self.installed.get(extension_id)
+
+    def list_installed(self) -> list[InstalledPackage]:
+        return list(self.installed.values())
+
+    def is_installed(self, extension_id: str, release_id: str | None = None) -> bool:
+        inst = self.installed.get(extension_id)
+        if inst is None:
+            return False
+        if release_id is None:
+            return True
+        return inst.release_id == release_id
+
+    def check_compatibility(self, release: Release) -> CompatibilityReport:
+        return check_compatibility(release, self.arch, self.current_android_version)
+
+    def has_compatible_release(
+        self, extension: Extension, variant_id: str | None = None
+    ) -> bool:
+        return has_compatible_release(
+            extension, self.arch, self.current_android_version, variant_id
+        )
+
+    def recommend_variant(self, extension: Extension) -> Variant | None:
+        return recommend_variant(extension, self.arch, self.current_android_version)
+
+    def recommend_release(
+        self, extension: Extension, variant_id: str | None = None
+    ) -> Release | None:
+        return recommend_release(
+            extension, self.arch, self.current_android_version, variant_id
+        )
+
+    def detect_conflicts(self, extension: Extension) -> list[ConflictInfo]:
+        return detect_conflicts(extension, self.installed, self.catalog)
+
+    def find_update(self, extension_id: str) -> Release | None:
+        ext = self.catalog.get_extension(extension_id)
+        inst = self.installed.get(extension_id)
+        if ext is None or inst is None:
+            return None
+        return find_available_update(ext, inst, self.arch, self.current_android_version)
+
+    def list_updatable(self) -> list[tuple[Extension, InstalledPackage, Release]]:
+        updates: list[tuple[Extension, InstalledPackage, Release]] = []
+        for ext_id, inst in self.installed.items():
+            ext = self.catalog.get_extension(ext_id)
+            if ext is None:
+                continue
+            newer = find_available_update(ext, inst, self.arch, self.current_android_version)
+            if newer is not None:
+                updates.append((ext, inst, newer))
+        return updates
+
+    def plan_install(self, extension_id: str, release_id: str) -> OperationPlan:
+        ext = self.catalog.get_extension(extension_id)
+        if ext is None:
+            raise KeyError(f"Unknown extension: {extension_id}")
+        rel = ext.get_release(release_id)
+        if rel is None:
+            raise KeyError(f"Unknown release {release_id} for extension {extension_id}")
+        return plan_install(
+            ext, rel, self.installed, self.catalog, self.arch, self.current_android_version
+        )
+
+    def plan_uninstall(self, extension_id: str) -> OperationPlan:
+        inst = self.installed.get(extension_id)
+        if inst is None:
+            raise KeyError(f"Extension {extension_id} is not installed")
+        return plan_uninstall(self.catalog.get_extension(extension_id), inst)
+
+    # --- Internal execution helpers ---
+
+    def _emit_progress(
+        self,
+        extension_id: str,
+        release_id: str,
+        stage: str,
+        message: str,
+        fraction: float,
+    ) -> None:
+        clamped = max(0.0, min(1.0, fraction))
+        self._last_progress[extension_id] = (stage, message, clamped)
+        self.emit("operation-progress", extension_id, release_id, stage, message, clamped)
+
+    def _emit_log(self, extension_id: str, line: str) -> None:
+        buf = self._operation_logs.setdefault(extension_id, [])
+        buf.append(line)
+        if len(buf) > 1000:
+            del buf[: len(buf) - 1000]
+        self.emit("operation-log", extension_id, line)
+
+    def _fail_operation(self, extension_id: str, release_id: str, error: Exception) -> None:
+        self._emit_log(extension_id, f"ERROR: {error}")
+        last = self.get_last_progress(extension_id)
+        self._emit_progress(extension_id, release_id, "failed", _("Operation failed: {0}").format(error),
+                            last[2] if last else 0.0)
+        self._active_op = None
+        self.emit("operation-failed", extension_id, release_id, str(error))
+
+    def _cli_path(self) -> str:
+        return os.environ.get("WAYDROID_CLI_PATH", "waydroid-cli")
+
+    def _waydroid_data_dir(self) -> Path:
+        return Path(GLib.get_user_data_dir()) / "waydroid" / "data"
+
+    async def _set_session(self, running: bool) -> None:
+        waydroid = self.waydroid
+        if waydroid is None:
+            return
+        target = WaydroidState.RUNNING if running else WaydroidState.STOPPED
+        if waydroid.state == target or (not running and waydroid.state == WaydroidState.UNINITIALIZED):
+            return
+        change = waydroid.start_session if running else waydroid.stop_session
+        if not await change():
+            raise RuntimeError(_("Could not start Waydroid") if running else _("Could not stop Waydroid"))
+        if waydroid.state != target and not await wait_for_state(waydroid, target):
+            raise RuntimeError(_("Timed out waiting for the Waydroid session"))
+
+    async def _prepare_runtime(self) -> None:
+        await self._set_session(True)
+        controller = getattr(self.waydroid, "_controller", None)
+        if controller is not None and not await wait_for_state(
+            controller.property_model, True, state_property="boot-completed", timeout=30
+        ):
+            raise RuntimeError(_("Android did not finish booting"))
+
+    async def _execute_plan_transactions(
+        self,
+        extension_id: str,
+        release_id: str,
+        exec_plan: ExecutionPlan,
+        *,
+        new: InstalledPackage | None,
+        removed: list[InstalledPackage],
+        host_progress_range: tuple[float, float],
+    ) -> None:
+        steps = []
+        checkpoints: dict[int, str] = {}
+        for phase, batch in (
+            ("pre_hooks", exec_plan.pre_runtime_steps),
+            ("applying", exec_plan.host_steps),
+            ("post_hooks", exec_plan.post_runtime_steps),
+        ):
+            if batch:
+                checkpoints[len(steps)] = phase
+            for step in batch:
+                if step["action"] == "rm_apk":
+                    paths = resolve_installed_apk_data_paths(step["apks"], self._waydroid_data_dir())
+                    if paths:
+                        steps.append({"action": "rm_data", "paths": paths})
+                steps.append(step)
+        checkpoints[len(steps)] = "commit"
+        was_running = self.waydroid is not None and self.waydroid.state == WaydroidState.RUNNING
+
+        try:
+            with self.repository.installed_transaction(new, removed) as commit_records:
+                if steps:
+                    await self._run_transaction(
+                        extension_id, release_id, steps, checkpoints, was_running,
+                        host_progress_range, commit_records,
+                    )
+                else:
+                    commit_records()
+            for pkg in removed:
+                self.installed.pop(pkg.extension_id, None)
+            if new:
+                self.installed[new.extension_id] = new
+        finally:
+            if exec_plan.props_changed and self.waydroid is not None:
+                try:
+                    await self.waydroid.retry_load_privileged_properties()
+                except Exception as exc:
+                    logger.warning(f"Could not refresh Waydroid properties: {exc}")
+
+    async def _run_transaction(
+        self, extension_id: str, release_id: str, steps: list[dict[str, Any]],
+        checkpoints: dict[int, str], was_running: bool,
+        progress_range: tuple[float, float], commit_records: Callable[[], None],
+    ) -> None:
+        current_phase = ""
+        completed = False
+        phase_error: Exception | None = None
+        last_error = ""
+        expected_phases = iter(checkpoints.values())
+
+        async def on_phase(phase: str) -> bool:
+            nonlocal current_phase, completed, phase_error
+            try:
+                if phase == "rollback":
+                    await self._set_session(False)
+                    return True
+                if phase != next(expected_phases, None):
+                    raise RuntimeError(_("Unexpected transaction phase"))
+                current_phase = phase
+                if phase == "applying":
+                    await self._set_session(False)
+                elif phase in ("pre_hooks", "post_hooks"):
+                    await self._prepare_runtime()
+                elif phase == "commit":
+                    await self._set_session(was_running)
+                    commit_records()
+                    completed = True
+                return True
+            except Exception as exc:
+                phase_error = exc
+                return False
+
+        def on_line(line: str) -> Awaitable[bool] | None:
+            nonlocal last_error
+            self._emit_log(extension_id, line)
+            if line.startswith("[TX_PHASE] "):
+                return on_phase(line.removeprefix("[TX_PHASE] "))
+            if line.startswith("Error: "):
+                last_error = line.removeprefix("Error: ")
+            if line.startswith("[TX_STEP "):
+                header, action = line.split("] ", 1)
+                step_index = int(header.removeprefix("[TX_STEP ").split("/")[0])
+                start, end = progress_range
+                self._emit_progress(
+                    extension_id, release_id, current_phase,
+                    _("Executing {0} ({1}/{2})...").format(action, step_index, len(steps)),
+                    start + (end - start) * step_index / len(steps),
+                )
+            return None
+
+        tx_dir = self.cache_dir / "extensions_v2" / "tx"
+        tx_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=tx_dir) as plan:
+            json.dump({"steps": steps, "checkpoints": checkpoints}, plan)
+            plan.flush()
+            try:
+                rc = await self._run_command(["pkexec", self._cli_path(), "run_tx", plan.name], None, on_line)
+                if phase_error:
+                    raise phase_error
+                if rc != 0 or not completed:
+                    raise RuntimeError(last_error or _("Privileged transaction failed with exit code {0}").format(rc))
+            except BaseException:
+                if current_phase:
+                    await self._set_session(was_running)
+                raise
+
+    # --- Public transactional operations ---
+
+    async def install_release(
+        self,
+        extension_id: str,
+        release_id: str,
+        *,
+        remove_conflicts: bool = True,
+    ) -> OperationPlan:
+        async with self._lock:
+            plan = self.plan_install(extension_id, release_id)
+            assert plan.target_release is not None
+            release = plan.target_release
+
+            if plan.conflicts_to_remove and not remove_conflicts:
+                names = ", ".join(c.display_name for c in plan.conflicts_to_remove)
+                raise RuntimeError(_("Conflicting extensions installed: {0}").format(names))
+
+            self._active_op = (extension_id, release.id, plan.kind.value)
+            self._operation_logs[extension_id] = []
+            self.emit("operation-started", extension_id, release.id, plan.kind.value)
+
+            try:
+                # Stage 1: Streaming download & checksum verification (0% -> 35%).
+                self._emit_progress(
+                    extension_id,
+                    release.id,
+                    "downloading",
+                    _("Downloading {0} {1}...").format(plan.extension.name, release.version),
+                    0.02,
+                )
+                self._emit_log(
+                    extension_id,
+                    f"Starting {plan.kind.value} for {extension_id}@{release.id}",
+                )
+
+                def on_dl_progress(fname: str, downloaded: int, total: int) -> None:
+                    if total > 0:
+                        ratio = downloaded / total
+                        mb_done = downloaded / (1024 * 1024)
+                        mb_tot = total / (1024 * 1024)
+                        msg = _("Downloading {0} ({1:.1f} / {2:.1f} MB)").format(
+                            fname, mb_done, mb_tot
+                        )
+                        frac = 0.05 + 0.30 * ratio
+                    else:
+                        mb_done = downloaded / (1024 * 1024)
+                        msg = _("Downloading {0} ({1:.1f} MB)").format(fname, mb_done)
+                        frac = 0.20
+                    self._emit_progress(extension_id, release.id, "downloading", msg, frac)
+
+                startdir = await self.downloader.download_release(
+                    extension_id, release, self.arch, on_progress=on_dl_progress
+                )
+                self._emit_log(extension_id, f"Downloaded release assets to {startdir}")
+
+                # Stage 2: Unprivileged fakeroot build (35% -> 55%).
+                self._emit_progress(
+                    extension_id,
+                    release.id,
+                    "building",
+                    _("Building package in fakeroot..."),
+                    0.38,
+                )
+                build_argv = [
+                    self._cli_path(),
+                    "call_package",
+                    str(startdir),
+                    release.package_name,
+                    release.version,
+                ]
+                build_env = {
+                    "CARCH": self.arch,
+                    "SDK": self.android_version_to_sdk(self.current_android_version),
+                }
+                self._emit_log(extension_id, f"$ {' '.join(build_argv)}")
+                rc = await self._run_command(
+                    build_argv,
+                    build_env,
+                    lambda line: self._emit_log(extension_id, line),
+                )
+                if rc != 0:
+                    raise RuntimeError(_("Package build failed with exit code {0}").format(rc))
+
+                archive_path = startdir / f"{release.package_name}-{release.version}.tar.gz"
+                manifest_path = startdir / "manifest.json"
+                if not archive_path.is_file():
+                    raise FileNotFoundError(f"Built package archive missing: {archive_path}")
+
+                installed_files: list[str] = []
+                if manifest_path.is_file():
+                    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    installed_files = [str(f) for f in (manifest_data.get("files") or [])]
+
+                # Stage 3: Privilege-separated batched transaction (55% -> 98%).
+                conflicting_pkgs = [
+                    self.installed[c.extension_id]
+                    for c in plan.conflicts_to_remove
+                    if c.extension_id in self.installed
+                ]
+                exec_plan = build_install_execution_plan(
+                    operation_kind=plan.kind,
+                    target_release=release,
+                    startdir=startdir,
+                    archive_path=archive_path,
+                    existing_installed=plan.existing_installed,
+                    conflicting_installed=conflicting_pkgs,
+                )
+                legacy_dir_name = (
+                    plan.existing_installed.legacy_dir_name
+                    if plan.existing_installed is not None
+                    else None
+                )
+                new_record = InstalledPackage(
+                    extension_id=extension_id,
+                    release_id=release.id,
+                    version=release.version,
+                    variant=release.variant,
+                    package_name=release.package_name,
+                    installed_files=installed_files,
+                    props=sorted(release.hooks.props.keys()),
+                    provides=list(plan.extension.provides),
+                    conflicts=list(plan.extension.conflicts),
+                    hooks=release.hooks,
+                    installed_at=int(time.time()),
+                    legacy_dir_name=legacy_dir_name,
+                )
+                await self._execute_plan_transactions(
+                    extension_id, release.id, exec_plan, new=new_record, removed=conflicting_pkgs,
+                    host_progress_range=(0.55, 0.97),
+                )
+
+                self._emit_progress(
+                    extension_id, release.id, "completed", _("Completed"), 1.0
+                )
+                self._emit_log(extension_id, f"Successfully completed {plan.kind.value}.")
+                self._active_op = None
+                self.emit("installed-changed")
+                self.emit(
+                    "operation-completed",
+                    extension_id,
+                    release.id,
+                    plan.kind.value,
+                    json.dumps(list(plan.notices), ensure_ascii=False),
+                )
+                return plan
+            except Exception as exc:
+                logger.error(f"Operation failed for {extension_id}@{release.id}: {exc}")
+                self._fail_operation(extension_id, release.id, exc)
+                raise
+            finally:
+                self._active_op = None
+
+    async def uninstall_extension(self, extension_id: str) -> OperationPlan:
+        async with self._lock:
+            plan = self.plan_uninstall(extension_id)
+            assert plan.existing_installed is not None
+            inst = plan.existing_installed
+
+            self._active_op = (extension_id, inst.release_id, OperationKind.UNINSTALL.value)
+            self._operation_logs[extension_id] = []
+            self.emit(
+                "operation-started",
+                extension_id,
+                inst.release_id,
+                OperationKind.UNINSTALL.value,
+            )
+
+            try:
+                self._emit_progress(
+                    extension_id,
+                    inst.release_id,
+                    "uninstalling",
+                    _("Uninstalling {0}...").format(plan.extension.name),
+                    0.10,
+                )
+                self._emit_log(
+                    extension_id,
+                    f"Starting uninstall for {extension_id}@{inst.release_id}",
+                )
+
+                exec_plan = build_uninstall_execution_plan(inst)
+                await self._execute_plan_transactions(
+                    extension_id,
+                    inst.release_id,
+                    exec_plan,
+                    new=None,
+                    removed=[inst],
+                    host_progress_range=(0.20, 0.85),
+                )
+
+                self._emit_progress(
+                    extension_id, inst.release_id, "completed", _("Uninstalled"), 1.0
+                )
+                self._emit_log(extension_id, "Uninstallation completed.")
+                self._active_op = None
+                self.emit("installed-changed")
+                self.emit(
+                    "operation-completed",
+                    extension_id,
+                    inst.release_id,
+                    OperationKind.UNINSTALL.value,
+                    json.dumps(list(plan.notices), ensure_ascii=False),
+                )
+                return plan
+            except Exception as exc:
+                logger.error(f"Uninstall failed for {extension_id}: {exc}")
+                self._fail_operation(extension_id, inst.release_id, exc)
+                raise
+            finally:
+                self._active_op = None
