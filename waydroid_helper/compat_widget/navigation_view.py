@@ -91,20 +91,18 @@ class NavigationViewMeta(type(GObject.Object)):
             def on_destroy(widget):
                 widget._navigation_stack.clear()
                 widget._pages.clear()
-                widget.maybe_removed = None
                 child = widget.get_first_child()
                 if child is not None:
                     child.unparent()
 
             def __init__(self):
                 super(self.__class__, self).__init__()
-                self.maybe_removed = None
                 self._pages = []
-                self._navigation_stack  = []
+                self._navigation_stack = []
                 self._navigation_view = Adw.Leaflet()
                 self._navigation_view.set_can_unfold(False)
                 self._navigation_view.set_can_navigate_back(True)
-                self._navigation_view.connect(
+                self._transition_handler = self._navigation_view.connect(
                     "notify::child-transition-running", self._on_visible_child_changed
                 )
                 self.set_layout_manager(Gtk.BinLayout())
@@ -131,11 +129,16 @@ class NavigationViewMeta(type(GObject.Object)):
                     logger.warning("Page is already in navigation stack")
                     return
 
-                if not self._navigation_view.get_page(page):
-                    self._navigation_view.append(page)
-                self._navigation_stack.append(page)
-                self._navigation_view.get_page(page).set_navigatable(True)
-                self._navigation_view.set_visible_child(page)
+                leaflet = self._navigation_view
+                # Switching pages can finish an earlier animation synchronously.
+                # Reconcile the stack after Leaflet has selected the new page.
+                with leaflet.handler_block(self._transition_handler):
+                    if page.get_parent() != leaflet:
+                        leaflet.append(page)
+                    self._navigation_stack.append(page)
+                    leaflet.get_page(page).set_navigatable(True)
+                    leaflet.set_visible_child(page)
+                self._on_visible_child_changed(leaflet, None)
 
             def add(self, page):
                 for p in set(self._navigation_stack + self._pages):
@@ -153,61 +156,36 @@ class NavigationViewMeta(type(GObject.Object)):
                     self._pages.remove(page)
 
             def pop(self) -> bool:
-                if len(self._navigation_stack) > 1:
-                    self.maybe_removed = self._navigation_stack.pop()
-                    self._navigation_view.get_page(self.maybe_removed).set_navigatable(False)
-                    self._navigation_view.set_visible_child(self._navigation_stack[-1])
-                    self._on_visible_child_changed(self._navigation_view, None)
-                    return True
-                return False
+                if len(self._navigation_stack) <= 1:
+                    return False
+                leaflet = self._navigation_view
+                with leaflet.handler_block(self._transition_handler):
+                    page = self._navigation_stack.pop()
+                    leaflet.get_page(page).set_navigatable(False)
+                    leaflet.set_visible_child(self._navigation_stack[-1])
+                self._on_visible_child_changed(leaflet, None)
+                return True
 
             def _on_visible_child_changed(self, leaflet, pspec):
-                """
-                AdwLeaflet - 处理手势或键盘触发的导航返回
-                """
-                if not self._navigation_view.get_child_transition_running():
-                    current_page = self._navigation_view.get_visible_child()
-
-                    # 检查是否有 maybe_removed 页面需要处理
-                    if self.maybe_removed is not None:
-                        # 如果页面不在永久页面列表中，从视图中移除
-                        if self.maybe_removed not in self._pages:
-                            self._navigation_view.remove(self.maybe_removed)
-
-                        # 清理状态
-                        self.maybe_removed = None
-                        return
-
-                    # 检查当前页面是否在导航栈中
-                    if current_page == self._navigation_stack[-1] or current_page not in self._navigation_stack:
-                        return
-
-                    # 找到当前页面在栈中的位置
-                    current_index = self._navigation_stack.index(current_page)
-
-                    # 移除当前页面之后的所有页面（用户可能跳过了多个页面）
-                    while len(self._navigation_stack) > current_index + 1:
-                        page_to_remove = self._navigation_stack.pop()
-                        self._navigation_view.get_page(page_to_remove).set_navigatable(False)
-
-                        # 如果页面不在永久页面列表中，从视图中移除
-                        if page_to_remove not in self._pages:
-                            self._navigation_view.remove(page_to_remove)
+                if leaflet.get_child_transition_running():
+                    return
+                current = leaflet.get_visible_child()
+                if current not in self._navigation_stack:
+                    return
+                # Back gestures change the visible child directly.
+                while self._navigation_stack[-1] != current:
+                    page = self._navigation_stack.pop()
+                    leaflet.get_page(page).set_navigatable(False)
+                for item in list(leaflet.get_pages()):
+                    page = item.get_child()
+                    if page not in self._navigation_stack and page not in self._pages:
+                        leaflet.remove(page)
 
             def push_by_tag(self, tag):
                 for page in self._pages:
                     if page.get_tag() == tag:
-
-                        if page in self._navigation_stack:
-                            logger.warning("Page is already in navigation stack")
-                            return
-
-                        if not self._navigation_view.get_page(page):
-                            self._navigation_view.append(page)
-
-                        self._navigation_stack.append(page)
-                        self._navigation_view.get_page(page).set_navigatable(True)
-                        self._navigation_view.set_visible_child(page)
+                        self.push(page)
+                        return
 
             attrs["_on_visible_child_changed"] = _on_visible_child_changed
 
