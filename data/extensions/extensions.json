@@ -10,29 +10,6 @@
         "path": "teto",
         "list": [
           {
-            "path": "teto-android13",
-            "list": [
-              {
-                "name": "teto-a13",
-                "description": "Open-source ARM64-to-x86_64 translation based on Berberis. Built for Android 13 (LineageOS 20) with the RegisterNatives and Vulkan 1.4 compatibility shims.",
-                "version": "v1.0.0",
-                "path": "teto-a13-v1.0.0",
-                "local_path": "arm_translation/teto-a13",
-                "android_version": "13",
-                "arch": ["x86_64"],
-                "files": ["prop.json", "EXTENSION"],
-                "provides": ["arm_translaton"],
-                "conflicts": ["arm_translaton"],
-                "source_x86_64": [
-                  "teto-a13-files.zip::https://github.com/YuryenUcahh/teto-waydroid-a13/releases/download/v1.0.0/teto-a13-files.zip"
-                ],
-                "sha256sums_x86_64": [
-                  "8a70cd0129ab9a6fedc3c53088ae031e9e3db0797df41e99990463080b085030"
-                ]
-              }
-            ]
-          },
-          {
             "path": "teto-android17",
             "list": [
               {
@@ -51,6 +28,29 @@
                 ],
                 "sha256sums_x86_64": [
                   "eb2610acc8cab63ca20d00f11d2a88d20c57507453af12a273fdaecba6a34428"
+                ]
+              }
+            ]
+          },
+          {
+            "path": "teto-android13",
+            "list": [
+              {
+                "name": "teto-a13",
+                "description": "Open-source ARM64-to-x86_64 translation based on Berberis. Built for Android 13 (LineageOS 20) with the RegisterNatives and Vulkan 1.4 compatibility shims.",
+                "version": "v1.0.0",
+                "path": "teto-a13-v1.0.0",
+                "local_path": "arm_translation/teto-a13",
+                "android_version": "13",
+                "arch": ["x86_64"],
+                "files": ["prop.json", "EXTENSION"],
+                "provides": ["arm_translaton"],
+                "conflicts": ["arm_translaton"],
+                "source_x86_64": [
+                  "teto-a13-files.zip::https://github.com/YuryenUcahh/teto-waydroid-a13/releases/download/v1.0.0/teto-a13-files.zip"
+                ],
+                "sha256sums_x86_64": [
+                  "8a70cd0129ab9a6fedc3c53088ae031e9e3db0797df41e99990463080b085030"
                 ]
               }
             ]
