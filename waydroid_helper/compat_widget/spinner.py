@@ -70,9 +70,11 @@ class Spinner(Gtk.Widget, metaclass=SpinnerMeta):
     def set_size_request(self, width: int, height: int):
         self._spinner.set_size_request(width, height)
 
-    def on_destroy(self, widget):
-        self._spinner.unparent()
-        self._spinner = None
+    @staticmethod
+    def on_destroy(widget):
+        child = widget.get_first_child()
+        if child is not None:
+            child.unparent()
     
     def __init__(self):
         pass    

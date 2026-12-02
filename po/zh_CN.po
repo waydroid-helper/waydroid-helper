@@ -1230,6 +1230,10 @@ msgid "All"
 msgstr "全部"
 
 #: waydroid_helper/extensions/manager.py
+msgid "Administrator authorization was cancelled."
+msgstr "管理员授权已取消。"
+
+#: waydroid_helper/extensions/manager.py
 msgid "Android did not finish booting"
 msgstr "Android 未能完成启动"
 

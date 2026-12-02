@@ -503,6 +503,8 @@ class ExtensionManager(GObject.Object):
                 rc = await self._run_command(["pkexec", self._cli_path(), "run_tx", plan.name], None, on_line)
                 if phase_error:
                     raise phase_error
+                if rc == 126 and not current_phase and not last_error:
+                    raise RuntimeError(_("Administrator authorization was cancelled."))
                 if rc != 0 or not completed:
                     raise RuntimeError(last_error or _("Privileged transaction failed with exit code {0}").format(rc))
             except BaseException:

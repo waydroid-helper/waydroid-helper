@@ -569,8 +569,10 @@ def test_uninstall_failure_preserves_files_records_and_session(tmp_path, monkeyp
         monkeypatch.setattr(Path, "rename", refuse_record_move)
 
     initial_state = waydroid.state
-    with pytest.raises((RuntimeError, OSError)):
+    with pytest.raises((RuntimeError, OSError)) as error:
         asyncio.run(mgr.uninstall_extension("demo"))
+    if failure == "authorization":
+        assert str(error.value) == "Administrator authorization was cancelled."
     assert len(calls) == 1
     assert waydroid.state == initial_state
     assert mgr.is_installed("demo", "1")

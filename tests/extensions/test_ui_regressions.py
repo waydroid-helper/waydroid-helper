@@ -67,6 +67,17 @@ def test_browse_view_does_not_call_gtk_4_10_set_placeholder_text() -> None:
 
 
 @pytest.mark.skipif(not GTK_AVAILABLE, reason="No graphical display available for GTK4")
+def test_spinner_releases_child_after_python_attributes_are_cleared() -> None:
+    from waydroid_helper.compat_widget import Spinner
+
+    spinner = Spinner()
+    child = spinner.get_first_child()
+    spinner.__dict__.clear()
+    spinner.run_dispose()
+    assert child.get_parent() is None
+
+
+@pytest.mark.skipif(not GTK_AVAILABLE, reason="No graphical display available for GTK4")
 def test_ui_offline_keeps_installed_accessible_and_detail_page_disconnects_on_pop(
     tmp_path: Path,
 ) -> None:
