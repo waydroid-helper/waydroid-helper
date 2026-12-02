@@ -3,7 +3,11 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from gettext import pgettext
 from typing import Protocol
+
+
+_ARROW_GLYPHS = {"Up": "↑", "Down": "↓", "Left": "←", "Right": "→"}
 
 
 class KeyType(Enum):
@@ -73,6 +77,7 @@ class KeyRegistry:
 
     def __init__(self, symbol_resolver: KeySymbolResolver | None = None):
         self._symbol_resolver = symbol_resolver
+        self.keycap_labels: dict[str, str] = {}
         self._keys: dict[int, Key] = {}  # keyval -> Key
         self._names: dict[str, Key] = {}  # name -> Key
         self._init_standard_keys()
@@ -134,6 +139,10 @@ class KeyRegistry:
         self.register_key("Mouse_Left", -1, KeyType.MOUSE)
         self.register_key("Mouse_Middle", -2, KeyType.MOUSE)
         self.register_key("Mouse_Right", -3, KeyType.MOUSE)
+        for code, name in enumerate(
+            ("Wheel_Up", "Wheel_Down", "Wheel_Left", "Wheel_Right"), 1
+        ):
+            self.register_key(name, -32768 - code, KeyType.MOUSE)
         self.register_key("Mouse_Back", -8, KeyType.MOUSE)
         self.register_key("Mouse_Forward", -9, KeyType.MOUSE)
 
@@ -295,10 +304,33 @@ class KeyCombination:
     def __contains__(self, key: Key):
         return key in self.keys
 
+    def _keycap_names(self, labels=None):
+        wheel = pgettext("Mouse wheel keycap", "Wheel")
+        names = {
+            "Wheel_Up": wheel + "↑", "Wheel_Down": wheel + "↓",
+            "Wheel_Left": wheel + "←", "Wheel_Right": wheel + "→",
+        }
+        for key in self.keys:
+            if labels and key.name in labels:
+                yield labels[key.name]
+            elif key.key_type == KeyType.MODIFIER:
+                yield key.name.removesuffix("_L").removesuffix("_R")
+            elif key.name.startswith("Pad_"):
+                yield key.name.removeprefix("Pad_").replace("_", " ")
+            else:
+                yield names.get(key.name, key.name)
+
     @property
     def display_text(self) -> str:
-        """获取显示文本"""
-        return str(self)
+        return self.format_keycap()
+
+    def format_keycap(self, labels: dict[str, str] | None = None) -> str:
+        return "+".join(_ARROW_GLYPHS.get(name, name) for name in self._keycap_names(labels))
+
+    def matches_saved_label(self, text: str) -> bool:
+        # Older layouts saved either raw key names (Ctrl_L+Up) or the
+        # generated caption (Ctrl+Up). Only refresh those exact captions.
+        return text == str(self) or text == "+".join(self._keycap_names())
 
     @property
     def has_modifiers(self) -> bool:
@@ -333,3 +365,12 @@ class KeyCombination:
     def is_subset_of(self, other: "KeyCombination") -> bool:
         """检查此组合是否是另一个组合的子集"""
         return self.get_frozen_keys().issubset(other.get_frozen_keys())
+
+
+def bound_trigger(keys: set[KeyCombination]) -> str | None:
+    """A continuous axis has one physical source. Chords retain digital semantics."""
+    if len(keys) == 1:
+        combo = next(iter(keys))
+        if len(combo) == 1 and combo.keys[0].name in ("Pad_LT", "Pad_RT"):
+            return combo.keys[0].name[4:]
+    return None

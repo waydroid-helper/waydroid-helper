@@ -1,11 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 from argparse import ArgumentParser
+from pathlib import Path
 from platform import system
 
 parser = ArgumentParser()
 parser.add_argument("--binary", action="store_true")
 options = parser.parse_args()
+
+# WidgetFactory discovers controls at runtime, so PyInstaller cannot infer
+# their imports from the entry point. Use the same modules Meson staged.
+components_dir = Path("usr/share/waydroid-helper/waydroid_helper/controller/widgets/components")
+mapping_components = [
+    f"waydroid_helper.controller.widgets.components.{source.stem}"
+    for source in sorted(components_dir.glob("*.py")) if source.stem != "__init__"
+]
 
 a = Analysis(
     ["waydroid-helper"],
@@ -20,6 +29,7 @@ a = Analysis(
     pathex=["usr/share/waydroid-helper"],
     datas=[
         ("LICENSE", "."),
+        ("usr/share/waydroid-helper/waydroid_helper/controller/android/task-monitor.dex", "waydroid_helper/controller/android"),
         ("usr/share/glib-2.0", "share/glib-2.0"),
         ("usr/share/icons", "share/icons"),
         ("usr/share/locale", "share/locale"),
@@ -30,13 +40,13 @@ a = Analysis(
         ("usr/share/waydroid-helper/waydroid-helper.gresource", "share/waydroid-helper/"),
         ("usr/share/waydroid-helper/waydroid_helper/controller/third_party/scrcpy-server", "share/waydroid-helper/waydroid_helper/controller/third_party/"),
     ],
-    hiddenimports=[ 'gi' ],
+    hiddenimports=['gi', *mapping_components],
     hookspath=['hooks'],
     hooksconfig={
         "gi": {
             "icons": ["Adwaita"],
             "themes": ["Adwaita"],
-            "module-versions": {"Gtk": "4.0"},
+            "module-versions": {"Gtk": "4.0", "Rsvg": "2.0"},
         }
     },
     runtime_hooks=[],

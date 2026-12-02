@@ -1,6 +1,7 @@
 #!/usr/bin/make -f
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
 
 %:
 	dh $@
@@ -8,6 +9,39 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 override_dh_auto_configure:
 	# Some minimal Debian and Raspbian builders do not ship systemd.pc. Give
 	# Meson both fallback paths so the system and user units are always packaged.
-	dh_auto_configure -- --prefix=/usr \
+	features=; \
+	if pkg-config --exists 'gtk4 >= 4.24' wlroots-0.20; then \
+		features="-Dembedded_window=enabled -Dgamepad=enabled"; \
+	fi; \
+	dh_auto_configure -- --prefix=/usr --wrap-mode=nodownload $$features \
 		-Dsystemd-system-unit-dir=/usr/lib/systemd/system \
 		-Dsystemd-user-unit-dir=/usr/lib/systemd/user
+
+package_dir = debian/waydroid-helper
+execute_after_dh_auto_install:
+	sh packaging/obs/install-private-casilda.sh $(package_dir) /usr/lib/$(DEB_HOST_MULTIARCH)
+
+casilda_typelib = $(wildcard $(package_dir)/usr/lib/*/waydroid-helper/casilda/Casilda-1.0.typelib)
+manette_typelib = $(wildcard $(package_dir)/usr/lib/*/waydroid-helper/gamepad/Manette-0.2.typelib)
+
+override_dh_installdocs:
+	dh_installdocs
+ifneq ($(casilda_typelib),)
+	install -m644 subprojects/casilda/COPYING $(package_dir)/usr/share/doc/waydroid-helper/Casilda-COPYING
+endif
+ifneq ($(manette_typelib),)
+	install -m644 subprojects/libmanette/COPYING $(package_dir)/usr/share/doc/waydroid-helper/libmanette-COPYING
+endif
+
+override_dh_makeshlibs:
+	dh_makeshlibs -Xusr/lib/$(DEB_HOST_MULTIARCH)/waydroid-helper/
+
+override_dh_gencontrol:
+	deps=; \
+	if [ -n "$(casilda_typelib)" ]; then \
+		deps=gir1.2-shumate-1.0; \
+	fi; \
+	if [ -n "$(manette_typelib)" ]; then \
+		deps="$$deps, gir1.2-gudev-1.0, gir1.2-rsvg-2.0"; \
+	fi; \
+	dh_gencontrol -- "-Vwaydroid:FeatureDepends=$$deps"

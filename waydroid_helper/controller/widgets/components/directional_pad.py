@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import math
 from enum import Enum
-from gettext import pgettext
+from gettext import gettext as _, pgettext
 from typing import TYPE_CHECKING, Callable, TypedDict, cast
+
+from waydroid_helper.controller.widgets.base import control_art as art
 
 from waydroid_helper.controller.core.handler.event_handlers import InputEvent
 
@@ -22,7 +23,10 @@ from waydroid_helper.controller.core import (
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.widgets import BaseWidget
-from waydroid_helper.controller.widgets.config import create_dropdown_config
+from waydroid_helper.controller.widgets.config import (
+    create_dropdown_config,
+    create_slider_config,
+)
 from waydroid_helper.controller.widgets.decorators import (Editable, Resizable,
                                                            ResizableDecorator)
 from waydroid_helper.util.log import logger
@@ -30,6 +34,7 @@ from waydroid_helper.util.log import logger
 class MovementMode(Enum):
     SMOOTH = "smooth"
     INSTANT = "instant"
+    PAN = "pan"
 
 class MovementState(Enum):
     """方向盘移动状态"""
@@ -52,9 +57,14 @@ class DirectionalPadEditableRegion(TypedDict):
 class DirectionalPad(BaseWidget):
     """方向键组件"""
 
+    CENTER_MAPPING_HINT = True
     MAPPING_MODE_WIDTH = 80
     MAPPING_MODE_HEIGHT = 80
     WIDGET_NAME = pgettext("Controller Widgets", "Directional Pad")
+    PLACED_HINT = pgettext(
+        "Controller Widgets",
+        "Place the pad over the movement wheel, then click a direction to change its key",
+    )
     WIDGET_DESCRIPTION = pgettext(
         "Controller Widgets",
         "Drag and place it onto the game's movement wheel to control walking direction. After assigning keys, drag the dotted frame to resize the button; make sure the blue frame of the directional pad matches the size of the game wheel.",
@@ -150,22 +160,32 @@ class DirectionalPad(BaseWidget):
         # 初始化编辑区域字典
         self.edit_regions: dict[str, DirectionalPadEditableRegion] = {}
 
-        
-
         # 移动模式设置
         # self._movement_mode: MovementMode = MovementMode.SMOOTH
         movement_mode_config = create_dropdown_config(
             key="movement_mode",
             label=pgettext("Controller Widgets", "Operating Method"),
-            options=[MovementMode.SMOOTH.value, MovementMode.INSTANT.value],
+            options=[mode.value for mode in MovementMode],
             option_labels={
-                MovementMode.SMOOTH.value: pgettext("Controller Widgets", "Slide control"),
-                MovementMode.INSTANT.value: pgettext("Controller Widgets", "Click control"),
+                MovementMode.PAN.value: _("Camera pan"),
+                MovementMode.SMOOTH.value: pgettext(
+                    "Controller Widgets", "Slide control"
+                ),
+                MovementMode.INSTANT.value: pgettext(
+                    "Controller Widgets", "Click control"
+                ),
             },
             value=MovementMode.SMOOTH.value,
-            description=pgettext("Controller Widgets", "Adjusts the operating method of the directional pad")
+            description=pgettext(
+                "Controller Widgets",
+                "Adjusts the operating method of the directional pad",
+            ),
         )
         self.add_config_item(movement_mode_config)
+        self.add_config_item(
+            create_slider_config("pan_speed", _("Camera speed (%)"), 100, 10, 400)
+        )
+        self.config_manager.set_visible("pan_speed", False)
         self.add_config_change_callback("movement_mode", lambda key, value, restoring: self.set_movement_mode(value))
         self.swipehold_radius_factor = 1
 
@@ -186,10 +206,30 @@ class DirectionalPad(BaseWidget):
         self._move_steps_total = max_steps
 
     def set_movement_mode(self, mode: str):
-        if mode not in [MovementMode.SMOOTH.value, MovementMode.INSTANT.value]:
-            # self._movement_mode = MovementMode.SMOOTH
-            return
-        # self._movement_mode = MovementMode(mode)
+        self.config_manager.set_visible("pan_speed", mode == MovementMode.PAN.value)
+
+    async def _pan_camera(self, target):
+        # A keyboard direction represents velocity. Integrate elapsed time so
+        # a delayed UI frame cannot turn a held key into a large camera jump.
+        loop = asyncio.get_running_loop()
+        last = loop.time()
+        cx, cy = self.center
+        while self._joystick_active and target != self.center:
+            await asyncio.sleep(0.016)
+            now = loop.time()
+            step = min(now - last, 0.05) * self.get_config_value("pan_speed") / 50
+            last = now
+            x = self._current_position[0] + (target[0] - cx) * step
+            y = self._current_position[1] + (target[1] - cy) * step
+            self._current_position = (
+                min(max(x, self.x), self.x + self.width),
+                min(max(y, self.y), self.y + self.height),
+            )
+            self._emit_touch_event(AMotionEventAction.MOVE)
+            if self._current_position != (x, y):
+                self._emit_touch_event(AMotionEventAction.UP)
+                self._current_position = self.center
+                self._emit_touch_event(AMotionEventAction.DOWN)
 
     def __del__(self):
         """清理异步任务"""
@@ -229,6 +269,11 @@ class DirectionalPad(BaseWidget):
         # 根据移动模式决定是否使用平滑移动
         use_smooth = smooth and self.get_config_value("movement_mode") == MovementMode.SMOOTH.value
 
+        if self.get_config_value("movement_mode") == MovementMode.PAN.value:
+            if self._joystick_active:
+                self._movement_task = asyncio.create_task(self._pan_camera(target))
+            return
+
         if use_smooth:
             # 创建平滑移动任务
             self._movement_task = asyncio.create_task(
@@ -245,7 +290,6 @@ class DirectionalPad(BaseWidget):
         try:
             await self._set_movement_state(MovementState.MOVING)
             self._current_position = target
-            self.queue_draw()
             if self._joystick_active:
                 self._emit_touch_event(AMotionEventAction.MOVE)
         except asyncio.CancelledError:
@@ -281,7 +325,6 @@ class DirectionalPad(BaseWidget):
 
                 if self._joystick_active:
                     self._emit_touch_event(AMotionEventAction.MOVE)
-                self.queue_draw()
 
                 move_steps_count += 1
 
@@ -291,7 +334,6 @@ class DirectionalPad(BaseWidget):
 
             # 确保到达最终位置
             self._current_position = target
-            self.queue_draw()
 
         except asyncio.CancelledError:
             raise
@@ -419,95 +461,11 @@ class DirectionalPad(BaseWidget):
     def get_layout_direction_keys(self) -> dict[str, KeyCombination | None]:
         return dict(self.direction_keys)
 
-    def draw_direction_buttons(
-        self,
-        cr: "Context[Surface]",
-        center_x: float,
-        center_y: float,
-        outer_radius: float,
-        inner_radius: float,
-    ):
-        """绘制四个方向的按钮区域"""
-        button_radius = (outer_radius + inner_radius) / 2
-        button_size = (outer_radius - inner_radius) / 2
-
-        # 方向位置计算
-        direction_positions = {
-            "up": (center_x, center_y - button_radius),
-            "down": (center_x, center_y + button_radius),
-            "left": (center_x - button_radius, center_y),
-            "right": (center_x + button_radius, center_y),
-        }
-
-        for direction in self.DIRECTIONS:
-            x, y = direction_positions[direction]
-            key = self.direction_keys[direction]
-            is_pressed = self.pressed_directions[direction]
-
-            # 根据按下状态选择颜色
-            if is_pressed:
-                cr.set_source_rgba(0.2, 0.7, 0.2, 0.9)  # 按下时为绿色
-            else:
-                cr.set_source_rgba(0.5, 0.5, 0.5, 0.8)  # 默认为灰色
-
-            # 绘制方向按钮圆圈
-            cr.arc(x, y, button_size, 0, 2 * math.pi)
-            cr.fill()
-
-            # 绘制方向按钮边框
-            cr.set_source_rgba(0.3, 0.3, 0.3, 1.0)
-            cr.set_line_width(1)
-            cr.arc(x, y, button_size, 0, 2 * math.pi)
-            cr.stroke()
-
-            # 绘制按键文字
-            key_text = str(key) if key else ""
-
-            cr.set_source_rgba(1, 1, 1, 1)  # 白色文字
-            cr.select_font_face("Arial", 0, 1)
-
-            # 根据按键长度调整字体大小
-            if len(key_text) <= 1:
-                cr.set_font_size(14)
-            elif len(key_text) <= 3:
-                cr.set_font_size(10)
-            else:
-                cr.set_font_size(8)
-
-            text_extents = cr.text_extents(key_text)
-            text_x = x - text_extents.width / 2
-            text_y = y + text_extents.height / 2
-            cr.move_to(text_x, text_y)
-            cr.show_text(key_text)
-            cr.new_path()  # 清除路径
-
     def draw_text_content(self, cr: "Context[Surface]", width: int, height: int):
         """重写文本绘制 - 显示按键映射信息"""
 
-    def draw_selection_border(self, cr: "Context[Surface]", width: int, height: int):
-        """重写选择边框绘制 - 绘制圆形边框适配圆形方向盘"""
-        center_x = width / 2
-        center_y = height / 2
-        radius = min(width, height) / 2 - 5
-
-        # 绘制圆形选择边框
-        cr.set_source_rgba(0.2, 0.6, 1.0, 0.8)
-        cr.set_line_width(3)
-        cr.arc(center_x, center_y, radius + 3, 0, 2 * math.pi)
-        cr.stroke()
-
-    def draw_mapping_mode_background(
-        self, cr: "Context[Surface]", width: int, height: int
-    ):
-        """映射模式下的背景绘制 - 圆形背景"""
-        center_x = width / 2
-        center_y = height / 2
-        radius = min(width, height) / 2 - 2  # 减少边距
-
-        # 绘制单一背景色的圆形
-        cr.set_source_rgba(0.6, 0.6, 0.6, 0.5)  # 统一的半透明灰色
-        cr.arc(center_x, center_y, radius, 0, 2 * math.pi)
-        cr.fill()
+    def draw_mapping_mode_background(self, cr, width, height):
+        art.disc(cr, width/2, height/2, min(width, height)/2 - 2, art.HINT)
 
     def draw_mapping_mode_content(
         self, cr: "Context[Surface]", width: int, height: int
@@ -518,6 +476,8 @@ class DirectionalPad(BaseWidget):
         radius = min(width, height) / 2 - 2  # 减少边距
         inner_radius = radius * 0.3
         button_radius = (radius + inner_radius) / 2
+        art.disc(cr, center_x, center_y, radius * 0.22, art.BODY)
+        art.compass(cr, center_x, center_y, inner_radius + 1)
 
         # 方向位置计算
         direction_positions = {
@@ -532,28 +492,16 @@ class DirectionalPad(BaseWidget):
             key = self.direction_keys[direction]
 
             # 只绘制按键文字，不绘制按钮背景和边框
-            key_text = str(key) if key else "?"
-
-            cr.set_source_rgba(1, 1, 1, 0.9)  # 白色文字
-            cr.select_font_face("Arial", 0, 1)
+            key_text = key.format_keycap(self.key_registry.keycap_labels) if key else "?"
 
             # 根据按键长度调整字体大小
             if len(key_text) <= 1:
-                cr.set_font_size(10)  # 映射模式下稍小的字体
+                size = 10
             elif len(key_text) <= 3:
-                cr.set_font_size(8)
+                size = 8
             else:
-                cr.set_font_size(6)
-
-            text_extents = cr.text_extents(key_text)
-            text_x = x - text_extents.width / 2
-            text_y = y + text_extents.height / 2
-            cr.move_to(text_x, text_y)
-            cr.show_text(key_text)
-            cr.new_path()  # 清除路径
-
-        if self._joystick_active:
-            self._draw_joystick_dot(cr, width, height)
+                size = 6
+            art.caption(cr, x, y, key_text, size, (1, 1, 1, 0.9))
 
     def get_direction_from_key(self, key_combination: KeyCombination) -> str | None:
         """根据按键组合获取对应的方向"""
@@ -605,7 +553,6 @@ class DirectionalPad(BaseWidget):
             else:
                 self._move_to(target, smooth=False)
 
-
             # 这里可以调用具体的方向处理方法
             self.on_direction_triggered(direction, key_combination)
             return True
@@ -637,31 +584,6 @@ class DirectionalPad(BaseWidget):
         else:
             return False
 
-    def _draw_joystick_dot(
-        self, cr: "Context[Surface]", map_width: int, map_height: int
-    ):
-        """在映射模式下绘制代表摇杆位置的红点"""
-        # 1. 计算摇杆相对于其编辑模式中心的归一化偏移
-        edit_center_x, edit_center_y = self.center
-        offset_x = self._current_position[0] - edit_center_x
-        offset_y = self._current_position[1] - edit_center_y
-
-        edit_radius_x = self.width / 2
-        edit_radius_y = self.height / 2
-
-        norm_x = offset_x / edit_radius_x if edit_radius_x != 0 else 0
-        norm_y = offset_y / edit_radius_y if edit_radius_y != 0 else 0
-
-        # 2. 将归一化偏移应用到映射模式的尺寸上
-        map_center_x, map_center_y = map_width / 2, map_height / 2
-        draw_x = map_center_x + norm_x * (map_width / 2)
-        draw_y = map_center_y + norm_y * (map_height / 2)
-
-        # 3. 绘制红点
-        cr.set_source_rgba(1.0, 0.2, 0.2, 0.9)
-        cr.arc(draw_x, draw_y, 4, 0, 2 * math.pi)
-        cr.fill()
-
     def on_direction_triggered(self, direction: str, key_combination: KeyCombination):
         """方向被触发时的具体处理 - 子类可以重写此方法"""
         pass
@@ -670,39 +592,11 @@ class DirectionalPad(BaseWidget):
         """方向被释放时的具体处理 - 子类可以重写此方法"""
         pass
 
-    def draw_widget_content(self, cr: "Context[Surface]", width: int, height: int):
-        # 计算圆心和半径
-        center_x = width / 2
-        center_y = height / 2
-        radius = min(width, height) / 2 - 8  # 留出边距
-
-        # 绘制外圆背景
-        cr.set_source_rgba(0.4, 0.4, 0.4, 0.7)
-        cr.arc(center_x, center_y, radius, 0, 2 * math.pi)
-        cr.fill()
-
-        # 绘制外圆边框
-        cr.set_source_rgba(0.2, 0.2, 0.2, 0.9)
-        cr.set_line_width(2)
-        cr.arc(center_x, center_y, radius, 0, 2 * math.pi)
-        cr.stroke()
-
-        # 绘制中心圆
-        inner_radius = radius * 0.3
-        cr.set_source_rgba(0.6, 0.6, 0.6, 0.8)
-        cr.arc(center_x, center_y, inner_radius, 0, 2 * math.pi)
-        cr.fill()
-
-        # 绘制四个方向的按钮区域和文字
-        self.draw_direction_buttons(cr, center_x, center_y, radius, inner_radius)
-
-    @property
-    def mapping_start_x(self):
-        return int(self.x + self.width / 2 - self.MAPPING_MODE_WIDTH / 2)
-
-    @property
-    def mapping_start_y(self):
-        return int(self.y + self.height / 2 - self.MAPPING_MODE_HEIGHT / 2)
+    def draw_widget_content(self, cr, width, height):
+        x, y, radius = width / 2, height / 2, min(width, height) / 2 - 6
+        art.disc(cr, x, y, radius, art.BODY, art.OUTLINE)
+        art.cross_pad(cr, x, y, radius * .84)
+        art.compass(cr, x, y, radius * .22)
 
     @property
     def center(self) -> tuple[float, float]:

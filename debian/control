@@ -3,10 +3,20 @@ Section: utils
 Priority: optional
 Maintainer: Takanashi Rikka <ayasa0520@gmail.com>
 Build-Depends: debhelper-compat (= 13),
-               meson,
+               meson (>= 0.62),
                ninja-build,
                pkg-config,
                libgtk-4-dev,
+               libwlroots-0.20-dev | libgtk-4-dev (<< 4.24),
+               libwayland-dev,
+               wayland-protocols,
+               libdrm-dev,
+               libpixman-1-dev,
+               libxkbcommon-dev,
+               gobject-introspection,
+               libgudev-1.0-dev,
+               libevdev-dev,
+               libhidapi-dev,
                libadwaita-1-dev,
                libgirepository1.0-dev,
                gcc,
@@ -17,13 +27,15 @@ Build-Depends: debhelper-compat (= 13),
                desktop-file-utils
 
 Package: waydroid-helper
-Architecture: all
+Architecture: any
 Depends: ${misc:Depends},
+         ${shlibs:Depends},
          ${python3:Depends},
          python3,
          libgtk-4-1,
          libadwaita-1-0,
          gir1.2-gtk-4.0,
+         ${waydroid:FeatureDepends},
          gir1.2-adw-1,
          gir1.2-vte-3.91,
          waydroid,

@@ -32,3 +32,8 @@ extract_description.py
 CLAUDE.md
 .serena/
 .cursor/
+/subprojects/casilda/
+/subprojects/libmanette/
+/subprojects/libmanette-*/
+/subprojects/packagecache/
+/subprojects/.wraplock

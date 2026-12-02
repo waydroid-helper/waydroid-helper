@@ -71,32 +71,47 @@ class WidgetLayoutService:
         file_path: str,
         widget_factory: "WidgetFactory",
         clear_widgets: Callable[[], None],
-        create_widget_at_position: Callable[[BaseWidget, int, int], None],
+        create_widget_at_position: Callable[[BaseWidget, float, float], None],
     ) -> int:
         try:
             layout_data = self._read_layout(file_path)
             if layout_data is None:
                 return 0
 
-            if layout_data.get("version") != BaseWidget.WIDGET_VERSION:
-                logger.warning(
-                    "Layout file version mismatch: %s != %s",
-                    layout_data.get("version"),
-                    BaseWidget.WIDGET_VERSION,
-                )
-
-            scale_x, scale_y = self._calculate_scale(layout_data)
-            clear_widgets()
-            return self._create_widgets(
-                layout_data,
-                widget_factory,
-                create_widget_at_position,
-                scale_x,
-                scale_y,
+            return self.restore_layout(
+                layout_data, widget_factory, clear_widgets, create_widget_at_position
             )
         except Exception:
             logger.exception("Failed to load layout from %s", file_path)
             return 0
+
+    def restore_layout(
+        self,
+        layout_data: dict[str, Any],
+        widget_factory: "WidgetFactory",
+        clear_widgets: Callable[[], None],
+        create_widget_at_position: Callable[[BaseWidget, float, float], None],
+    ) -> int:
+        """Restore a decoded layout using the same scaling as a JSON file."""
+        if (
+            "version" in layout_data
+            and layout_data["version"] != BaseWidget.WIDGET_VERSION
+        ):
+            logger.warning(
+                "Layout file version mismatch: %s != %s",
+                layout_data.get("version"),
+                BaseWidget.WIDGET_VERSION,
+            )
+
+        scale_x, scale_y = self._calculate_scale(layout_data)
+        clear_widgets()
+        return self._create_widgets(
+            layout_data,
+            widget_factory,
+            create_widget_at_position,
+            scale_x,
+            scale_y,
+        )
 
     def _read_layout(self, file_path: str) -> dict[str, Any] | None:
         path = Path(file_path)
@@ -126,7 +141,7 @@ class WidgetLayoutService:
         self,
         layout_data: dict[str, Any],
         widget_factory: "WidgetFactory",
-        create_widget_at_position: Callable[[BaseWidget, int, int], None],
+        create_widget_at_position: Callable[[BaseWidget, float, float], None],
         scale_x: float,
         scale_y: float,
     ) -> int:
@@ -142,8 +157,15 @@ class WidgetLayoutService:
                 if widget is None:
                     continue
 
-                x = int(widget_data.get("x", 0) * scale_x)
-                y = int(widget_data.get("y", 0) * scale_y)
+                x = widget_data.get("x", 0) * scale_x
+                y = widget_data.get("y", 0) * scale_y
+                # GTK requests whole-pixel sizes, but Gtk.Fixed accepts fractional
+                # positions. Preserve the saved touch center even on the same
+                # display when rebuilding a control with a fractional extent.
+                if "width" in widget_data:
+                    x += (widget_data["width"] * scale_x - widget.width) / 2
+                if "height" in widget_data:
+                    y += (widget_data["height"] * scale_y - widget.height) / 2
                 create_widget_at_position(widget, x, y)
 
                 if "config" in widget_data:

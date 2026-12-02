@@ -8,9 +8,12 @@ gnome = import('gnome')
 python = import('python')
 
 conf = configuration_data()
+conf.set('EMBEDDED_WINDOW', has_embedded_window ? 'True' : 'False')
+conf.set('GAMEPAD', has_gamepad ? 'True' : 'False')
 conf.set('VERSION', meson.project_version())
 conf.set('localedir', get_option('prefix') / get_option('localedir'))
 conf.set('pkgdatadir', pkgdatadir)
+conf.set('libdir', get_option('prefix') / get_option('libdir'))
 conf.set('datadir', get_option('prefix') / get_option('datadir'))
 conf.set('bindir', get_option('prefix') / get_option('bindir'))
 conf.set('project_name',  meson.project_name())
@@ -22,6 +25,9 @@ else
     conf.set('build_appimage', 'False')
     conf.set('PYTHON', python.find_installation('python3').path())
 endif
+
+configure_file(input: 'build_features.py.in', output: 'build_features.py',
+               configuration: conf, install_dir: moduledir)
 
 configure_file(
     input: 'waydroid-helper.in',
@@ -47,6 +53,10 @@ waydroid_helper_sources = [
     'window.py',
     'waydroid.py',
     'general_page.py',
+    'gamepad_artwork.py',
+    'gamepad_diagram.py',
+    'gamepad_hardware.py',
+    'gamepad_layout.py',
     'instance_detail_page.py',
     'gsf_retriever.py',
     'props_page.py',
@@ -116,6 +126,7 @@ compat_widget_sources = [
     'compat_widget/file_dialog.py',
     'compat_widget/shared_folder_dialog.py',
     'compat_widget/animation_target.py',
+    'compat_widget/banner.py',
     'compat_widget/dialog.py',
 ]
 
@@ -128,9 +139,31 @@ controller_android_sources = [
     'controller/android/__init__.py',
     'controller/android/input.py',
     'controller/android/keycodes.py',
+    'controller/android/task-monitor.dex',
 ]
 
 controller_app_sources = [
+    'controller/app/embedded_session.py',
+    'controller/app/emulator_viewport.py',
+    'controller/app/emulator_display.py',
+    'controller/app/emulator_device_settings.py',
+    'controller/app/emulator_preferences.py',
+    'controller/app/mapping_profiles.py',
+    'controller/app/mapping_panel.py',
+    'controller/app/mapping_profiles_dialog.py',
+    'controller/app/emulator_toolbar.py',
+    'controller/app/emulator_tabs.py',
+    'controller/app/emulator_tasks.py',
+    'controller/app/host_ime.py',
+    'controller/app/desktop_ime_setup.py',
+    'controller/app/emulator_tools.py',
+    'controller/app/emulator_location.py',
+    'controller/app/emulator_location_dialog.py',
+    'controller/app/emulator_gamepad.py',
+    'controller/app/gamepad_preview.py',
+    'controller/app/gamepad_settings.py',
+    'controller/app/input_recording.py',
+    'controller/app/emulator_window.py',
     'controller/app/input_event_factory.py',
     'controller/app/mode_controller.py',
     'controller/app/scrcpy_lifecycle.py',
@@ -153,10 +186,12 @@ controller_scrcpy_sources = [
 controller_core_sources = [
     'controller/core/constants.py',
     'controller/core/control_msg.py',
+    'controller/core/pinch.py',
     'controller/core/event_bus.py',
     'controller/core/__init__.py',
     'controller/core/key_system.py',
     'controller/core/runtime.py',
+    'controller/core/gamepad_right_stick.py',
     'controller/core/server.py',
     'controller/core/types.py',
     'controller/core/utils.py',
@@ -199,6 +234,7 @@ controller_ui_sources = [
     'controller/ui/__init__.py',
     'controller/ui/layout_file_actions.py',
     'controller/ui/menus.py',
+    'controller/ui/swipe_placement.py',
     'controller/ui/styles.py',
 ]
 
@@ -216,17 +252,33 @@ controller_widgets_base_sources = [
     'controller/widgets/base/edit_interaction.py',
     'controller/widgets/base/draw_overlay.py',
     'controller/widgets/base/mode_layout.py',
+    'controller/widgets/base/touch_control.py',
+    'controller/widgets/base/cast_cancel_button.py',
+    'controller/widgets/base/control_art.py',
+    'controller/widgets/base/binding_art.py',
+    'controller/widgets/base/timed_gesture.py',
+    'controller/widgets/base/paired_gesture.py',
+    'controller/widgets/base/placed_path.py',
+    'controller/widgets/base/trigger_path.py',
+    'controller/widgets/base/trigger_repeat.py',
+    'controller/widgets/base/trigger_thresholds.py',
+    'controller/widgets/base/stroke_config.py',
 ]
 
 controller_widgets_components_sources = [
     'controller/widgets/components/__init__.py',
     'controller/widgets/components/aim.py',
+    'controller/widgets/components/analog_stick.py',
+    'controller/widgets/components/gestures.py',
+    'controller/widgets/components/trigger_gestures.py',
+    'controller/widgets/components/recorded_action.py',
     'controller/widgets/components/directional_pad.py',
     'controller/widgets/components/fire.py',
     'controller/widgets/components/single_click.py',
     'controller/widgets/components/macro.py',
     'controller/widgets/components/right_click_to_walk.py',
     'controller/widgets/components/skill_casting.py',
+    'controller/widgets/components/gamepad_skill_casting.py',
     'controller/widgets/components/cancel_casting.py',
     'controller/widgets/components/repeated_click.py',
 ]

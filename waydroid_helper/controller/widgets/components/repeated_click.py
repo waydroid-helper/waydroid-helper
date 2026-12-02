@@ -5,9 +5,9 @@
 """
 
 import asyncio
-import math
+from waydroid_helper.controller.widgets.base import control_art as art
 from enum import Enum
-from gettext import pgettext
+from gettext import gettext as _, pgettext
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,10 +26,13 @@ from waydroid_helper.controller.core import (
 )
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.handler.event_handlers import InputEvent
-from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
+from waydroid_helper.controller.widgets.base.touch_control import TouchControl
+from waydroid_helper.controller.core.key_system import bound_trigger
+from waydroid_helper.controller.widgets.base.trigger_repeat import TriggerRepeat
 from waydroid_helper.controller.widgets.config import (
     create_dropdown_config,
     create_text_config,
+    create_switch_config,
 )
 from waydroid_helper.controller.widgets.decorators import Editable
 from waydroid_helper.util.log import logger
@@ -43,17 +46,22 @@ class OperatingMethod(Enum):
 
 
 @Editable
-class RepeatedClick(BaseWidget):
+class RepeatedClick(TouchControl):
     """重复点击组件 - 圆形半透明蓝色按钮"""
 
     # 组件元数据
     WIDGET_NAME = pgettext("Controller Widgets", "Repeated Click")
+    PLACED_HINT = pgettext(
+        "Controller Widgets",
+        "Bind a key or button in the center, then use the arrows to adjust the repeat count or rate",
+    )
     WIDGET_DESCRIPTION = pgettext(
         "Controller Widgets",
         "Simulate repeated click operations at a specific position.",
     )
 
     # 映射模式固定尺寸
+    MIN_WIDTH = MIN_HEIGHT = 25
     MAPPING_MODE_HEIGHT = 30
 
     @property
@@ -95,11 +103,8 @@ class RepeatedClick(BaseWidget):
             y,
             50,
             50,
-            pgettext("Controller Widgets", "Repeated Click"),
             text,
             default_keys,
-            min_width=25,
-            min_height=25,
             runtime_context=runtime_context,
         )
 
@@ -111,196 +116,62 @@ class RepeatedClick(BaseWidget):
         self._click_count = 0
         self._is_clicking = False
 
-    def draw_widget_content(self, cr: "Context[Surface]", width: int, height: int):
-        """绘制圆形按钮的具体内容"""
-        # 计算圆心和半径
-        center_x = width / 2
-        center_y = height / 2
-        radius = min(width, height) / 2 - 5  # 留出边距
+        self.trigger_repeat = TriggerRepeat(self)
+        self.available_triggers = set()
 
-        # 绘制圆形背景
-        cr.set_source_rgba(0.5, 0.5, 0.5, 0.6)
+    def enable_trigger_repeat(self, available):
+        self.available_triggers = available
+        if not self.get_config_manager().get_config("variable_rate"):
+            self.add_config_item(create_switch_config(
+                "variable_rate", _("Vary rate with trigger travel"), False,
+                description=_("A soft pull starts at two taps per second. A full pull uses the configured rate."),
+            ))
+            self.event_bus.subscribe(EventType.GAMEPAD_TRIGGER, self._trigger_axis, subscriber=self)
+        self._update_config_visibility()
 
-        cr.arc(center_x, center_y, radius, 0, 2 * math.pi)
-        cr.fill()
+    def _variable_trigger(self):
+        if (self.get_config_value("variable_rate")
+                and self.get_config_value("operating_method") == OperatingMethod.LONG_PRESS_COMBO.value):
+            return bound_trigger(self.final_keys)
+        return None
 
-        # 绘制圆形边框
-        cr.set_source_rgba(0.3, 0.3, 0.3, 0.9)
-        cr.set_line_width(2)
-        cr.arc(center_x, center_y, radius, 0, 2 * math.pi)
-        cr.stroke()
+    def _trigger_axis(self, event):
+        sample = event.data
+        if self.mapping_mode and sample.name == self._variable_trigger():
+            try:
+                peak = max(1, min(100, int(self.get_config_value("clicks_per_second"))))
+            except (ValueError, TypeError):
+                return
+            self.trigger_repeat.update(sample.device, sample.travel, peak)
 
-    def draw_text_content(self, cr: "Context[Surface]", width: int, height: int):
-        """重写文本绘制 - 使用白色文字适配圆形按钮"""
-        if self.text:
-            center_x = width / 2
-            center_y = height / 2
+    def _count_key(self):
+        if self.get_config_value("operating_method") == OperatingMethod.LONG_PRESS_COMBO.value:
+            return "clicks_per_second"
+        return "repeated_click_count"
 
-            cr.set_source_rgba(1, 1, 1, 1)  # 白色文字
-            cr.select_font_face("Arial", 0, 1)
-            cr.set_font_size(12)
-            text_extents = cr.text_extents(self.text)
-            x = center_x - text_extents.width / 2
-            y = center_y + text_extents.height / 2
-            cr.move_to(x, y)
-            cr.show_text(self.text)
+    def get_edit_chrome_radius(self):
+        return min(self.width, self.height) * .29
 
-            # 清除路径，避免影响后续绘制
-            cr.new_path()
+    def draw_selection_border(self, cr, width, height):
+        art.ring(cr, width/2, height/2, self.get_edit_chrome_radius(), self.is_selected)
 
-    def draw_selection_border(self, cr: "Context[Surface]", width: int, height: int):
-        """重写选择边框绘制 - 绘制圆形边框适配圆形按钮"""
-        center_x = width / 2
-        center_y = height / 2
-        radius = min(width, height) / 2 - 5
+    def draw_widget_content(self, cr, width, height):
+        art.disc(cr, width/2, height/2, self.get_edit_chrome_radius(), art.BODY, art.OUTLINE)
+        for offset, label in ((-9, "▴"), (0, str(self.get_config_value(self._count_key()))), (9, "▾")):
+            art.caption(cr, 6, height/2 + offset, label, 7)
 
-        # 绘制圆形选择边框
-        cr.set_source_rgba(0.2, 0.6, 1.0, 0.8)
-        cr.set_line_width(3)
-        cr.arc(center_x, center_y, radius + 3, 0, 2 * math.pi)
-        cr.stroke()
-
-    def draw_mapping_mode_background(
-        self, cr: "Context[Surface]", width: int, height: int
-    ):
-        """映射模式下的背景绘制 - 根据文字长度的圆角矩形"""
-        center_x = width / 2
-        center_y = height / 2
-
-        # 计算文字尺寸
-        if self.text:
-            cr.set_font_size(12)
-            text_extents = cr.text_extents(self.text)
-            text_width = text_extents.width
-            text_height = text_extents.height
-        else:
-            text_width = 20  # 默认宽度
-            text_height = 12  # 默认高度
-
-        # 圆角矩形参数
-        padding_x = 8  # 左右内边距
-        padding_y = 4  # 上下内边距
-        corner_radius = 6  # 圆角半径
-
-        rect_width = text_width + 2 * padding_x
-        rect_height = text_height + 2 * padding_y
-
-        # 确保矩形不会太小
-        rect_width = max(rect_width, 24)
-        rect_height = max(rect_height, 16)
-
-        # 计算矩形位置（居中）
-        rect_x = center_x - rect_width / 2
-        rect_y = center_y - rect_height / 2
-
-        # 绘制圆角矩形背景
-        cr.set_source_rgba(0.6, 0.6, 0.6, 0.7)  # 稍微加深一点透明度
-
-        # 使用路径绘制圆角矩形
-        # 左上角
-        cr.move_to(rect_x + corner_radius, rect_y)
-        # 上边
-        cr.line_to(rect_x + rect_width - corner_radius, rect_y)
-        # 右上角
-        cr.arc(
-            rect_x + rect_width - corner_radius,
-            rect_y + corner_radius,
-            corner_radius,
-            -math.pi / 2,
-            0,
-        )
-        # 右边
-        cr.line_to(rect_x + rect_width, rect_y + rect_height - corner_radius)
-        # 右下角
-        cr.arc(
-            rect_x + rect_width - corner_radius,
-            rect_y + rect_height - corner_radius,
-            corner_radius,
-            0,
-            math.pi / 2,
-        )
-        # 下边
-        cr.line_to(rect_x + corner_radius, rect_y + rect_height)
-        # 左下角
-        cr.arc(
-            rect_x + corner_radius,
-            rect_y + rect_height - corner_radius,
-            corner_radius,
-            math.pi / 2,
-            math.pi,
-        )
-        # 左边
-        cr.line_to(rect_x, rect_y + corner_radius)
-        # 左上角
-        cr.arc(
-            rect_x + corner_radius,
-            rect_y + corner_radius,
-            corner_radius,
-            math.pi,
-            3 * math.pi / 2,
-        )
-        cr.close_path()
-        cr.fill()
-
-        # 绘制圆角矩形边框
-        cr.set_source_rgba(0.4, 0.4, 0.4, 0.9)
-        cr.set_line_width(1)
-        # 重复上面的路径
-        cr.move_to(rect_x + corner_radius, rect_y)
-        cr.line_to(rect_x + rect_width - corner_radius, rect_y)
-        cr.arc(
-            rect_x + rect_width - corner_radius,
-            rect_y + corner_radius,
-            corner_radius,
-            -math.pi / 2,
-            0,
-        )
-        cr.line_to(rect_x + rect_width, rect_y + rect_height - corner_radius)
-        cr.arc(
-            rect_x + rect_width - corner_radius,
-            rect_y + rect_height - corner_radius,
-            corner_radius,
-            0,
-            math.pi / 2,
-        )
-        cr.line_to(rect_x + corner_radius, rect_y + rect_height)
-        cr.arc(
-            rect_x + corner_radius,
-            rect_y + rect_height - corner_radius,
-            corner_radius,
-            math.pi / 2,
-            math.pi,
-        )
-        cr.line_to(rect_x, rect_y + corner_radius)
-        cr.arc(
-            rect_x + corner_radius,
-            rect_y + corner_radius,
-            corner_radius,
-            math.pi,
-            3 * math.pi / 2,
-        )
-        cr.close_path()
-        cr.stroke()
-
-    def draw_mapping_mode_content(
-        self, cr: "Context[Surface]", width: int, height: int
-    ):
-        if self.text:
-            center_x = width / 2
-            center_y = height / 2
-
-            # 使用白色文字以在蓝色背景上清晰显示
-            cr.set_source_rgba(1, 1, 1, 1)  # 白色文字
-            cr.select_font_face("Arial", 0, 1)
-            cr.set_font_size(12)
-            text_extents = cr.text_extents(self.text)
-            x = center_x - text_extents.width / 2
-            y = center_y + text_extents.height / 2
-            cr.move_to(x, y)
-            cr.show_text(self.text)
-
-            # 清除路径，避免影响后续绘制
-            cr.new_path()
+    def adjust_at(self, x, y):
+        dy = y - self.height / 2
+        if x > 11 or not 5 <= abs(dy) <= 15:
+            return False
+        key = self._count_key()
+        try:
+            count = int(self.get_config_value(key))
+        except (ValueError, TypeError):
+            count = 20
+        self.set_config_value(key, str(max(1, count + (1 if dy < 0 else -1))))
+        self.queue_draw()
+        return True
 
     async def _long_press_combo_click(self, clicks_per_second: int):
         """长按连击模式的异步点击任务"""
@@ -394,10 +265,20 @@ class RepeatedClick(BaseWidget):
         await self._send_touch_event(
             AMotionEventAction.DOWN, pointer_id, root_width, root_height, 1.0
         )
-        await asyncio.sleep(0.001)  # 短暂延迟确保事件处理
-        await self._send_touch_event(
-            AMotionEventAction.UP, pointer_id, root_width, root_height, 0.0
-        )
+        # An IME transition can cancel this task between DOWN and UP.
+        # Finish the same contact before the outer task recycles its pointer ID.
+        try:
+            await asyncio.sleep(0.001)
+        finally:
+            await self._send_touch_event(
+                AMotionEventAction.UP, pointer_id, root_width, root_height, 0.0
+            )
+
+    def stop_gesture(self):
+        self.trigger_repeat.stop()
+        self._is_clicking = False
+        if self._click_task:
+            self._click_task.cancel()
 
     def _get_root_dimensions(self) -> tuple[int, int] | None:
         """获取根窗口的尺寸"""
@@ -417,6 +298,8 @@ class RepeatedClick(BaseWidget):
     ) -> bool:
         """按键触发时的处理逻辑"""
 
+        if self._variable_trigger():
+            return False
         operating_method = self.get_config_value("operating_method")
 
         # 取消之前的任务
@@ -453,6 +336,8 @@ class RepeatedClick(BaseWidget):
     ) -> bool:
         """按键释放时的处理逻辑"""
 
+        if self._variable_trigger():
+            return False
         operating_method = self.get_config_value("operating_method")
 
         # 停止当前点击
@@ -494,14 +379,6 @@ class RepeatedClick(BaseWidget):
                 ),
             }
         ]
-
-    @property
-    def mapping_start_x(self):
-        return int(self.x + self.width / 2)
-
-    @property
-    def mapping_start_y(self):
-        return int(self.y + self.height / 2)
 
     @property
     def center_x(self):
@@ -579,9 +456,11 @@ class RepeatedClick(BaseWidget):
         operating_method = self.get_config_value("operating_method")
         config_manager = self.get_config_manager()
 
-        if not config_manager.ui_widgets:
-            # UI还未创建，无需更新
-            return
+        config_manager.set_visible(
+            "variable_rate",
+            operating_method == OperatingMethod.LONG_PRESS_COMBO.value
+            and bound_trigger(self.final_keys) in self.available_triggers,
+        )
 
         config_manager.set_visible(
             "clicks_per_second",

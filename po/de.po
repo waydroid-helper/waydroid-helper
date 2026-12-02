@@ -1152,3 +1152,219 @@ msgstr "Tastenkürzel zeigen"
 msgctxt "shortcut window"
 msgid "Quit"
 msgstr "Beenden"
+
+#: waydroid_helper/controller/app/embedded_session.py:22
+#, python-format
+msgid "Could not load the Casilda compositor: %s"
+msgstr "Der Casilda-Compositor konnte nicht geladen werden: %s"
+
+#: waydroid_helper/controller/app/emulator_location.py:27
+msgid "Invalid GPS coordinates."
+msgstr "Ungültige GPS-Koordinaten."
+
+#: waydroid_helper/controller/app/emulator_location.py:105
+msgid "Start Android to set a virtual location."
+msgstr "Zum Setzen eines Standorts zuerst Android starten."
+
+#: waydroid_helper/controller/app/emulator_location.py:109
+msgid "This device already uses a different GNSS driver."
+msgstr "Dieses Gerät verwendet bereits einen anderen GNSS-Treiber."
+
+#: waydroid_helper/controller/app/emulator_location.py:111 waydroid_helper/controller/app/emulator_location.py:127
+msgid "The GNSS driver did not start on this device."
+msgstr "Der GNSS-Treiber konnte auf diesem Gerät nicht gestartet werden."
+
+#: waydroid_helper/controller/app/emulator_location.py:116
+msgid "Could not check the GNSS driver."
+msgstr "Der GNSS-Treiber konnte nicht geprüft werden."
+
+#: waydroid_helper/controller/app/emulator_location.py:123
+msgid "Android did not save the virtual location."
+msgstr "Android konnte den virtuellen Standort nicht speichern."
+
+#: waydroid_helper/controller/app/emulator_location.py:129
+msgid "Turn on Location in Android settings first."
+msgstr "Zuerst den Standort in den Android-Einstellungen aktivieren."
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:57
+msgid "Search places or enter latitude, longitude"
+msgstr "Ort suchen oder Breitengrad, Längengrad eingeben"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:66
+msgid "Location history"
+msgstr "Standortverlauf"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:111
+msgid "Altitude (m)"
+msgstr "Höhe (m)"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:112
+msgid "Speed (m/s)"
+msgstr "Geschwindigkeit (m/s)"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:113
+msgid "Bearing (°)"
+msgstr "Peilung (°)"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:116
+msgid "GPS details"
+msgstr "GPS-Details"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:161
+msgid "Place search is unavailable. You can still enter coordinates."
+msgstr "Ortssuche nicht verfügbar. Koordinaten können weiterhin eingegeben werden."
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:164
+msgid "No places found"
+msgstr "Keine Orte gefunden"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:168
+msgid "No recent locations"
+msgstr "Keine letzten Standorte"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:193
+msgid "Some map tiles could not be loaded."
+msgstr "Einige Kartenkacheln konnten nicht geladen werden."
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:229
+msgid "Select a point on the map"
+msgstr "Einen Punkt auf der Karte wählen"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:231
+#, python-format
+msgid "Current location · %s"
+msgstr "Aktueller Standort · %s"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:256
+msgid "Virtual location cleared"
+msgstr "Virtueller Standort gelöscht"
+
+#: waydroid_helper/controller/app/emulator_location_dialog.py:261
+msgid "Virtual location set"
+msgstr "Virtueller Standort gesetzt"
+
+#: waydroid_helper/controller/app/emulator_window.py:367
+msgid "Tap “Allow” in Android’s USB debugging prompt."
+msgstr "Tippe in der Android-Abfrage zum USB-Debugging auf „Zulassen“."
+
+#: waydroid_helper/controller/widgets/base/cast_cancel_button.py:25
+msgctxt "Controller Widgets"
+msgid "Place this over the game's cancel target and bind a key or button to cancel a cast"
+msgstr "Auf das Abbruchziel im Spiel legen und eine Taste zum Abbrechen der Fähigkeit zuweisen"
+
+#: waydroid_helper/controller/widgets/base/placed_path.py:12
+msgid "Drag on the Android screen to record a swipe"
+msgstr "Auf dem Android-Bildschirm ziehen, um eine Wischgeste aufzuzeichnen"
+
+#: waydroid_helper/controller/widgets/base/placed_path.py:14
+msgid "Press the key or button that should replay this swipe"
+msgstr "Die Taste drücken, mit der die Wischgeste wiederholt werden soll"
+
+#: waydroid_helper/controller/widgets/base/trigger_path.py:17
+msgid "Squeeze the trigger you want to bind to this path"
+msgstr "Den Trigger betätigen, der diesen Pfad steuern soll"
+
+#: waydroid_helper/controller/widgets/components/aim.py:64
+msgctxt "Controller Widgets"
+msgid "Place this in the camera area and bind a key to activate mouse aiming"
+msgstr "Im Bereich für die Kamerasteuerung platzieren und eine Taste zum Zielen mit der Maus zuweisen"
+
+#: waydroid_helper/controller/widgets/components/analog_stick.py:37
+msgid "Place the left stick over the game's movement wheel and resize it to fit"
+msgstr "Den linken Stick auf den Bewegungsstick im Spiel legen und die Größe anpassen"
+
+#: waydroid_helper/controller/widgets/components/analog_stick.py:191
+msgid "Place the right stick where you swipe to turn the camera"
+msgstr "Den rechten Stick dort platzieren, wo Wischen die Kamera dreht"
+
+#: waydroid_helper/controller/widgets/components/directional_pad.py:66
+msgctxt "Controller Widgets"
+msgid "Place the pad over the movement wheel, then click a direction to change its key"
+msgstr "Das Steuerkreuz auf den Bewegungsstick legen und auf eine Richtung klicken, um ihre Taste zu ändern"
+
+#: waydroid_helper/controller/widgets/components/fire.py:49
+msgctxt "Controller Widgets"
+msgid "Place this over the fire button, activate Aim, then click to fire"
+msgstr "Auf die Feuertaste im Spiel legen, die Zielfunktion aktivieren und zum Schießen klicken"
+
+#: waydroid_helper/controller/widgets/components/gamepad_skill_casting.py:20
+msgid "Hold the bound button, aim with the right stick, and release the button to cast"
+msgstr "Die zugewiesene Taste halten, mit dem rechten Stick zielen und zum Auslösen loslassen"
+
+#: waydroid_helper/controller/widgets/components/gestures.py:56
+msgid "Bind a key or wheel notch to scroll within the selected area"
+msgstr "Eine Taste oder eine Mausradrichtung zum Scrollen im gewählten Bereich zuweisen"
+
+#: waydroid_helper/controller/widgets/components/gestures.py:87
+msgid "Scroll the wheel in either direction to pinch in or out around this point"
+msgstr "Das Mausrad in die eine oder andere Richtung drehen, um an dieser Stelle mit zwei Fingern zu zoomen"
+
+#: waydroid_helper/controller/widgets/components/macro.py:689
+msgctxt "Controller Widgets"
+msgid "Open the control settings to enter macro commands, then bind a key or button to run them"
+msgstr "In den Einstellungen des Steuerelements Makrobefehle eingeben und eine Taste zum Ausführen zuweisen"
+
+#: waydroid_helper/controller/widgets/components/recorded_action.py:54
+msgid "Bind a recording made or imported from the Input recording menu"
+msgstr "Eine Aufnahme aus dem Menü für Eingabeaufzeichnungen erstellen oder importieren und hier zuweisen"
+
+#: waydroid_helper/controller/widgets/components/repeated_click.py:56
+msgctxt "Controller Widgets"
+msgid "Bind a key or button in the center, then use the arrows to adjust the repeat count or rate"
+msgstr "In der Mitte eine Taste zuweisen und mit den Pfeilen Anzahl oder Tempo der Wiederholungen einstellen"
+
+#: waydroid_helper/controller/widgets/components/right_click_to_walk.py:50
+msgctxt "Controller Widgets"
+msgid "Place this over the movement wheel, then right-click to walk toward the pointer"
+msgstr "Auf den Bewegungsstick legen und mit einem Rechtsklick in Richtung Mauszeiger laufen"
+
+#: waydroid_helper/controller/widgets/components/single_click.py:40
+msgctxt "Controller Widgets"
+msgid "Click the center and press the key or button that should tap here"
+msgstr "Auf die Mitte klicken und die Taste drücken, die hier tippen soll"
+
+#: waydroid_helper/controller/widgets/components/skill_casting.py:88
+msgctxt "Controller Widgets"
+msgid "Place this over the skill button, bind a key and aim with the mouse"
+msgstr "Auf die Fähigkeitstaste im Spiel legen, eine Taste zuweisen und mit der Maus zielen"
+
+#: waydroid_helper/controller/widgets/components/trigger_gestures.py:17
+msgid "Draw the slider path, then squeeze the trigger to bind it"
+msgstr "Den Pfad für den Regler zeichnen, dann den gewünschten Trigger betätigen"
+
+#: waydroid_helper/controller/widgets/components/trigger_gestures.py:69
+msgid "Drag from the soft-pull target to the full-pull target, then squeeze the trigger"
+msgstr "Vom Ziel für leichtes Drücken zum Ziel für vollständiges Drücken ziehen, dann den Trigger betätigen"
+
+#: waydroid_helper/instance_detail_page.py:394
+msgid "Embedded Waydroid window (experimental)"
+msgstr "Eingebettetes Waydroid-Fenster (experimentell)"
+
+#: waydroid_helper/instance_detail_page.py:395
+msgid "Use Android and its key mappings together in a Casilda window."
+msgstr "Android und die Tastenbelegung gemeinsam in einem Casilda-Fenster verwenden."
+
+#: waydroid_helper/instance_detail_page.py:397
+msgid "Try embedded window"
+msgstr "Fenster ausprobieren"
+
+#: waydroid_helper/instance_detail_page.py:541
+#, python-format
+msgid "Emulator process exited with status %s."
+msgstr "Der Emulator wurde mit Status %s beendet."
+
+#: waydroid_helper/instance_detail_page.py:545
+msgid "Could not open the emulator"
+msgstr "Der Emulator konnte nicht geöffnet werden"
+
+#: waydroid_helper/controller/app/emulator_toolbar.py:293
+msgid "Turn off desktop input method"
+msgstr "Desktop-Eingabemethode ausschalten"
+
+#: waydroid_helper/extensions/ui/detail_page.py:347
+msgid "This extension is unavailable in the current catalog."
+msgstr "Diese Erweiterung ist im aktuellen Katalog nicht verfügbar."
+
+#: waydroid_helper/extensions/ui/detail_page.py:349
+msgid "Refresh catalog"
+msgstr "Katalog aktualisieren"

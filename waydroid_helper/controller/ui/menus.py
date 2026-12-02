@@ -26,7 +26,11 @@ class ContextMenuHost(Protocol):
 
     def create_widget_at_position(self, widget: Any, x: int, y: int) -> None: ...
 
+    def attach_widget_at_position(self, widget: Any, x: float, y: float) -> None: ...
+
     def on_clear_widgets(self, button: Gtk.Button | None) -> None: ...
+
+    def begin_swipe_placement(self, widget: Any) -> None: ...
 
 
 class WidgetFactoryView(Protocol):
@@ -55,6 +59,27 @@ class WidgetLayoutOperations(Protocol):
     ) -> int: ...
 
 
+EMBEDDED_CONTROL_ICONS = {
+    "singleclick": "mapping-tap-symbolic",
+    "repeatedclick": "mapping-repeat-tap-symbolic",
+    "triggerslider": "mapping-trigger-slider-symbolic",
+    "dualstagetrigger": "mapping-dual-stage-symbolic",
+    "swipe": "mapping-swipe-symbolic",
+    "directionalpad": "mapping-d-pad-symbolic",
+    "analogstick": "mapping-left-stick-symbolic",
+    "rightstick": "mapping-right-stick-symbolic",
+    "aim": "find-location-symbolic",
+    "fire": "mapping-fire-symbolic",
+    "scroll": "mapping-scroll-symbolic",
+    "pinch": "mapping-pinch-symbolic",
+    "rightclicktowalk": "mapping-right-click-symbolic",
+    "macro": "mapping-macro-symbolic",
+    "recordedaction": "mapping-recorded-action-symbolic",
+    "gamepadskillcasting": "mapping-cast-symbolic",
+    "skillcasting": "mapping-cast-symbolic",
+}
+
+
 class ContextMenuManager:
     """Builds the context popover and delegates non-UI work to services."""
 
@@ -63,10 +88,12 @@ class ContextMenuManager:
         parent_window: ContextMenuHost,
         layout_service: WidgetLayoutOperations,
         file_actions: LayoutFileActions,
+        anchor=None,
     ):
         self.parent_window = parent_window
         self.layout_service = layout_service
         self.file_actions = file_actions
+        self.anchor = anchor or parent_window
         self._popover: "Gtk.Popover | None" = None
         self._main_box: "Gtk.Box | None" = None
         self._flow_box: "Gtk.FlowBox | None" = None
@@ -90,7 +117,7 @@ class ContextMenuManager:
 
     def _create_popover(self) -> None:
         self._popover = Gtk.Popover()
-        self._popover.set_parent(self.parent_window)
+        self._popover.set_parent(self.anchor)
         self._popover.set_has_arrow(False)
         self._popover.set_autohide(True)
 
@@ -117,6 +144,9 @@ class ContextMenuManager:
         self._flow_box.set_min_children_per_line(2)
         self._flow_box.set_max_children_per_line(4)
         scrolled.set_child(self._flow_box)
+
+        if getattr(self.parent_window, "embedded", False):
+            return
 
         separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         separator.set_margin_top(4)
@@ -154,11 +184,12 @@ class ContextMenuManager:
         self._clear_flow_box(self._flow_box)
         self._clear_flow_box(self._tool_flow)
 
-        if self._flow_box is None or self._tool_flow is None or self._popover is None:
+        if self._flow_box is None or self._popover is None:
             return
 
         self._populate_widget_buttons(x, y, widget_factory)
-        self._populate_tool_buttons(widget_factory)
+        if not getattr(self.parent_window, "embedded", False):
+            self._populate_tool_buttons(widget_factory)
 
     def _populate_widget_buttons(
         self, x: int, y: int, widget_factory: WidgetFactoryView
@@ -166,6 +197,17 @@ class ContextMenuManager:
         filtered_types = []
         for widget_type in widget_factory.get_available_types():
             widget_class = widget_factory.widget_classes.get(widget_type)
+            if getattr(self.parent_window, "embedded", False):
+                from waydroid_helper.controller.app.mapping_profiles import (
+                    supports_control,
+                )
+
+                if not supports_control(self.parent_window.profiles.kind, widget_type):
+                    continue
+            if getattr(widget_class, "EMBEDDED_ONLY", False) and not getattr(
+                self.parent_window, "embedded", False
+            ):
+                continue
             if widget_class and getattr(
                 widget_class,
                 "ALLOW_CONTEXT_MENU_CREATION",
@@ -187,7 +229,29 @@ class ContextMenuManager:
             metadata = widget_factory.get_widget_metadata(widget_type)
             display_name = metadata.get("name", widget_type.title())
             button = Gtk.Button(label=str(display_name))
-            button.set_size_request(100, 40)
+            if getattr(self.parent_window, "embedded", False):
+                if (getattr(widget_factory.widget_classes[widget_type], "REQUIRES_ANALOG_TRIGGER", False)
+                        and not self.parent_window.gamepad.available_triggers):
+                    button.set_sensitive(False)
+                    button.set_tooltip_text(_("Requires a controller with analog triggers"))
+                content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                image = Gtk.Image.new_from_icon_name(
+                    EMBEDDED_CONTROL_ICONS.get(widget_type, "input-gaming-symbolic")
+                )
+                image.set_pixel_size(24)
+                content.append(image)
+                content.append(
+                    Gtk.Label(
+                        label=str(display_name),
+                        wrap=True,
+                        justify=Gtk.Justification.CENTER,
+                    )
+                )
+                button.set_child(content)
+                button.add_css_class("flat")
+                button.set_size_request(82, 54)
+            else:
+                button.set_size_request(100, 40)
             button.connect(
                 "clicked",
                 lambda btn, wtype=widget_type: [
@@ -204,8 +268,8 @@ class ContextMenuManager:
         tool_items = [
             (_("Refresh widgets"), lambda: self._refresh_widgets(widget_factory)),
             (_("Clear all"), self._clear_all_widgets),
-            (_("Save layout"), self._save_layout),
-            (_("Load layout"), lambda: self._load_layout(widget_factory)),
+            (_("Save layout"), self.save_layout),
+            (_("Load layout"), lambda: self.load_layout(widget_factory)),
         ]
 
         for label, callback in tool_items:
@@ -226,7 +290,24 @@ class ContextMenuManager:
         try:
             widget = widget_factory.create_widget(widget_type, x=x, y=y)
             if widget:
+                if hasattr(widget, "set_recorded_path"):
+                    self.parent_window.begin_swipe_placement(widget)
+                    return
+                if getattr(self.parent_window, "embedded", False):
+                    width, height = (
+                        self.parent_window.screen_geometry.get_host_resolution()
+                    )
+                    x = round(max(0, min(x - widget.width / 2, width - widget.width)))
+                    y = round(
+                        max(0, min(y - widget.height / 2, height - widget.height))
+                    )
                 self.parent_window.create_widget_at_position(widget, x, y)
+                if getattr(self.parent_window, "embedded", False):
+                    from waydroid_helper.controller.app import widget_capabilities
+
+                    self.parent_window.workspace_manager.clear_all_selections()
+                    widget_capabilities.set_selected(widget, True)
+                    widget.grab_focus()
         except Exception:
             logger.exception("Error creating %s widget", widget_type)
 
@@ -237,7 +318,7 @@ class ContextMenuManager:
     def _clear_all_widgets(self) -> None:
         self.parent_window.on_clear_widgets(None)
 
-    def _save_layout(self) -> None:
+    def save_layout(self) -> None:
         self.file_actions.save_layout(
             lambda path: self.layout_service.save_layout(
                 path,
@@ -245,12 +326,15 @@ class ContextMenuManager:
             )
         )
 
-    def _load_layout(self, widget_factory: WidgetFactoryView) -> None:
+    def load_layout(self, widget_factory: WidgetFactoryView) -> None:
         self.file_actions.load_layout(
-            lambda path: self.layout_service.load_layout(
-                path,
-                widget_factory,
-                lambda: self.parent_window.on_clear_widgets(None),
-                self.parent_window.create_widget_at_position,
-            )
+            lambda path: self.open_layout(path, widget_factory)
+        )
+
+    def open_layout(self, path: str, widget_factory: WidgetFactoryView) -> int:
+        return self.layout_service.load_layout(
+            path,
+            widget_factory,
+            lambda: self.parent_window.on_clear_widgets(None),
+            self.parent_window.attach_widget_at_position,
         )

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# All three recipes reference the same immutable archive. Only files tracked in
-# this commit can enter it, even when the caller uses a non-pristine checkout.
 output=$(realpath -m "${1:?supply an empty output directory}")
 run=${2:?supply the GitHub Actions run number}
 [[ $run =~ ^[1-9][0-9]*$ ]]
@@ -17,13 +15,16 @@ base=$(dpkg-parsechangelog -S Version)
 version=${base%-*}+git${run}
 archive=${name}_${version}.orig.tar.gz
 export SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$commit")
-git archive --prefix="$name/" "$commit" -- . ':(exclude)debian' | gzip -n > "$work/$archive"
-tar -xf "$work/$archive" -C "$work"
+git archive --prefix="$name/" "$commit" -- . ':(exclude)debian' | tar -x -C "$work"
+package=$work/$name
+# Resolve the committed wraps on the publisher. OBS workers build this source offline.
+meson subprojects download --sourcedir "$package" casilda libmanette
+tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
+    --exclude-vcs --exclude='.wraplock' -cf - "$name" | gzip -n > "$work/$archive"
 git archive "$commit" debian | tar -x -C "$work/$name"
 
 # Debian keeps its packaging delta separate from the common upstream archive.
 # An explicit snapshot stanza avoids rewriting the upstream changelog history.
-package=$work/$name
 {
     printf '%s (%s-1) unstable; urgency=medium\n\n' "$name" "$version"
     printf '  * GitHub main snapshot %s.\n\n' "$commit"

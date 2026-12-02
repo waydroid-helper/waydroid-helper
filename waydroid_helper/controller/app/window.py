@@ -16,7 +16,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 
 from gi.events import GLibEventLoopPolicy
-from gi.repository import Adw, Gdk, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from waydroid_helper.compat_widget import PropertyAnimationTarget
 from waydroid_helper.config.models import RootConfig
@@ -145,9 +145,10 @@ class CircleOverlay(Gtk.DrawingArea):
             cr.fill()
 
 
-class TransparentWindow(Adw.Window):
-    """Transparent controller window."""
+class MappingWindow(Adw.Window):
+    """Shared mapping workspace, controllers and Android input transport."""
 
+    embedded = False
     EDIT_MODE = ModeController.EDIT_MODE
     MAPPING_MODE = ModeController.MAPPING_MODE
 
@@ -160,6 +161,16 @@ class TransparentWindow(Adw.Window):
 
     def __init__(self, app, display_name: str):
         super().__init__(application=app)
+        try:
+            self._build_workspace(display_name)
+        except Exception:
+            # GTK registers the window with the application in the parent
+            # constructor. A failed Python constructor otherwise leaves an
+            # invisible window holding the primary D-Bus process alive.
+            self.destroy()
+            raise
+
+    def _build_workspace(self, display_name: str):
         self._is_closing = False
 
         if self.get_display().get_name() != display_name:
@@ -173,18 +184,22 @@ class TransparentWindow(Adw.Window):
         self.set_title(APP_TITLE)
 
         overlay = Gtk.Overlay.new()
-        self.set_content(overlay)
+        self.swipe_placement = None
+        self.canvas = overlay
+        self.input_surface = overlay if self.embedded else self
 
         self.fixed = Gtk.Fixed.new()
         self.fixed.set_name("mapping-widget")
-        overlay.set_child(self.fixed)
+        self.build_canvas(overlay)
 
         self.event_bus = EventBus()
         self.screen_geometry = ScreenGeometry()
         self.pointer_id_manager = PointerIdManager()
         self.pointer_input_ownership = PointerInputOwnership()
         self.key_registry = KeyRegistry(GdkKeySymbolResolver())
-        self.input_event_factory = GtkInputEventFactory(self, self.key_registry)
+        self.input_event_factory = GtkInputEventFactory(
+            self.input_surface, self.key_registry, surface_to_widget=self.embedded
+        )
         self.key_mapping_manager = KeyMappingManager(self.event_bus)
         self.config = RootConfig()
         # Handlers receive an immutable snapshot so controller input processing
@@ -210,7 +225,9 @@ class TransparentWindow(Adw.Window):
 
         self.widget_factory = WidgetFactory(self.runtime_context)
         self.style_manager = StyleManager(self.get_display())
-        self.workspace_manager = WorkspaceManager(self, self.fixed, self.event_bus)
+        self.workspace_manager = WorkspaceManager(
+            self, self.fixed, self.event_bus, click_to_bind=self.embedded
+        )
         self.widget_transparency_controller = WidgetTransparencyController(
             self.workspace_manager.iter_widgets
         )
@@ -220,6 +237,7 @@ class TransparentWindow(Adw.Window):
             self,
             self.layout_service,
             self.layout_file_actions,
+            self.canvas,
         )
 
         self.circle_overlay = CircleOverlay()
@@ -229,6 +247,8 @@ class TransparentWindow(Adw.Window):
         self.settings_popover_presenter = WidgetSettingsPopoverPresenter(
             self,
             self.event_bus,
+            self.canvas,
+            self.input_surface,
         )
         self.event_bus.subscribe(
             EventType.SETTINGS_WIDGET,
@@ -245,16 +265,20 @@ class TransparentWindow(Adw.Window):
             self.register_widget_key_mapping
         )
         self.event_handler_chain = InputEventHandlerChain()
-        self.key_mapping_handler = KeyMappingEventHandler(self.key_mapping_manager)
-        self.default_handler = DefaultEventHandler(self.runtime_context)
+        self.key_mapping_handler = self.create_key_mapping_handler()
+        adb = AdbHelper()
+        self.default_handler = DefaultEventHandler(
+            self.runtime_context, read_input_windows=adb.read_input_windows
+        )
         self.event_handler_chain.add_handler(self.key_mapping_handler)
         self.event_handler_chain.add_handler(self.default_handler)
 
-        self.server = Server("0.0.0.0", 10721, self.event_bus)
+        self.server = Server("127.0.0.1", 0, self.event_bus)
         self.scrcpy_lifecycle = ScrcpyLifecycleService(
             self.server,
-            AdbHelper(),
+            adb,
             self.screen_geometry,
+            autostart=not self.embedded,
         )
 
         self.mode_controller = ModeController(
@@ -270,7 +294,7 @@ class TransparentWindow(Adw.Window):
         self.setup_window()
         self.input_router = WindowInputRouter(
             WindowInputRouterDependencies(
-                host=self,
+                host=self.input_surface,
                 get_current_mode=lambda: self.current_mode,
                 switch_mode=self.switch_mode,
                 toggle_widget_transparency=self.toggle_all_widgets_transparency,
@@ -281,17 +305,34 @@ class TransparentWindow(Adw.Window):
                 event_handler_chain=self.event_handler_chain,
                 event_bus=self.event_bus,
                 workspace_manager=self.workspace_manager,
+                finish_wheel_zoom=self.default_handler.mouse_handler.finish_wheel_zoom,
+                cancel_zoom=lambda: self.default_handler.mouse_handler.finish_zoom(cancel=True),
             )
         )
         self.input_router.install()
-        GLib.idle_add(self.show_notification, _("Edit Mode (F1: Switch Mode)"))
+        if not self.embedded:
+            GLib.idle_add(self.show_notification, _("Edit Mode (F1: Switch Mode)"))
+
+    def build_canvas(self, overlay: Gtk.Overlay) -> None:
+        raise NotImplementedError
+
+    def create_key_mapping_handler(self):
+        return KeyMappingEventHandler(self.key_mapping_manager)
+
+    def setup_window(self) -> None:
+        raise NotImplementedError
 
     def _show_widget_creation_menu(self, x: float, y: float) -> None:
         self.menu_manager.show_widget_creation_menu(x, y, self.widget_factory)
 
     def _setup_notification_overlay(self, overlay: Gtk.Overlay) -> None:
+        self._notification_fade_out_timer = 0
+        self._notification_animation = None
         self.notification_label = Gtk.Label.new("")
         self.notification_label.set_name("mode-notification-label")
+        self.notification_label.set_wrap(True)
+        self.notification_label.set_max_width_chars(54)
+        self.notification_label.set_justify(Gtk.Justification.CENTER)
 
         self.notification_box = Gtk.Box()
         self.notification_box.set_name("mode-notification-box")
@@ -314,38 +355,27 @@ class TransparentWindow(Adw.Window):
         self.settings_popover_presenter.show(event.source, event.data)
 
     def _on_close_request(self, window):
-        async def close():
-            await self.close_server()
-            await self.cleanup_scrcpy()
+        self.request_shutdown()
+        return True
 
-        asyncio.create_task(close())
-        return False
+    def request_shutdown(self):
+        if not self._is_closing:
+            self._is_closing = True
+            asyncio.create_task(self._shutdown())
+
+    async def _shutdown(self):
+        try:
+            self.on_clear_widgets(None)
+            await self.cleanup_scrcpy()
+            await self.close_server()
+        finally:
+            self.destroy()
 
     async def close_server(self) -> None:
         await self.scrcpy_lifecycle.close_server()
 
     async def cleanup_scrcpy(self) -> None:
         await self.scrcpy_lifecycle.cleanup()
-
-    def setup_window(self) -> None:
-        self.realize()
-        self.set_decorated(False)
-        self.maximize()
-        self.set_name("transparent-window")
-
-    def do_size_allocate(self, width: int, height: int, baseline: int):
-        Adw.Window().do_size_allocate(self, width, height, baseline)
-        host_width, host_height = self.screen_geometry.get_host_resolution()
-        if self.is_maximized() and host_width == 0 and host_height == 0:
-            width = self.get_allocated_width()
-            height = self.get_allocated_height()
-
-            self.set_default_size(width, height)
-            self.set_size_request(width, height)
-            self.screen_geometry.set_host_resolution(width, height)
-            self.fixed.set_size_request(width, height)
-            self.set_resizable(False)
-            logger.info("Window maximized: %s x %s", width, height)
 
     def fixed_put(self, widget, x, y) -> None:
         self.fixed.put(widget, x, y)
@@ -357,7 +387,34 @@ class TransparentWindow(Adw.Window):
         widget.x = x
         widget.y = y
 
+    def begin_swipe_placement(self, widget):
+        from waydroid_helper.controller.ui.swipe_placement import SwipePlacement
+
+        self.clear_all_selections()
+        def completed(points, duration):
+            width, height = self.screen_geometry.get_host_resolution()
+            x, y = widget.set_recorded_path(points, duration, width, height)
+            self.cancel_swipe_placement(completed=True)
+            self.create_widget_at_position(widget, x, y)
+            widget.set_selected(True)
+            widget.capture_key_at_endpoint()
+
+        self.swipe_placement = SwipePlacement(
+            completed, widget.on_delete, getattr(widget, "ENDPOINTS_ONLY", False)
+        )
+        self.canvas.add_overlay(self.swipe_placement)
+        self.swipe_placement.grab_focus()
+        self.show_notification(widget.PLACEMENT_HINT, duration_ms=4000)
+
+    def cancel_swipe_placement(self, completed=False):
+        if self.swipe_placement is not None:
+            if not completed:
+                self.swipe_placement.cancelled()
+            self.canvas.remove_overlay(self.swipe_placement)
+            self.swipe_placement = None
+
     def clear_all_selections(self) -> None:
+        self.cancel_swipe_placement()
         self.workspace_manager.clear_all_selections()
 
     def set_all_widgets_mapping_mode(self, mapping_mode: bool) -> None:
@@ -375,9 +432,21 @@ class TransparentWindow(Adw.Window):
     def restore_all_widgets_opacity(self) -> bool:
         return self.widget_transparency_controller.restore_normal()
 
-    def create_widget_at_position(self, widget: "BaseWidget", x: int, y: int) -> None:
+    def create_widget_at_position(self, widget: "BaseWidget", x: float, y: float) -> None:
+        self.attach_widget_at_position(widget, x, y)
+        self.show_notification(widget.PLACED_HINT or widget.WIDGET_DESCRIPTION, duration_ms=4000)
+
+    def attach_widget_at_position(self, widget: "BaseWidget", x: float, y: float) -> None:
+        """Attach and register a control for either manual placement or layout restoration."""
+        if widget.text:
+            for combo in widget.final_keys:
+                if combo.matches_saved_label(widget.text):
+                    widget.text = combo.display_text
+                    break
         self.fixed_put(widget, x, y)
         self.widget_mapping_registrar.register_widget(widget)
+        if self.current_mode == self.MAPPING_MODE:
+            widget.set_mapping_mode(True)
         self.widget_transparency_controller.apply_to_widget(widget)
 
     def on_clear_widgets(self, button: Gtk.Button | None) -> None:
@@ -389,15 +458,12 @@ class TransparentWindow(Adw.Window):
     def delete_selected_widgets(self) -> None:
         self.workspace_manager.delete_selected_widgets()
 
-    def show_notification(self, text: str) -> None:
+    def show_notification(self, text: str, *, duration_ms: int = 1500) -> None:
         self.notification_label.set_label(text)
 
-        if (
-            hasattr(self, "_notification_fade_out_timer")
-            and self._notification_fade_out_timer > 0
-        ):
+        if self._notification_fade_out_timer:
             GLib.source_remove(self._notification_fade_out_timer)
-        if hasattr(self, "_notification_animation"):
+        if self._notification_animation is not None:
             self._notification_animation.reset()
 
         self.notification_box.set_opacity(0)
@@ -412,15 +478,24 @@ class TransparentWindow(Adw.Window):
         self._notification_animation.set_easing(Adw.Easing.LINEAR)
         self._notification_animation.play()
         self._notification_fade_out_timer = GLib.timeout_add(
-            1500,
+            duration_ms,
             self._fade_out_notification,
         )
 
+    def dismiss_notification(self, text: str) -> None:
+        # A different mapping hint may have replaced this prompt while its
+        # caller was waiting for Android. Leave that hint on its own timer.
+        if self._notification_fade_out_timer and self.notification_label.get_text() == text:
+            GLib.source_remove(self._notification_fade_out_timer)
+            self._fade_out_notification()
+
     def _fade_out_notification(self):
+        opacity = self.notification_box.get_opacity()
+        self._notification_animation.reset()
         animation_target = PropertyAnimationTarget(self.notification_box, "opacity")
         self._notification_animation = Adw.TimedAnimation.new(
             self.notification_box,
-            1.0,
+            opacity,
             0.0,
             500,
             animation_target,
@@ -431,6 +506,8 @@ class TransparentWindow(Adw.Window):
         return GLib.SOURCE_REMOVE
 
     def _on_mode_changed(self, widget, pspec) -> None:
+        if self.current_mode != self.MAPPING_MODE:
+            self.default_handler.mouse_handler.finish_zoom(cancel=True)
         self.mode_controller.apply_mode(self.current_mode)
 
     def switch_mode(self, new_mode: str) -> bool:
@@ -471,40 +548,96 @@ class TransparentWindow(Adw.Window):
         return self._key_mapping_width, self._key_mapping_height
 
 
+class TransparentWindow(MappingWindow):
+    """Legacy maximized overlay for an independently displayed Android surface."""
+
+    def build_canvas(self, overlay):
+        overlay.set_child(self.fixed)
+
+    def setup_window(self) -> None:
+        self.set_content(self.canvas)
+        self.realize()
+        self.set_decorated(False)
+        self.maximize()
+        self.set_name("transparent-window")
+
+    def do_size_allocate(self, width: int, height: int, baseline: int):
+        Adw.Window.do_size_allocate(self, width, height, baseline)
+        host_width, host_height = self.screen_geometry.get_host_resolution()
+        if self.is_maximized() and host_width == 0 and host_height == 0:
+            width = self.get_allocated_width()
+            height = self.get_allocated_height()
+
+            self.set_default_size(width, height)
+            self.set_size_request(width, height)
+            self.screen_geometry.set_host_resolution(width, height)
+            self.fixed.set_size_request(width, height)
+            self.set_resizable(False)
+            logger.info("Window maximized: %s x %s", width, height)
+
+
 class KeyMapper(Adw.Application):
-    def __init__(self, display_name: str):
+    def __init__(self, display_name: str, embedded: bool = False):
         sanitized_display = (
             display_name.replace(":", "_").replace("/", "_").replace("-", "_")
         )
+        suffix = ".Emulator" if embedded else ""
         super().__init__(
             application_id=(
                 "com.jaoushingan.WaydroidHelper.KeyMapper."
-                f"{sanitized_display}"
-            )
+                f"{sanitized_display}{suffix}"
+            ),
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE if embedded else Gio.ApplicationFlags(0),
         )
+        self.embedded = embedded
         self.display_name = display_name
         self.window = None
 
+    def do_command_line(self, command_line):
+        # Gio forwards repeated button clicks to the process that owns the
+        # window. Return startup failures to the launcher, which can show the
+        # error after GTK releases the application's D-Bus name.
+        try:
+            self._present_window()
+        except Exception as error:
+            logger.exception("Could not open the embedded window on %s", self.display_name)
+            command_line.printerr_literal(f"{error}\n")
+            if self.window is None:
+                self.quit()
+            return 1
+        return 0
+
     def do_activate(self):
-        self.window = TransparentWindow(self, self.display_name)
+        # Direct D-Bus activation has no command-line caller to receive an
+        # error. Report it here and release the name if startup failed.
+        try:
+            self._present_window()
+        except Exception:
+            logger.exception("Could not activate the window on %s", self.display_name)
+            if self.window is None:
+                self.quit()
+
+    def _present_window(self):
+        if self.window:
+            self.window.present()
+            return
+        window_type = TransparentWindow
+        if self.embedded:
+            from waydroid_helper.controller.app.emulator_window import EmulatorWindow
+            window_type = EmulatorWindow
+        self.window = window_type(self, self.display_name)
         self.window.present()
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.on_sigterm)
 
-    async def _do_shutdown(self) -> None:
-        if self.window:
-            self.window.on_clear_widgets(None)
-            await self.window.close_server()
-            await self.window.cleanup_scrcpy()
-        self.quit()
-
     def on_sigterm(self):
-        asyncio.create_task(self._do_shutdown())
-        return True
+        if self.window:
+            self.window.request_shutdown()
+        return GLib.SOURCE_REMOVE
 
 
-def create_keymapper(display_name: str):
+def create_keymapper(display_name: str, embedded: bool = False):
     asyncio.set_event_loop_policy(
         GLibEventLoopPolicy()  # pyright:ignore[reportUnknownArgumentType]
     )
-    app = KeyMapper(display_name)
-    app.run()
+    app = KeyMapper(display_name, embedded)
+    return app.run([])

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from waydroid_helper.controller.core.key_system import KeyCombination
+    from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
 
 class WidgetDecoratorBehavior(ABC):
@@ -16,6 +17,16 @@ class WidgetDecoratorBehavior(ABC):
 
 class EditableWidgetBehavior(WidgetDecoratorBehavior):
     """Behavior contract for widgets that support key-capture editing."""
+
+    def capture_at(self, x: float, y: float) -> None:
+        """Begin capture on the keycap under a completed pointer click."""
+
+    @abstractmethod
+    def capture_region(self, region: EditableRegion | None) -> None:
+        """Switch key capture to the selected editable region."""
+
+    def capture_external_key(self, key, pressed: bool) -> bool:
+        return False
 
     @abstractmethod
     def should_keep_editing_on_click(self, x: float, y: float) -> bool:

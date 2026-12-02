@@ -148,9 +148,8 @@ class ExtensionManager(GObject.Object):
             self.set_property("waydroid", waydroid)
 
         project_name = os.getenv("PROJECT_NAME", "waydroid-helper")
-        self.storage_dir = Path(
-            storage_dir or os.path.join(GLib.get_user_data_dir(), project_name)
-        )
+        self.repository = ExtensionRepository(storage_dir, remote_base=remote_base)
+        self.storage_dir = self.repository.storage_dir
         self.cache_dir = Path(
             cache_dir or os.path.join(GLib.get_user_cache_dir(), project_name)
         )
@@ -158,7 +157,6 @@ class ExtensionManager(GObject.Object):
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         self.arch: str = host_arch or detect_host_arch()
-        self.repository = ExtensionRepository(self.storage_dir, remote_base=remote_base)
         self.downloader = ExtensionDownloader(self.cache_dir, self.repository)
         self._run_command: CommandRunner = command_runner or default_command_runner
 

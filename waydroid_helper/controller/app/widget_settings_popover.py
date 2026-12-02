@@ -4,18 +4,21 @@
 from __future__ import annotations
 
 import asyncio
-from gettext import gettext as _
+from gettext import gettext as _, pgettext
 
-from gi.repository import Gdk, Gtk
+from gi.repository import Adw, Gdk, Gtk
 
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
+from waydroid_helper.controller.widgets.components.gamepad_skill_casting import GamepadSkillCasting
 
 
 class WidgetSettingsPopoverPresenter:
     """Builds and tears down widget settings popovers."""
 
-    def __init__(self, window, event_bus: EventBus) -> None:
+    def __init__(self, window, event_bus: EventBus, canvas, input_surface) -> None:
         self.window = window
+        self.canvas = canvas
+        self.input_surface = input_surface
         self.event_bus = event_bus
 
     def show(self, widget, autohide: bool) -> None:
@@ -27,13 +30,13 @@ class WidgetSettingsPopoverPresenter:
         else:
             self._install_autohide_workaround(popover, widget)
 
-        popover.set_parent(self.window)
+        popover.set_parent(self.canvas)
         self._populate_content(popover, widget)
         self._point_to_settings_button(popover, widget)
         popover.popup()
 
     def _install_modal_mask(self, popover: Gtk.Popover, widget) -> None:
-        overlay = self.window.get_content()
+        overlay = self.canvas
         if not isinstance(overlay, Gtk.Overlay):
             return
 
@@ -80,7 +83,7 @@ class WidgetSettingsPopoverPresenter:
 
     def _disable_window_controllers(self):
         disabled_controllers = []
-        for controller in self.window.observe_controllers():
+        for controller in self.input_surface.observe_controllers():
             if isinstance(
                 controller,
                 (
@@ -126,6 +129,9 @@ class WidgetSettingsPopoverPresenter:
         title_label.set_halign(Gtk.Align.CENTER)
         main_box.append(title_label)
 
+        if isinstance(widget, GamepadSkillCasting):
+            main_box.append(self._gamepad_skill_settings(widget))
+
         config_manager = widget.get_config_manager()
         if not config_manager.configs:
             main_box.append(Gtk.Label(label=_("This widget has no settings.")))
@@ -141,6 +147,37 @@ class WidgetSettingsPopoverPresenter:
 
         confirm_button.connect("clicked", on_confirm_clicked)
         main_box.append(confirm_button)
+
+    def _gamepad_skill_settings(self, widget):
+        from waydroid_helper.controller.app.emulator_preferences import add_switch_row
+        from waydroid_helper.controller.widgets.components.cancel_casting import GamepadCancelCasting
+
+        group = Adw.PreferencesGroup()
+
+        # The cancel button is shared by the skills in this profile. Its
+        # presence in the layout is the setting, including after undo/import.
+        def target():
+            return next((w for w in self.window.workspace_manager.iter_widgets()
+                         if isinstance(w, GamepadCancelCasting)), None)
+
+        toggle = add_switch_row(group, pgettext("Controller Widgets", "Enable Cancel Button"))
+        toggle.set_active(target() is not None)
+
+        def toggle_cancel(row, _prop):
+            current = target()
+            if row.get_active() and current is None:
+                button = self.window.widget_factory.create_widget("gamepadcancelcasting")
+                if button is not None:
+                    width, height = widget.screen_geometry.get_host_resolution()
+                    self.window.create_widget_at_position(
+                        button, max(0, min(width - button.width, .8 * width - button.width / 2)),
+                        max(0, min(height - button.height, (height - button.height) / 2)),
+                    )
+            elif not row.get_active() and current is not None:
+                self.window.workspace_manager.delete_specific_widget(current)
+
+        toggle.connect("notify::active", toggle_cancel)
+        return group
 
     def _point_to_settings_button(self, popover: Gtk.Popover, widget) -> None:
         settings_button_rect = Gdk.Rectangle()

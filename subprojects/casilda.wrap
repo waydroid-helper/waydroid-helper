@@ -1,0 +1,5 @@
+[wrap-git]
+directory = casilda
+# Upstream: https://gitlab.gnome.org/jpu/casilda.git
+url = https://github.com/waydroid-helper/casilda.git
+revision = 46e8dd89264a9f5fa9568646c0c0748bb136c8ae

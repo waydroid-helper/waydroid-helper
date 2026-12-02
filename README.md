@@ -33,6 +33,24 @@ Available for openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian and 
 2. Download the appropriate package for your distribution
 3. Install the package
 
+### Experimental Casilda window
+
+Choose **Try embedded window** in the instance's **Key Mapper** group to use Android and its key mappings in the same window. You can also run `waydroid-helper --emulator`. If the default session is already running, the window asks before restarting it. Closing the window stops the session it started.
+
+The embedded window uses a pinned revision of [Waydroid Helper’s Casilda fork](https://github.com/waydroid-helper/casilda), based on [upstream Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0.
+
+Meson enables the embedded window when it can build Casilda with Meson 1.8+, GTK 4.24+, wlroots 0.20 and GObject Introspection. Gamepad input in that window uses [Waydroid Helper’s libmanette fork](https://github.com/waydroid-helper/libmanette), based on [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13. It is enabled when libevdev, libgudev and hidapi-hidraw are also available. The interface shows the features included in the installed package.
+
+Both Meson options, `embedded_window` and `gamepad`, default to `auto`. Use `enabled` to require a feature or `disabled` to omit it.
+
+To rebuild an existing installation:
+
+```sh
+meson setup --reconfigure build --prefix=/usr
+meson compile -C build
+sudo meson install -C build --no-rebuild
+```
+
 ### Manual Build and Installation
 
 For manual installation, you'll need to install the dependencies and build the project using Meson.

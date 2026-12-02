@@ -1,4 +1,6 @@
 option('build_appimage', type: 'boolean', value: false, description: 'Build AppImage')
+option('embedded_window', type: 'feature', value: 'auto', description: 'Embedded Waydroid window (Casilda)')
+option('gamepad', type: 'feature', value: 'auto', description: 'Gamepad input in the embedded window (libmanette)')
 option('systemd-system-unit-dir', type: 'string', value: '',
       description: 'Where to install the systemd system service files (absolute path)')
 option('systemd-user-unit-dir', type: 'string', value: '',

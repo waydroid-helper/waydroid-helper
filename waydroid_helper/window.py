@@ -133,13 +133,22 @@ class WaydroidHelperWindow(Adw.ApplicationWindow):
         )
         self.navigation_view.push(adw_navigation_page)
 
-        general_page = GeneralPage()
+        self.general_page = GeneralPage()
 
-        general_page.set_navigation_view(self.navigation_view)
+        self.general_page.set_navigation_view(self.navigation_view)
 
         self.stack_add_titled_with_icon(
-            child=general_page,
+            child=self.general_page,
             name="page01",
             title=_("Home"),
             icon_name="home-symbolic",
         )
+
+    def open_extension(self, extension_id):
+        stack = self.navigation_view.get_navigation_stack()
+        if stack[-1].get_tag() == f"ext-detail-{extension_id}":
+            return
+        detail = self.general_page.open_instance_details()
+        while self.navigation_view.get_navigation_stack()[-1] != detail:
+            self.navigation_view.pop()
+        detail.open_extension(extension_id)

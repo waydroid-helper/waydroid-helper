@@ -1,0 +1,5 @@
+[wrap-git]
+directory = libmanette
+# Upstream: https://gitlab.gnome.org/GNOME/libmanette.git
+url = https://github.com/waydroid-helper/libmanette.git
+revision = f04d4ebaac8043dc54570769f441ef421ba7042a

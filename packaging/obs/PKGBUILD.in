@@ -2,23 +2,29 @@ pkgname=waydroid-helper
 pkgver=@VERSION@
 pkgrel=1
 pkgdesc='GUI for Waydroid configuration and extension installation'
-arch=('any')
+arch=('x86_64')
 url='https://github.com/waydroid-helper/waydroid-helper'
 license=('GPL-3.0-or-later')
 depends=('python' 'python-aiofiles' 'python-httpx' 'python-cairo' 'python-gobject>=3.50'
-         'python-pywayland' 'python-yaml' 'python-dbus' 'gtk4' 'libadwaita' 'vte4'
-         'android-tools' 'fakeroot' 'waydroid')
-makedepends=('meson' 'ninja' 'gettext' 'glib2-devel' 'desktop-file-utils' 'systemd' 'dbus')
+         'python-pywayland' 'python-yaml' 'python-dbus' 'gtk4>=4.24' 'libadwaita' 'vte4'
+         'android-tools' 'fakeroot' 'waydroid' 'wlroots0.20' 'libevdev' 'libgudev' 'hidapi'
+         'libdrm' 'libxkbcommon' 'pixman' 'wayland' 'libshumate' 'librsvg')
+makedepends=('meson>=1.8' 'ninja' 'gobject-introspection' 'wayland-protocols' 'gettext' 'glib2-devel' 'desktop-file-utils' 'systemd' 'dbus')
 optdepends=('bindfs: shared folders')
 source=('@ARCHIVE@')
 sha256sums=('@SHA256@')
 
 build() {
-    meson setup "$srcdir/build" "$srcdir/$pkgname" --prefix=/usr
+    meson setup "$srcdir/build" "$srcdir/$pkgname" --prefix=/usr --wrap-mode=nodownload \
+        -Dembedded_window=enabled -Dgamepad=enabled
     meson compile -C "$srcdir/build"
 }
 
 package() {
     DESTDIR="$pkgdir" meson install -C "$srcdir/build" --no-rebuild
+    sh "$srcdir/$pkgname/packaging/obs/install-private-casilda.sh" "$pkgdir" /usr/lib
+    for lib in casilda libmanette; do
+        install -Dm644 "$srcdir/$pkgname/subprojects/$lib/COPYING" "$pkgdir/usr/share/licenses/$pkgname/$lib-COPYING"
+    done
     install -Dm644 "$srcdir/$pkgname/COPYING" "$pkgdir/usr/share/licenses/$pkgname/COPYING"
 }

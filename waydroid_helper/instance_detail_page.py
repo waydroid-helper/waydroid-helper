@@ -12,18 +12,19 @@ import asyncio
 
 import gi
 
+from waydroid_helper.build_features import EMBEDDED_WINDOW
 from waydroid_helper.util.state_waiter import wait_for_state
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, GLib, GObject, Gtk
 
 from waydroid_helper.controller.app.window import create_keymapper
 from waydroid_helper.infobar import InfoBar
 from waydroid_helper.shared_folder import SharedFoldersWidget
 from waydroid_helper.util import Task, logger
-from waydroid_helper.util.subprocess_manager import SubprocessManager
+from waydroid_helper.util.subprocess_manager import SubprocessManager, launch_helper
 from waydroid_helper.waydroid import Waydroid, WaydroidState
 from waydroid_helper.compat_widget import (
     NavigationPage,
@@ -69,30 +70,21 @@ class InstanceDetailPage(NavigationPage):
 
     def _ensure_pages_created(self):
         """延迟创建页面实例，只在需要时创建"""
-        if not self._pages_created:
-            # 开始异步创建页面
-            self._create_pages_async()
+        if self._pages_created:
+            return
+        self._props_page = PropsPage(self.waydroid)
+        self._extensions_page = ExtensionsPage(self.waydroid, navigation_view=self._navigation_view)
+        self._scripts_page = ScriptsPage()
+        self._pages_created = True
+        self._replace_placeholder_with_real_pages()
 
-    def _create_pages_async(self):
-        from gi.repository import GLib
-
-        def create_pages():
-            self._props_page = PropsPage(self.waydroid)
-            self._extensions_page = ExtensionsPage(
-                self.waydroid, navigation_view=self._navigation_view
-            )
-            self._scripts_page = ScriptsPage()
-            self._pages_created = True
-
-            self._replace_placeholder_with_real_pages()
-            return False
-
-        GLib.idle_add(create_pages)
+    def open_extension(self, extension_id):
+        self._ensure_pages_created()
+        self.view_stack.set_visible_child_name("extensions")
+        self._extensions_page.open_detail_page(extension_id)
 
     def _on_page_added_to_window(self, widget, param):
         if self.get_root() and not self._pages_created:
-            from gi.repository import GLib
-
             GLib.timeout_add(200, self._start_preload)
 
     def _start_preload(self):
@@ -388,6 +380,22 @@ class InstanceDetailPage(NavigationPage):
         key_mapping_row.add_suffix(button_box)
         group.add(key_mapping_row)
 
+        if not EMBEDDED_WINDOW:
+            return group
+
+        embedded_row = Adw.ActionRow(
+            title=_("Embedded Waydroid window (experimental)"),
+            subtitle=_("Use Android and its key mappings together in a Casilda window."),
+        )
+        open_embedded = Gtk.Button(label=_("Try embedded window"), valign=Gtk.Align.CENTER)
+        open_embedded.set_size_request(160, 40)
+        open_embedded.connect(
+            "clicked", lambda button: self._task.create_task(self._open_embedded_window(button))
+        )
+        embedded_row.add_suffix(open_embedded)
+        embedded_row.set_activatable_widget(open_embedded)
+        group.add(embedded_row)
+
         return group
 
     def set_app(self, app: Gtk.Application):
@@ -506,6 +514,27 @@ class InstanceDetailPage(NavigationPage):
             except Exception as e:
                 logger.error(f"Failed to stop Waydroid session: {e}")
 
+    async def _open_embedded_window(self, button: Gtk.Button):
+        button.set_sensitive(False)
+        try:
+            # The emulator owns a separate Gtk.Application. Launch the same
+            # installation so a second activation presents its existing window
+            # and closing the management UI leaves its session running.
+            process = await launch_helper("--emulator")
+            logger.info("Launched embedded window (pid %s)", process.pid)
+            button.set_sensitive(True)
+            if await process.wait():
+                raise RuntimeError(_("Emulator process exited with status %s.") % process.returncode)
+        except Exception as error:
+            logger.exception("Could not open the embedded window: %s", error)
+            dialog = MessageDialog(
+                heading=_("Could not open the emulator"), body=str(error), parent=self.get_root()
+            )
+            dialog.add_response(Gtk.ResponseType.OK, _("OK"))
+            dialog.present()
+        finally:
+            button.set_sensitive(True)
+
     async def _show_cage_session_warning(self) -> bool:
         """显示 cage 会话警告对话框"""
         future: asyncio.Future[bool] = asyncio.Future()
@@ -560,7 +589,6 @@ class InstanceDetailPage(NavigationPage):
                     await wait_for_state(self.waydroid, WaydroidState.STOPPED)
                     await asyncio.sleep(1)
 
-                from waydroid_helper.util.subprocess_manager import SubprocessManager
                 sm = SubprocessManager()
                 handle = await sm.start(
                     cage_command.command_line,

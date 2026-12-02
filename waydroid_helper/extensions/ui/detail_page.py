@@ -24,6 +24,7 @@ from waydroid_helper.compat_widget import (
 from waydroid_helper.extensions.manager import ExtensionManager
 from waydroid_helper.extensions.models import (
     Extension,
+    ExtensionManagerState,
     HOOK_PHASES,
     OperationKind,
     Release,
@@ -264,6 +265,8 @@ class ExtensionDetailPage(NavigationPage):
     # --- Manager signal handlers ---
 
     def _on_catalog_or_installed_changed(self, _mgr: ExtensionManager) -> None:
+        if self._selected_release_id is None:
+            self._init_default_selection()
         self._rebuild_all_sections()
 
     def _on_operation_started(
@@ -338,7 +341,16 @@ class ExtensionDetailPage(NavigationPage):
         _clear_box(self._hero_holder)
         ext = self._extension()
         if ext is None:
+            if self._manager.state in (ExtensionManagerState.UNINITIALIZED, ExtensionManagerState.LOADING):
+                self._hero_holder.append(wrapped_label(_("Loading Extensions...")))
+            else:
+                message = self._manager.error_message or _("This extension is unavailable in the current catalog.")
+                self._hero_holder.append(wrapped_label(message))
+                retry = Gtk.Button(label=_("Refresh catalog"), halign=Gtk.Align.CENTER)
+                retry.connect("clicked", self._refresh_catalog)
+                self._hero_holder.append(retry)
             return
+        self.set_property("title", ext.name)
 
         inst = self._manager.get_installed(ext.id)
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -377,6 +389,14 @@ class ExtensionDetailPage(NavigationPage):
                 version = f"{version} · {variant.name}"
             line.append(wrapped_label(version))
             card.append(line)
+
+    def _refresh_catalog(self, button: Gtk.Button) -> None:
+        async def refresh():
+            button.set_sensitive(False)
+            await self._manager.refresh_catalog()
+            self._rebuild_hero()
+
+        self._task.create_task(refresh())
 
     def _on_install_clicked(self, _button: Gtk.Button, release_id: str) -> None:
         self.prompt_install(release_id)

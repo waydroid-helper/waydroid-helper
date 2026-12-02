@@ -6,9 +6,42 @@ Summary:        A GUI application for Waydroid configuration and extension insta
 License:        GPLv3+
 URL:            https://github.com/waydroid-helper/waydroid-helper
 Source:        {{{ git_dir_pack }}}
+%global __provides_exclude_from ^%{_libdir}/waydroid-helper/.*$
 
+# Fedora 45+ and openSUSE Tumbleweed provide GTK 4.24 and wlroots 0.20.
+%if 0%{?fedora} >= 45 || (0%{?suse_version} && !0%{?sle_version})
+%bcond_without embedded_window
+%else
+%bcond_with embedded_window
+%endif
+%if %{with embedded_window}
+%bcond_without gamepad
+%else
+%bcond_with gamepad
+%endif
+
+%if %{with embedded_window}
+BuildRequires:  meson >= 1.8
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(gtk4) >= 4.24
+BuildRequires:  pkgconfig(wlroots-0.20)
+BuildRequires:  pkgconfig(gobject-introspection-1.0)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-server)
+BuildRequires:  pkgconfig(wayland-scanner)
+BuildRequires:  pkgconfig(wayland-protocols)
+BuildRequires:  pkgconfig(libdrm)
+BuildRequires:  pkgconfig(pixman-1)
+BuildRequires:  pkgconfig(xkbcommon)
+%else
 BuildArch:      noarch
 BuildRequires:  meson >= 0.62
+%endif
+%if %{with gamepad}
+BuildRequires:  pkgconfig(gudev-1.0)
+BuildRequires:  pkgconfig(libevdev)
+BuildRequires:  pkgconfig(hidapi-hidraw)
+%endif
 BuildRequires:  gettext
 BuildRequires:  python3
 BuildRequires:  desktop-file-utils
@@ -29,10 +62,24 @@ Requires:       python3
 Requires:       typelib(Gtk) = 4.0
 Requires:       typelib(Adw) = 1
 Requires:       typelib(Vte) = 3.91
+%if %{with embedded_window}
+Requires:       typelib(Shumate) = 1.0
+%endif
+%if %{with gamepad}
+Requires:       typelib(Rsvg) = 2.0
+Requires:       typelib(GUdev) = 1.0
+%endif
 %else
 Requires:       gtk4
 Requires:       libadwaita
 Requires:       vte291-gtk4
+%if %{with embedded_window}
+Requires:       libshumate
+%endif
+%if %{with gamepad}
+Requires:       librsvg2
+Requires:       libgudev
+%endif
 %endif
 Requires:       waydroid
 Requires:       fakeroot
@@ -69,21 +116,38 @@ including Magisk, ARM translation, and various Google services alternatives.
 %autosetup -n %{name}
 
 %build
-meson setup build --prefix=%{_prefix}
+meson setup build --prefix=%{_prefix} --libdir=%{_libdir} --wrap-mode=nodownload \
+    -Dembedded_window=%{?with_embedded_window:enabled}%{!?with_embedded_window:disabled} \
+    -Dgamepad=%{?with_gamepad:enabled}%{!?with_gamepad:disabled}
 meson compile -C build
-
-%global debug_package %{nil}
 
 %install
 DESTDIR=%{buildroot} meson install -C build --no-rebuild
+%if %{with embedded_window}
+sh packaging/obs/install-private-casilda.sh %{buildroot} %{_libdir}
+install -Dm644 subprojects/casilda/COPYING %{buildroot}%{_datadir}/licenses/%{name}/Casilda-COPYING
+%endif
+%if %{with gamepad}
+install -Dm644 subprojects/libmanette/COPYING %{buildroot}%{_datadir}/licenses/%{name}/libmanette-COPYING
+%endif
 
 %files
 %license COPYING
+%if %{with embedded_window}
+%license %{_datadir}/licenses/%{name}/Casilda-COPYING
+%endif
+%if %{with gamepad}
+%license %{_datadir}/licenses/%{name}/libmanette-COPYING
+%endif
 %doc README.md
 
 # Binaries
 %{_bindir}/waydroid-helper
 %{_bindir}/waydroid-cli
+
+%if %{with embedded_window}
+%{_libdir}/waydroid-helper/
+%endif
 
 # Application data
 %{_datadir}/waydroid-helper/

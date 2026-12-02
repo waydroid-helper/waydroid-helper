@@ -41,8 +41,26 @@ class ResizeGeometryCalculator:
     """Computes resize hit targets and new bounds without GTK state."""
 
     BORDER = 8
+    HANDLE_SIZE = 4
     FALLBACK_MIN_WIDTH = 50
     FALLBACK_MIN_HEIGHT = 30
+
+    @classmethod
+    def handles(cls, width: float, height: float):
+        inset = cls.HANDLE_SIZE / 2
+        return (
+            ("n", width / 2, inset),
+            ("s", width / 2, height - inset),
+            ("w", inset, height / 2),
+            ("e", width - inset, height / 2),
+        )
+
+    @classmethod
+    def handle_at(cls, x: float, y: float, width: float, height: float) -> str | None:
+        for direction, cx, cy in cls.handles(width, height):
+            if abs(x - cx) <= cls.BORDER and abs(y - cy) <= cls.BORDER:
+                return direction
+        return None
 
     def hit_test(
         self,
@@ -144,12 +162,12 @@ class ResizeGeometryCalculator:
 
         scale_factor = max(
             scale_factor,
-            snapshot.min_width / snapshot.width,
-            snapshot.min_height / snapshot.height,
+            max(snapshot.min_width, self.FALLBACK_MIN_WIDTH) / snapshot.width,
+            max(snapshot.min_height, self.FALLBACK_MIN_HEIGHT) / snapshot.height,
         )
 
-        new_width = max(self.FALLBACK_MIN_WIDTH, snapshot.width * scale_factor)
-        new_height = max(self.FALLBACK_MIN_HEIGHT, snapshot.height * scale_factor)
+        new_width = snapshot.width * scale_factor
+        new_height = snapshot.height * scale_factor
         new_x = center_x - new_width / 2
         new_y = center_y - new_height / 2
         return ResizeResult(new_width, new_height, new_x, new_y)

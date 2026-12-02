@@ -33,6 +33,24 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
 3. 安装软件包
 
 
+### Casilda 内嵌窗口（测试版）
+
+在实例详情的「按键映射器」中点击「试用内嵌窗口」，即可在同一个窗口中使用 Android 和按键映射。也可以运行 `waydroid-helper --emulator`。如果默认会话正在运行，窗口会先询问是否重启该会话。关闭内嵌窗口会停止它启动的会话。
+
+内嵌窗口使用 [Waydroid Helper 维护的 Casilda 分支](https://github.com/waydroid-helper/casilda)，基于 [GNOME GitLab 上的上游 Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0，构建时固定到具体提交。
+
+构建环境具备 Meson 1.8+、GTK 4.24+、wlroots 0.20 和 GObject Introspection 时，默认启用内嵌窗口。窗口内的手柄输入使用 [Waydroid Helper 维护的 libmanette](https://github.com/waydroid-helper/libmanette)，基于 [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13。同时具备 libevdev、libgudev 和 hidapi-hidraw 时，默认启用手柄。界面只显示当前安装包提供的入口。
+
+Meson 选项 `embedded_window` 和 `gamepad` 默认为 `auto`，设为 `enabled` 可要求构建对应功能，设为 `disabled` 可关闭。
+
+重新构建已有的安装：
+
+```sh
+meson setup --reconfigure build --prefix=/usr
+meson compile -C build
+sudo meson install -C build --no-rebuild
+```
+
 ### 手动构建和安装
 
 对于手动安装，您需要安装依赖项并使用 Meson 构建项目。

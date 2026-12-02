@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import aiofiles
 import httpx
 import yaml
+from gi.repository import GLib
 
 from waydroid_helper.extensions.models import Catalog, InstalledPackage
 from waydroid_helper.util.log import logger
@@ -26,10 +27,10 @@ class ExtensionRepository:
 
     def __init__(
         self,
-        storage_dir: str | Path,
+        storage_dir: str | Path | None = None,
         remote_base: str | None = None,
     ) -> None:
-        self.storage_dir = Path(storage_dir)
+        self.storage_dir = Path(storage_dir or Path(GLib.get_user_data_dir()) / os.getenv("PROJECT_NAME", "waydroid-helper"))
         raw_remote = (
             remote_base
             or os.environ.get("WAYDROID_EXTENSIONS_REMOTE")
@@ -57,7 +58,8 @@ class ExtensionRepository:
                 data = response.json()
 
         catalog = Catalog.from_dict(data)
-        await self.save_cached_index(data)
+        if parsed.scheme != "file":
+            await self.save_cached_index(data)
         return catalog
 
     async def save_cached_index(self, raw_data: dict[str, Any]) -> None:
@@ -79,10 +81,16 @@ class ExtensionRepository:
             return None
 
     async def load_or_fetch_index(self) -> Catalog:
+        if urlparse(self.remote_base).scheme == "file":
+            return await self.fetch_remote_index()
         cached = await self.load_cached_index()
         if cached is not None:
             return cached
         return await self.fetch_remote_index()
+
+    async def is_installed(self, extension_id: str) -> bool:
+        catalog = await self.load_cached_index() or Catalog.empty()
+        return extension_id in await self.load_installed(catalog)
 
     async def load_installed(self, catalog: Catalog) -> dict[str, InstalledPackage]:
         installed: dict[str, InstalledPackage] = {}

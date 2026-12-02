@@ -15,19 +15,11 @@ gi.require_version("Adw", "1")
 
 Adw.init()
 
-GLIB_VERSION = GLib.MAJOR_VERSION, GLib.MINOR_VERSION, GLib.MICRO_VERSION
-
-if GLIB_VERSION >= (2, 74, 0):
-    flags = Gio.ApplicationFlags.DEFAULT_FLAGS
-else:
-    flags = Gio.ApplicationFlags.FLAGS_NONE
-
-
 class WaydroidHelperApplication(Adw.Application):
     """The main application singleton class."""
 
     def __init__(self, version: str):
-        super().__init__(application_id="com.jaoushingan.WaydroidHelper", flags=flags)
+        super().__init__(application_id="com.jaoushingan.WaydroidHelper", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.version = version
 
         self.logger = None
@@ -41,6 +33,9 @@ class WaydroidHelperApplication(Adw.Application):
             "LEVEL",
         )
 
+        self.add_main_option("open-extension", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
+                             "Open an extension detail page", "ID")
+
         self.create_action(
             "quit",
             # pyright: ignore[reportUnknownArgumentType]
@@ -49,6 +44,16 @@ class WaydroidHelperApplication(Adw.Application):
         )
         self.create_action("about", self.on_about_action)
         self.create_action("preferences", self.on_preferences_action)
+
+    def do_command_line(self, command_line):
+        self.activate()
+        extension = command_line.get_options_dict().lookup_value("open-extension", None)
+        if extension is not None and os.getuid() != 0:
+            from .window import WaydroidHelperWindow
+            win = next(win for win in self.get_windows() if isinstance(win, WaydroidHelperWindow))
+            win.present()
+            win.open_extension(extension.get_string())
+        return 0
 
     def do_activate(self):
         """Called when the application is activated.
