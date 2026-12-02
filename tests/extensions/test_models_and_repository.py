@@ -44,7 +44,7 @@ def make_sample_catalog_dict() -> dict:
                         "package_name": "houdini-hpe-14",
                         "version": "1.3",
                         "variant": "hpe-14",
-                        "path": "v2/packages/houdini/versions/hpe-14--1.3",
+                        "path": "packages/houdini/versions/hpe-14--1.3",
                         "android_versions": ["13"],
                         "arch": ["x86_64"],
                         "created_at": 200,
@@ -67,7 +67,7 @@ def make_sample_catalog_dict() -> dict:
                         "package_name": "houdini-wsa11",
                         "version": "38765",
                         "variant": "wsa11",
-                        "path": "v2/packages/houdini/versions/wsa11--38765",
+                        "path": "packages/houdini/versions/wsa11--38765",
                         "android_versions": ["11"],
                         "arch": ["x86_64"],
                         "created_at": 100,
@@ -100,7 +100,7 @@ def make_sample_catalog_dict() -> dict:
                         "package_name": "smartdock",
                         "version": "1.14.2",
                         "variant": None,
-                        "path": "v2/packages/smartdock/versions/1.14.2",
+                        "path": "packages/smartdock/versions/1.14.2",
                         "android_versions": [],
                         "arch": [],
                         "created_at": 300,
@@ -141,9 +141,9 @@ def test_catalog_parsing_and_legacy_lookup() -> None:
 
 def test_repository_file_remote_fetch_cache_and_legacy_migration(tmp_path: Path) -> None:
     remote_dir = tmp_path / "remote"
-    (remote_dir / "v2").mkdir(parents=True)
+    remote_dir.mkdir(parents=True)
     raw = make_sample_catalog_dict()
-    (remote_dir / "v2" / "index.json").write_text(json.dumps(raw), encoding="utf-8")
+    (remote_dir / "index.json").write_text(json.dumps(raw), encoding="utf-8")
 
     storage_dir = tmp_path / "storage"
     # Seed legacy v1 installed records (including space-bug provides and arm_translaton typo).
@@ -182,7 +182,7 @@ def test_repository_file_remote_fetch_cache_and_legacy_migration(tmp_path: Path)
 
     async def run() -> None:
         catalog = await repo.load_or_fetch_index()
-        assert (storage_dir / "extensions_v2.json").is_file()
+        assert (storage_dir / "extension-catalog.json").is_file()
         assert len(catalog.extensions) == 2
 
         installed = await repo.load_installed(catalog)

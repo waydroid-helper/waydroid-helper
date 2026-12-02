@@ -59,9 +59,9 @@ def _setup_local_v2_repo(tmp_path: Path) -> Path:
     (assets_dir / "kitsune-27.apk").write_bytes(payload_other)
 
     for rel_sub in (
-        "v2/packages/magisk/versions/v30",
-        "v2/packages/magisk/versions/v31",
-        "v2/packages/kitsune/versions/27",
+        "packages/magisk/versions/v30",
+        "packages/magisk/versions/v31",
+        "packages/kitsune/versions/27",
     ):
         d = repo / rel_sub
         d.mkdir(parents=True)
@@ -86,7 +86,7 @@ def _setup_local_v2_repo(tmp_path: Path) -> Path:
                         "package_name": "Magisk",
                         "version": "v31",
                         "variant": None,
-                        "path": "v2/packages/magisk/versions/v31",
+                        "path": "packages/magisk/versions/v31",
                         "android_versions": ["13"],
                         "arch": ["x86_64"],
                         "created_at": 200,
@@ -113,7 +113,7 @@ def _setup_local_v2_repo(tmp_path: Path) -> Path:
                         "package_name": "Magisk",
                         "version": "v30",
                         "variant": None,
-                        "path": "v2/packages/magisk/versions/v30",
+                        "path": "packages/magisk/versions/v30",
                         "android_versions": ["13"],
                         "arch": ["x86_64"],
                         "created_at": 100,
@@ -150,7 +150,7 @@ def _setup_local_v2_repo(tmp_path: Path) -> Path:
                         "package_name": "Kitsune",
                         "version": "27",
                         "variant": None,
-                        "path": "v2/packages/kitsune/versions/27",
+                        "path": "packages/kitsune/versions/27",
                         "android_versions": ["13"],
                         "arch": ["x86_64"],
                         "created_at": 150,
@@ -170,7 +170,7 @@ def _setup_local_v2_repo(tmp_path: Path) -> Path:
             },
         ],
     }
-    (repo / "v2" / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    (repo / "index.json").write_text(json.dumps(index), encoding="utf-8")
     return repo
 
 

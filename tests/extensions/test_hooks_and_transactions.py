@@ -24,7 +24,7 @@ def make_magisk_release() -> Release:
         package_name="Magisk",
         version="v31.1",
         variant=None,
-        path="v2/packages/magisk/versions/v31.1",
+        path="packages/magisk/versions/v31.1",
         hooks=HooksSpec(
             pre_install=[
                 {"rm_overlay_rw": ["system/system/etc/init/magisk"]},
@@ -107,7 +107,7 @@ def test_conflict_replacement_batches_props_and_single_offline_upgrade(tmp_path:
         package_name="ndk_translation-chromeos_zork",
         version="R136",
         variant="chromeos-zork",
-        path="v2/packages/ndk_translation/versions/chromeos-zork--R136",
+        path="packages/ndk_translation/versions/chromeos-zork--R136",
         hooks=HooksSpec(
             props={"ro.dalvik.vm.native.bridge": "libndk_translation.so"},
         ),

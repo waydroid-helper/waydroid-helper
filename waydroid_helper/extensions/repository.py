@@ -18,8 +18,7 @@ import yaml
 from waydroid_helper.extensions.models import Catalog, InstalledPackage
 from waydroid_helper.util.log import logger
 
-DEFAULT_REMOTE_BASE = "https://github.com/waydroid-helper/extensions/raw/master/"
-V2_INDEX_REL_PATH = "v2/index.json"
+DEFAULT_REMOTE_BASE = "https://raw.githubusercontent.com/waydroid-helper/extension-catalog/main/"
 
 
 class ExtensionRepository:
@@ -37,7 +36,7 @@ class ExtensionRepository:
             or DEFAULT_REMOTE_BASE
         )
         self.remote_base = raw_remote if raw_remote.endswith("/") else f"{raw_remote}/"
-        self.index_cache_path = self.storage_dir / "extensions_v2.json"
+        self.index_cache_path = self.storage_dir / "extension-catalog.json"
         self.local_v2_dir = self.storage_dir / "local_v2"
         self.legacy_local_dir = self.storage_dir / "local"
 
@@ -45,7 +44,7 @@ class ExtensionRepository:
         return f"{self.remote_base}{rel_path.lstrip('/')}"
 
     async def fetch_remote_index(self, timeout: float = 30.0) -> Catalog:
-        url = self.resolve_remote_url(V2_INDEX_REL_PATH)
+        url = self.resolve_remote_url("index.json")
         parsed = urlparse(url)
         if parsed.scheme == "file":
             local_file = Path(parsed.path)

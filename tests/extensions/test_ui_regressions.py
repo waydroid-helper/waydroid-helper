@@ -152,7 +152,7 @@ def test_quick_update_routes_through_detail_confirmation(tmp_path: Path) -> None
         package_name="Magisk",
         version="v31",
         variant=None,
-        path="v2/packages/magisk/versions/v31",
+        path="packages/magisk/versions/v31",
     )
     page._on_quick_update("magisk", rel)
 
@@ -228,7 +228,7 @@ def test_detail_keeps_version_actions_and_badges_at_narrow_width(tmp_path: Path)
     from waydroid_helper.extensions.ui.extensions_page import ExtensionsPage
 
     remote = _setup_local_v2_repo(tmp_path)
-    index = remote / "v2" / "index.json"
+    index = remote / "index.json"
     catalog = json.loads(index.read_text())
     releases = catalog["extensions"][0]["releases"]
     releases[0]["version"] = "chromeos_nissa-R130-16033.58.0"
@@ -294,7 +294,7 @@ def test_detail_page_callbacks_and_variant_switch_survive_gc_without_caller_ref(
     from waydroid_helper.extensions.ui.extensions_page import ExtensionsPage
 
     remote = tmp_path / "repo"
-    (remote / "v2").mkdir(parents=True)
+    remote.mkdir(parents=True)
     catalog = {
         "schema_version": 2,
         "generated_at": "2026-01-01T00:00:00Z",
@@ -327,7 +327,7 @@ def test_detail_page_callbacks_and_variant_switch_survive_gc_without_caller_ref(
                         "package_name": "libhoudini",
                         "version": "1.3",
                         "variant": "hpe-14",
-                        "path": "v2/packages/houdini/hpe-14/1.3",
+                        "path": "packages/houdini/hpe-14/1.3",
                         "android_versions": ["13", "14"],
                         "arch": ["x86_64"],
                         "files": ["EXTENSION"],
@@ -338,7 +338,7 @@ def test_detail_page_callbacks_and_variant_switch_survive_gc_without_caller_ref(
                         "package_name": "libhoudini",
                         "version": "1.2",
                         "variant": "hpe-14",
-                        "path": "v2/packages/houdini/hpe-14/1.2",
+                        "path": "packages/houdini/hpe-14/1.2",
                         "android_versions": ["13"],
                         "arch": ["x86_64"],
                         "files": ["EXTENSION"],
@@ -349,7 +349,7 @@ def test_detail_page_callbacks_and_variant_switch_survive_gc_without_caller_ref(
                         "package_name": "libhoudini",
                         "version": "38765",
                         "variant": "wsa11",
-                        "path": "v2/packages/houdini/wsa11/38765",
+                        "path": "packages/houdini/wsa11/38765",
                         "android_versions": ["11"],
                         "arch": ["x86_64"],
                         "files": ["EXTENSION"],
@@ -359,7 +359,7 @@ def test_detail_page_callbacks_and_variant_switch_survive_gc_without_caller_ref(
             }
         ],
     }
-    (remote / "v2" / "index.json").write_text(json.dumps(catalog), encoding="utf-8")
+    (remote / "index.json").write_text(json.dumps(catalog), encoding="utf-8")
 
     mgr = ExtensionManager(
         waydroid=None,
