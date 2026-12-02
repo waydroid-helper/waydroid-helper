@@ -96,6 +96,7 @@ Requires:       python3-pycairo
 Requires:       python3-gobject >= 3.50
 Requires:       python3-gobject-cairo
 Requires:       python3-pywayland
+Requires:       python3-cffi
 Requires:       python3-PyYAML
 Requires:       python3-dbus-python
 %else
