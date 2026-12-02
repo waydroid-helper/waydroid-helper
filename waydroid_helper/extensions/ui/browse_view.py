@@ -157,7 +157,7 @@ class BrowseView(Gtk.Box):
         if self._selected_category not in self._category_ids:
             self._selected_category = None
         self._updating_filters = True
-        self._category.set_model(Gtk.StringList.new([_("All"), *(_(cat.name) for cat in categories)]))
+        self._category.set_model(Gtk.StringList.new([_("All"), *(cat.name for cat in categories)]))
         self._category.set_selected(self._category_ids.index(self._selected_category))
         self._updating_filters = False
         self.rebuild_list()
@@ -210,7 +210,7 @@ class BrowseView(Gtk.Box):
                 if not cat_exts:
                     continue
                 group = Adw.PreferencesGroup()
-                group.set_title(GLib.markup_escape_text(_(cat.name)))
+                group.set_title(GLib.markup_escape_text(cat.name))
                 for ext in cat_exts:
                     group.add(self._make_row(ext, cat, show_category=False))
                 prefs_page.add(group)
@@ -219,7 +219,7 @@ class BrowseView(Gtk.Box):
             if self._selected_category is not None:
                 cat_obj = self._manager.catalog.get_category(self._selected_category)
                 if cat_obj is not None:
-                    group.set_title(GLib.markup_escape_text(_(cat_obj.name)))
+                    group.set_title(GLib.markup_escape_text(cat_obj.name))
             else:
                 group.set_title(
                     GLib.markup_escape_text(

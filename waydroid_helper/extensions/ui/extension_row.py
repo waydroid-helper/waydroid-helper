@@ -66,9 +66,9 @@ class ExtensionRow(Adw.ActionRow):
                 badges.append((_("Incompatible"), "ext-pill-warning"))
         elif extension is not None:
             if show_category and category:
-                parts.append(_(category.name))
+                parts.append(category.name)
             if extension.summary:
-                parts.append(_(extension.summary))
+                parts.append(extension.summary)
         self.set_subtitle(GLib.markup_escape_text(" · ".join(parts)))
 
         if badges:

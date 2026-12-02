@@ -256,8 +256,7 @@ class ExtensionManager(GObject.Object):
                 continue
             if query and not ext.match_query(query):
                 category = self.catalog.get_category(ext.category)
-                localized = [_(ext.summary), _(category.name) if category else ""]
-                if not any(query.strip().casefold() in text.casefold() for text in localized):
+                if category is None or query.strip().casefold() not in category.name.casefold():
                     continue
             if compatible_only and not self.has_compatible_release(ext):
                 continue

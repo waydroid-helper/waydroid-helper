@@ -359,11 +359,11 @@ class ExtensionDetailPage(NavigationPage):
             top_row.append(home)
         card.append(top_row)
         if ext.summary:
-            summary = wrapped_label(_(ext.summary))
+            summary = wrapped_label(ext.summary)
             summary.add_css_class("dim-label")
             card.append(summary)
         category = self._manager.catalog.get_category(ext.category)
-        tags = [(_(category.name), "ext-pill-muted")] if category else []
+        tags = [(category.name, "ext-pill-muted")] if category else []
         tags.extend((f"#{tag}", "ext-pill-muted") for tag in ext.tags
                     if category is None or tag.casefold() != category.name.casefold())
         if tags:
