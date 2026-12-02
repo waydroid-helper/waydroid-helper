@@ -7,6 +7,9 @@ License:        GPLv3+
 URL:            https://github.com/waydroid-helper/waydroid-helper
 Source:        {{{ git_dir_pack }}}
 %global __provides_exclude_from ^%{_libdir}/waydroid-helper/.*$
+# Casilda and Manette are private. The feature conditionals below supply
+# Shumate and Rsvg only for builds that use them.
+%global __requires_exclude ^(libcasilda-1[.]0[.]so[.]1($|[(])|libwaydroid-helper-manette-0[.]2[.]so[.]0($|[(])|typelib[(](Casilda|Manette|Shumate|Rsvg)[)])
 
 # Fedora 45+ and openSUSE Tumbleweed provide GTK 4.24 and wlroots 0.20.
 %if 0%{?fedora} >= 45 || (0%{?suse_version} && !0%{?sle_version})
