@@ -43,15 +43,8 @@ jobs:
           sudo apt-get upgrade -y
           sudo apt-get install desktop-file-utils software-properties-common -y
           sudo apt-get install libgtk-4-1 libgtk-4-dev libadwaita-1-dev libadwaita-1-0 libgirepository1.0-dev gcc libcairo2-dev pkg-config python3-dev gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 libvte-2.91-gtk4-dev -y
-          sudo apt-get install gettext ninja-build fakeroot attr libcap-dev libdbus-1-dev \
-            libtool autotools-dev autoconf automake build-essential \
-            python3-pip python3-venv \
-            cmake golang-go perl \
-            libusb-1.0-0-dev libpcre3-dev libfmt-dev \
-            libprotobuf-dev protobuf-compiler \
-            libbrotli-dev liblz4-dev libzstd-dev \
-            libgtest-dev googletest \
-            wget xz-utils -y
+          sudo apt-get install gettext ninja-build adb fakeroot librsvg2-bin libdbus-1-dev \
+            build-essential python3-pip python3-venv -y
 
       - name: Set up Python virtual environment
         run: |

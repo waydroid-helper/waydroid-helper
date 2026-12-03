@@ -52,6 +52,9 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[],
     noarchive=False,
+    # WidgetFactory reads class docstrings when registering controls.
+    # pydeployment invokes PyInstaller with -OO, which would strip them.
+    optimize=0,
 )
 
 pyz = PYZ(a.pure)
