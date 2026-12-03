@@ -97,10 +97,14 @@ class HooksSpec:
     pre_remove: list[dict[str, Any]] = field(default_factory=list)
     post_remove: list[dict[str, Any]] = field(default_factory=list)
     notices: dict[str, str] = field(default_factory=dict)
+    seccomp_allow: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> HooksSpec:
         raw = data or {}
+        syscalls = raw.get("seccomp_allow", [])
+        if not isinstance(syscalls, list) or not all(isinstance(name, str) for name in syscalls):
+            raise ValueError("seccomp_allow expects a list of syscall names")
         return cls(
             props={str(k): str(v) for k, v in (raw.get("props") or {}).items()},
             pre_install=list(raw.get("pre_install") or []),
@@ -110,6 +114,7 @@ class HooksSpec:
             pre_remove=list(raw.get("pre_remove") or []),
             post_remove=list(raw.get("post_remove") or []),
             notices={str(k): str(v) for k, v in (raw.get("notices") or {}).items()},
+            seccomp_allow=tuple(syscalls),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,6 +127,7 @@ class HooksSpec:
             "pre_remove": list(self.pre_remove),
             "post_remove": list(self.post_remove),
             "notices": dict(self.notices),
+            "seccomp_allow": list(self.seccomp_allow),
         }
 
     def phase_steps(self, phase: str) -> list[dict[str, Any]]:

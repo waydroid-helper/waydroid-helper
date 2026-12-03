@@ -616,6 +616,7 @@ class ExtensionManager(GObject.Object):
                     archive_path=archive_path,
                     existing_installed=plan.existing_installed,
                     conflicting_installed=conflicting_pkgs,
+                    extension_id=extension_id,
                 )
                 legacy_dir_name = (
                     plan.existing_installed.legacy_dir_name

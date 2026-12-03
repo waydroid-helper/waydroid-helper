@@ -43,15 +43,6 @@ fi
 OVERLAY_DIR="$VAR_DIR/overlay"
 OVERLAY_RW_DIR="$VAR_DIR/overlay_rw"
 
-function run_waydroid_upgrade {
-    local o_option=$1
-    if [ "$o_option" == "-o" ]; then
-        waydroid upgrade -o
-    else
-        waydroid upgrade
-    fi
-}
-
 function get_android_id {
     waydroid shell -- sh -c "am start -a android.settings.ADD_ACCOUNT_SETTINGS"
 
@@ -166,6 +157,7 @@ import errno
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -175,6 +167,9 @@ from pathlib import Path
 
 var, data = map(Path, sys.argv[1:3])
 overlay = var / "overlay"
+seccomp_profile = var / "lxc/waydroid/waydroid.seccomp"
+seccomp_requests = var / "waydroid-helper-seccomp.json"
+disabled_rule = b"# Waydroid Helper seccomp_allow: "
 cli, action, *args = sys.argv[3:]
 
 
@@ -217,6 +212,73 @@ def remove_empty(path):
 
 def run(*argv, **kwargs):
     subprocess.run(argv, stdin=subprocess.DEVNULL, check=True, **kwargs)
+
+
+def load_seccomp_requests():
+    if seccomp_requests.is_file():
+        return json.loads(seccomp_requests.read_text())
+    return {"extensions": {}, "original_rules": {}}
+
+
+def seccomp_rules(lines):
+    if len(lines) < 2 or lines[1].split()[:1] not in ([b"blacklist"], [b"denylist"]):
+        return
+    section = b""
+    for i in range(2, len(lines)):
+        body = lines[i].removeprefix(disabled_rule).partition(b"#")[0].strip()
+        if body.startswith(b"["):
+            section = body
+        elif body:
+            words = body.split()
+            signature = b" ".join((section, *words)).strip().decode("ascii")
+            yield i, words[0].decode("ascii"), signature
+
+
+def apply_seccomp_allow(original_rules):
+    if not seccomp_profile.is_file():
+        return
+    original = seccomp_profile.read_bytes()
+    lines = original.splitlines(keepends=True)
+    for i, name, signature in seccomp_rules(lines):
+        rule = lines[i].removeprefix(disabled_rule)
+        if name in original_rules:
+            # A profile rebuild can introduce a rule that was absent before installation.
+            lines[i] = disabled_rule + rule if signature in original_rules[name] else b""
+        else:
+            lines[i] = rule
+    updated = b"".join(lines)
+    if updated != original:
+        seccomp_profile.write_bytes(updated)
+
+
+def upgrade_waydroid(*options):
+    try:
+        run("waydroid", "upgrade", *options)
+    finally:
+        if seccomp_requests.exists():
+            apply_seccomp_allow(load_seccomp_requests()["original_rules"])
+
+
+def upgrade_with_session(*options):
+    if not seccomp_requests.exists():
+        return upgrade_waydroid(*options)
+
+    import dbus
+    bus = dbus.SystemBus()
+    session = {}
+    if bus.name_has_owner("id.waydro.Container"):
+        container = dbus.Interface(bus.get_object("id.waydro.Container", "/ContainerManager"),
+                                   "id.waydro.ContainerManager")
+        session = container.GetSession()
+    if session.get("state") not in ("RUNNING", "FROZEN"):
+        return upgrade_waydroid(*options)
+
+    # Apply the regenerated profile before Waydroid starts the existing session again.
+    container.Stop(False)
+    try:
+        upgrade_waydroid(*options)
+    finally:
+        container.Start(session)
 
 
 class Journal:
@@ -272,7 +334,7 @@ class Journal:
                     "--delay-directory-restore", "-xpf", archive)
 
 
-def apply_step(step, journal=None):
+def apply_step(step, journal=None, original_profile=b""):
     def save(base, paths, removed_trees=()):
         if journal is not None:
             journal.save(base, paths, removed_trees)
@@ -357,8 +419,35 @@ def apply_step(step, journal=None):
                 tmp.replace(cfg)
             finally:
                 tmp.unlink(missing_ok=True)
+    elif op == "set_seccomp_allow":
+        state = load_seccomp_requests()
+        requests = state["extensions"]
+        for extension, names in step["extensions"].items():
+            if not isinstance(names, list) or not all(
+                isinstance(name, str) and re.fullmatch(r"[a-z_][a-z0-9_]*", name) for name in names
+            ):
+                raise ValueError("seccomp_allow expects a list of syscall names")
+            if names:
+                requests[extension] = sorted(set(names))
+            else:
+                requests.pop(extension, None)
+        save(var, [seccomp_profile, seccomp_requests])
+        names = {name for syscalls in requests.values() for name in syscalls}
+        original_rules = state["original_rules"]
+        added = names - original_rules.keys()
+        if added:
+            original_rules.update({name: [] for name in added})
+            for _, name, signature in seccomp_rules(original_profile.splitlines(keepends=True)):
+                if name in added:
+                    original_rules[name].append(signature)
+        state["original_rules"] = {name: original_rules[name] for name in names}
+        apply_seccomp_allow(state["original_rules"])
+        if requests:
+            seccomp_requests.write_text(json.dumps(state, sort_keys=True) + "\n")
+        else:
+            seccomp_requests.unlink(missing_ok=True)
     elif op == "upgrade_offline":
-        run("waydroid", "upgrade", "-o")
+        upgrade_waydroid("-o")
     elif op in ("rm_apk", "clear_apk_data"):
         if step["apks"]:
             command = "rm_apk" if op == "rm_apk" else "clear_package_data"
@@ -379,19 +468,23 @@ def transaction(plan_file):
     steps = plan["steps"]
     checkpoints = plan.get("checkpoints", {})
     allowed = {"rm_overlay_manifest", "extract_overlay", "rm_overlay_rw", "rm_data",
-               "cp_to_data", "copy_to_var", "set_props", "upgrade_offline", "rm_apk", "clear_apk_data"}
+               "cp_to_data", "copy_to_var", "set_props", "upgrade_offline", "rm_apk", "clear_apk_data",
+               "set_seccomp_allow"}
     if any(step["action"] not in allowed for step in steps):
         raise ValueError("Unsupported transaction action")
     backup = Path(tempfile.mkdtemp(prefix="waydroid-tx-"))
     journal = Journal(backup)
     upgrade_attempted = False
+    original_profile = None
     try:
+        if any(s["action"] in ("upgrade_offline", "set_seccomp_allow") for s in steps) and seccomp_profile.is_file():
+            original_profile = seccomp_profile.read_bytes()
         for i, step in enumerate(steps):
             if str(i) in checkpoints:
                 checkpoint(checkpoints[str(i)])
             print(f"[TX_STEP {i+1}/{len(steps)}] {step['action']}", flush=True)
             upgrade_attempted |= step["action"] == "upgrade_offline"
-            apply_step(step, journal)
+            apply_step(step, journal, original_profile or b"")
         if str(len(steps)) in checkpoints:
             checkpoint(checkpoints[str(len(steps))])
     except BaseException:
@@ -403,7 +496,13 @@ def transaction(plan_file):
                     pass
             journal.restore()
             if upgrade_attempted:
-                run("waydroid", "upgrade", "-o")
+                try:
+                    upgrade_waydroid("-o")
+                finally:
+                    if original_profile is not None:
+                        seccomp_profile.write_bytes(original_profile)
+                    else:
+                        seccomp_profile.unlink(missing_ok=True)
         except Exception as exc:
             raise RuntimeError(f"Rollback failed. Backup retained at {backup}: {exc}") from exc
         shutil.rmtree(backup)
@@ -414,6 +513,8 @@ def transaction(plan_file):
 try:
     if action == "run_tx":
         transaction(args[0])
+    elif action == "upgrade":
+        upgrade_with_session(*args)
     elif action == "rm_overlay_manifest":
         apply_step({"action": action, "files": Path(args[0]).read_text().splitlines()})
     elif action == "rm_overlay":
@@ -440,7 +541,7 @@ case "$action" in
                 o) o_option="-o" ;;
             esac
         done
-        run_waydroid_upgrade "$o_option"
+        file_operation upgrade ${o_option:+"$o_option"}
     ;;
     restart_container)
         waydroid container restart

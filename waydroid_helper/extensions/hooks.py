@@ -124,6 +124,7 @@ def build_install_execution_plan(
     archive_path: Path,
     existing_installed: InstalledPackage | None,
     conflicting_installed: list[InstalledPackage],
+    extension_id: str,
 ) -> ExecutionPlan:
     """Build a unified, minimal-pkexec ExecutionPlan for install / upgrade / variant switch."""
     plan = ExecutionPlan()
@@ -200,6 +201,11 @@ def build_install_execution_plan(
     plan.host_steps.extend(post_host)
     plan.post_runtime_steps.extend(post_rt)
 
+    changes = {pkg.extension_id: [] for pkg in conflicting_installed if pkg.hooks.seccomp_allow}
+    if target_release.hooks.seccomp_allow or (existing_installed and existing_installed.hooks.seccomp_allow):
+        changes[extension_id] = list(target_release.hooks.seccomp_allow)
+    if changes:
+        plan.host_steps.append({"action": "set_seccomp_allow", "extensions": changes})
     return plan
 
 
@@ -232,4 +238,6 @@ def build_uninstall_execution_plan(installed: InstalledPackage) -> ExecutionPlan
 
     plan.host_steps.extend(post_host)
     plan.post_runtime_steps.extend(post_rt)
+    if hooks.seccomp_allow:
+        plan.host_steps.append({"action": "set_seccomp_allow", "extensions": {installed.extension_id: []}})
     return plan
