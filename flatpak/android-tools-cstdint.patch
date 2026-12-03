@@ -1,0 +1,16 @@
+--- a/vendor/libbase/hex.cpp
++++ b/vendor/libbase/hex.cpp
+@@ -17,3 +17,5 @@
+ #include "android-base/hex.h"
+ 
++#include <cstdint>
++
+ #include "android-base/logging.h"
+--- a/vendor/libziparchive/include/ziparchive/zip_writer.h
++++ b/vendor/libziparchive/include/ziparchive/zip_writer.h
+@@ -17,4 +17,5 @@
+ #pragma once
+ 
++#include <cstdint>
+ #include <cstdio>
+ #include <ctime>

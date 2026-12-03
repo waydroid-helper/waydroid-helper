@@ -7,6 +7,8 @@ import shlex
 import shutil
 from typing import Protocol
 
+from waydroid_helper.util.host import APP_ID, FLATPAK, host_command
+
 
 class CageCommandError(RuntimeError):
     """Raised when Cage launch arguments cannot be built safely."""
@@ -51,6 +53,12 @@ def resolve_cage_executable(executable_path: str) -> str:
             )
         )
 
+    # The executable is chosen on the host. Its /usr and PATH can be
+    # different from those in the SDK. The host launcher reports any
+    # lookup or execution error along with the actual program name.
+    if FLATPAK:
+        return expanded_path
+
     if _looks_like_filesystem_path(expanded_path):
         if not os.path.exists(expanded_path):
             raise CageCommandError(
@@ -72,6 +80,11 @@ def resolve_cage_executable(executable_path: str) -> str:
 
 def build_cage_command(config: CageLaunchConfig) -> CageCommand:
     executable_path = resolve_cage_executable(config.executable_path)
+    display_name = config.socket_name
+    if FLATPAK:
+        # Both the host Cage process and the sandbox key mapper must see
+        # the socket. Flatpak already shares this app-specific directory.
+        display_name = f"app/{APP_ID}/{os.path.basename(display_name)}"
     argv = [
         executable_path,
         "-W",
@@ -83,7 +96,7 @@ def build_cage_command(config: CageLaunchConfig) -> CageCommand:
         "-h",
         str(config.logical_height),
         "-S",
-        config.socket_name,
+        display_name,
         "--scale",
         str(config.scale / 100),
         "--refresh-rate",
@@ -96,7 +109,7 @@ def build_cage_command(config: CageLaunchConfig) -> CageCommand:
         argv.append("--confine-pointer")
 
     argv.extend(["--", "waydroid", "show-full-ui"])
-    return CageCommand(argv=tuple(argv), display_name=config.socket_name)
+    return CageCommand(argv=tuple(host_command(*argv)), display_name=display_name)
 
 
 def _looks_like_filesystem_path(executable_path: str) -> bool:

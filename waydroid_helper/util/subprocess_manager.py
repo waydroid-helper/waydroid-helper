@@ -7,6 +7,8 @@ import sys
 import shlex
 from typing import TypedDict
 
+from .host import system_command
+
 
 async def launch_helper(*args: str) -> asyncio.subprocess.Process:
     if getattr(sys, "frozen", False):
@@ -199,7 +201,7 @@ class SubprocessManager:
                 env=env_vars,
                 preexec_fn=os.setsid if flag else None,
             )
-        command_list = shlex.split(command)
+        command_list = system_command(shlex.split(command))
         return await asyncio.create_subprocess_exec(
             *command_list,
             stdout=asyncio.subprocess.PIPE,

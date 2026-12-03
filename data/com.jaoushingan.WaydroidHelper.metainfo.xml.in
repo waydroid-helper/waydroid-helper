@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<component type="desktop">
-	<id>com.jaoushingan.WaydroidHelper.desktop</id>
+<component type="desktop-application">
+	<id>com.jaoushingan.WaydroidHelper</id>
+	<name>Waydroid Helper</name>
+	<launchable type="desktop-id">com.jaoushingan.WaydroidHelper.desktop</launchable>
 	<metadata_license>CC0-1.0</metadata_license>
 	<project_license>GPL-3.0-or-later</project_license>
   <summary>A helper tool for Waydroid</summary>
 	<description>
 	  <p>A GUI application for Waydroid configuration and extension installation</p>
 	</description>
+	<releases>
+	  <release version="0.3.0" date="2026-12-03"/>
+	</releases>
 </component>

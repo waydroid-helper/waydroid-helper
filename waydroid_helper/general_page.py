@@ -9,6 +9,7 @@ from gettext import gettext as _
 import gi
 
 from waydroid_helper.config.models import RootConfig
+from waydroid_helper.host_integration import require_host_components
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -161,6 +162,8 @@ class GeneralPage(Gtk.Box):
         self._task.create_task(self.waydroid.show_full_ui())
 
     async def __on_start_upgrade_offline_clicked(self):
+        if not await require_host_components(self.get_root()):
+            return
         old = self.waydroid.state
         self._disable_buttons()
         await self.waydroid.upgrade(True)

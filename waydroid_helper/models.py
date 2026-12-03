@@ -14,8 +14,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 import enum
-import os
-import stat
+import subprocess
 from typing import Any
 from functools import partial
 from gettext import gettext as _
@@ -23,26 +22,32 @@ from gettext import gettext as _
 from gi.repository import GObject
 
 from waydroid_helper.util import logger
+from waydroid_helper.util.host import host_command
 
 
 def _get_valid_images_path() -> str:
     """Determine the default images_path by checking candidate directories."""
-    candidate_paths = [
-        "/etc/waydroid-extra/images",
-        "/usr/share/waydroid-extra/images",
-    ]
-    for path in candidate_paths:
-        if not os.path.isdir(path):
-            continue
-        system_path = os.path.join(path, "system.img")
-        vendor_path = os.path.join(path, "vendor.img")
-        try:
-            system_ok = os.path.isfile(system_path) or stat.S_ISBLK(os.stat(system_path).st_mode)
-            vendor_ok = os.path.isfile(vendor_path) or stat.S_ISBLK(os.stat(vendor_path).st_mode)
-        except OSError:
-            continue
-        if system_ok and vendor_ok:
+    # Flatpak supplies its own /usr and /etc. Probe both images in the host
+    # filesystem in one call, returning the path Waydroid itself must receive.
+    probe = """
+        image_exists() { [ -f "$1" ] || [ -b "$1" ]; }
+        for dir do
+            if image_exists "$dir/system.img" && image_exists "$dir/vendor.img"; then
+                printf '%s\\n' "$dir"
+                break
+            fi
+        done
+    """
+    try:
+        path = subprocess.check_output(
+            host_command("sh", "-c", probe, "waydroid-images",
+                         "/etc/waydroid-extra/images", "/usr/share/waydroid-extra/images"),
+            text=True, timeout=5,
+        ).strip()
+        if path:
             return path
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("Could not locate host-provided Waydroid images: %s", error)
     return "/var/lib/waydroid/images"
 
 

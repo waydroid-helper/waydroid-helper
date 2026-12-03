@@ -1536,3 +1536,27 @@ msgstr "Это расширение недоступно в текущем ка�
 #: waydroid_helper/extensions/ui/detail_page.py:349
 msgid "Refresh catalog"
 msgstr "Обновить каталог"
+
+#: waydroid_helper/host_integration.py
+msgid "Shared folders need the host mount and monitor services, and bindfs."
+msgstr "Для общих папок нужны службы монтирования и наблюдения, а также bindfs в основной системе."
+
+#: waydroid_helper/host_integration.py
+msgid "This action needs the Waydroid Helper CLI on the host."
+msgstr "Для этого действия нужна утилита командной строки Waydroid Helper в основной системе."
+
+#: waydroid_helper/host_integration.py
+msgid "Host components required"
+msgstr "Требуются компоненты основной системы"
+
+#: waydroid_helper/host_integration.py
+msgid "Install waydroid-helper-host.tar.gz from this Flatpak, then try again. You can copy the commands to run in a host terminal. If your distribution manages Waydroid Helper, use its package manager."
+msgstr "Установите waydroid-helper-host.tar.gz из этого Flatpak и повторите попытку. Команды можно скопировать и выполнить в терминале основной системы. Если Waydroid Helper установлен из пакета дистрибутива, используйте его пакетный менеджер."
+
+#: waydroid_helper/host_integration.py
+msgid "Copy Install Commands"
+msgstr "Скопировать команды установки"
+
+#: waydroid_helper/host_integration.py
+msgid "Could not check host components"
+msgstr "Не удалось проверить компоненты основной системы"

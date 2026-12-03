@@ -24,6 +24,7 @@ from gettext import gettext as _
 from gi.repository import Adw, GLib, GObject, Gtk
 
 from waydroid_helper.infobar import InfoBar
+from waydroid_helper.host_integration import require_host_components
 from waydroid_helper.util import Task, logger, template
 from waydroid_helper.waydroid import PropsState, Waydroid
 
@@ -655,9 +656,15 @@ class PropsPage(Gtk.Box):
         self._task.create_task(self.waydroid.restore_privileged_props())
 
     def on_apply_button_clicked(self, button: Gtk.Button):
-        # self.set_reveal(self.save_privileged_notification, False)
-        # self.save_privileged_notification.set_reveal_child(False)
-        self._task.create_task(self.waydroid.save_privileged_props())
+        self._task.create_task(self._apply_host_change(
+            self.waydroid.save_privileged_props, self.save_privileged_notification
+        ))
+
+    async def _apply_host_change(self, action, notice=None):
+        if await require_host_components(self.get_root()):
+            await action()
+        elif notice is not None:
+            self.set_reveal(notice, True)
 
     def on_restore_waydroid_button_clicked(self, button: Gtk.Button):
         # Restore waydroid config properties from file
@@ -666,8 +673,10 @@ class PropsPage(Gtk.Box):
     def on_apply_waydroid_button_clicked(
         self, button: Gtk.Button, upgrade: bool = False
     ):
-        # Save waydroid config properties
-        self._task.create_task(self.waydroid.save_waydroid_props(upgrade=upgrade))
+        notice = self.save_waydroid_notification_upgrade if upgrade else self.save_waydroid_notification
+        self._task.create_task(self._apply_host_change(
+            partial(self.waydroid.save_waydroid_props, upgrade=upgrade), notice
+        ))
 
     @Gtk.Template.Callback()
     def on_reset_persist_clicked(self, button: Gtk.Button):
@@ -675,11 +684,11 @@ class PropsPage(Gtk.Box):
 
     @Gtk.Template.Callback()
     def on_reset_privileged_clicked(self, button: Gtk.Button):
-        self._task.create_task(self.waydroid.reset_privileged_props())
+        self._task.create_task(self._apply_host_change(self.waydroid.reset_privileged_props))
 
     @Gtk.Template.Callback()
     def on_reset_waydroid_clicked(self, button: Gtk.Button):
-        self._task.create_task(self.waydroid.reset_waydroid_props())
+        self._task.create_task(self._apply_host_change(self.waydroid.reset_waydroid_props))
 
     @Gtk.Template.Callback()
     def on_images_path_detect_clicked(self, button: Gtk.Button):

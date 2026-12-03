@@ -3,6 +3,7 @@ waydroid_helper/__init__.py
 waydroid_helper/main.py
 waydroid_helper/window.py
 waydroid_helper/general_page.py
+waydroid_helper/host_integration.py
 waydroid_helper/instance_detail_page.py
 waydroid_helper/props_page.py
 waydroid_helper/extensions_page.py

@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import aiofiles
 import httpx
 import yaml
-from gi.repository import GLib
+from waydroid_helper.util.host import host_data_dir
 
 from waydroid_helper.extensions.models import Catalog, InstalledPackage
 from waydroid_helper.util.log import logger
@@ -30,7 +30,7 @@ class ExtensionRepository:
         storage_dir: str | Path | None = None,
         remote_base: str | None = None,
     ) -> None:
-        self.storage_dir = Path(storage_dir or Path(GLib.get_user_data_dir()) / os.getenv("PROJECT_NAME", "waydroid-helper"))
+        self.storage_dir = Path(storage_dir or host_data_dir() / os.getenv("PROJECT_NAME", "waydroid-helper"))
         raw_remote = (
             remote_base
             or os.environ.get("WAYDROID_EXTENSIONS_REMOTE")

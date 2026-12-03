@@ -52,6 +52,7 @@ from waydroid_helper.extensions.resolver import (
 )
 from waydroid_helper.models import SessionState as WaydroidState
 from waydroid_helper.util.arch import host as detect_host_arch
+from waydroid_helper.util.host import check_host_components, host_data_dir, system_command
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.task import Task
@@ -85,7 +86,7 @@ async def default_command_runner(
         proc_env.update(env)
 
     proc = await asyncio.create_subprocess_exec(
-        *argv,
+        *system_command(argv),
         stdin=asyncio.subprocess.PIPE if "run_tx" in argv else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -369,7 +370,7 @@ class ExtensionManager(GObject.Object):
         return os.environ.get("WAYDROID_CLI_PATH", "waydroid-cli")
 
     def _waydroid_data_dir(self) -> Path:
-        return Path(GLib.get_user_data_dir()) / "waydroid" / "data"
+        return host_data_dir() / "waydroid" / "data"
 
     async def _set_session(self, running: bool) -> None:
         waydroid = self.waydroid
@@ -527,6 +528,7 @@ class ExtensionManager(GObject.Object):
                 names = ", ".join(c.display_name for c in plan.conflicts_to_remove)
                 raise RuntimeError(_("Conflicting extensions installed: {0}").format(names))
 
+            await check_host_components()
             self._active_op = (extension_id, release.id, plan.kind.value)
             self._operation_logs[extension_id] = []
             self.emit("operation-started", extension_id, release.id, plan.kind.value)
@@ -667,6 +669,9 @@ class ExtensionManager(GObject.Object):
             plan = self.plan_uninstall(extension_id)
             assert plan.existing_installed is not None
             inst = plan.existing_installed
+            exec_plan = build_uninstall_execution_plan(inst)
+            if exec_plan.pre_runtime_steps or exec_plan.host_steps or exec_plan.post_runtime_steps:
+                await check_host_components()
 
             self._active_op = (extension_id, inst.release_id, OperationKind.UNINSTALL.value)
             self._operation_logs[extension_id] = []
@@ -690,7 +695,6 @@ class ExtensionManager(GObject.Object):
                     f"Starting uninstall for {extension_id}@{inst.release_id}",
                 )
 
-                exec_plan = build_uninstall_execution_plan(inst)
                 await self._execute_plan_transactions(
                     extension_id,
                     inst.release_id,

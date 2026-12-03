@@ -463,6 +463,12 @@ case "$action" in
         clear_package_data "$@"
     ;;
     call_package)
+        # Extension recipes are shell code. Only the subsequent fixed CLI
+        # transaction belongs in the authenticated host process.
+        if (( EUID == 0 )); then
+            echo "Build extension packages as the desktop user." >&2
+            exit 1
+        fi
         if [ $# -lt 3 ]; then
             echo "Usage: $0 call_package <startdir> <name> <version>"
             exit 1

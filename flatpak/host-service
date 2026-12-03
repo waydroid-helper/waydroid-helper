@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -I
+"""Run the host-only services without importing the GTK application."""
+
+import runpy
+import sys
+from pathlib import Path
+
+services = {"mount": "mount_service.py", "monitor": "monitor_service.py"}
+if len(sys.argv) != 2 or sys.argv[1] not in services:
+    raise SystemExit("Expected mount or monitor")
+service = Path(__file__).resolve().with_name(services[sys.argv[1]])
+runpy.run_path(str(service))["start"]()

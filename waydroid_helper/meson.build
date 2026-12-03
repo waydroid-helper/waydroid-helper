@@ -53,6 +53,7 @@ waydroid_helper_sources = [
     'window.py',
     'waydroid.py',
     'general_page.py',
+    'host_integration.py',
     'gamepad_artwork.py',
     'gamepad_diagram.py',
     'gamepad_hardware.py',
@@ -79,6 +80,7 @@ config_sources = [
 util_sources = [
     'util/__init__.py',
     'util/subprocess_manager.py',
+    'util/host.py',
     'util/task.py',
     'util/arch.py',
     'util/log.py',

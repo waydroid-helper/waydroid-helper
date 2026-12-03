@@ -21,6 +21,8 @@ from waydroid_helper.extensions.ui.detail_page import ExtensionDetailPage
 from waydroid_helper.extensions.ui.installed_view import InstalledView
 from waydroid_helper.extensions.ui.styles import ensure_extension_styles
 from waydroid_helper.util import Task, logger
+from waydroid_helper.host_integration import show_host_install_dialog
+from waydroid_helper.util.host import MissingHostComponents
 
 if TYPE_CHECKING:
     from waydroid_helper.waydroid import Waydroid
@@ -247,6 +249,8 @@ class ExtensionsPage(Gtk.Box):
 
         try:
             await self.extension_manager.uninstall_extension(extension_id)
+        except MissingHostComponents:
+            show_host_install_dialog(self.get_root())
         except Exception as exc:
             logger.error(f"Uninstall failed for {extension_id}: {exc}")
             err = MessageDialog(

@@ -1661,3 +1661,27 @@ msgstr "目前的目錄中沒有這個擴充套件。"
 #: waydroid_helper/extensions/ui/detail_page.py:349
 msgid "Refresh catalog"
 msgstr "重新整理擴充套件目錄"
+
+#: waydroid_helper/host_integration.py
+msgid "Shared folders need the host mount and monitor services, and bindfs."
+msgstr "共用資料夾需要主機上的掛載服務、監視服務和 bindfs。"
+
+#: waydroid_helper/host_integration.py
+msgid "This action needs the Waydroid Helper CLI on the host."
+msgstr "此操作需要主機上的 Waydroid Helper 命令列工具。"
+
+#: waydroid_helper/host_integration.py
+msgid "Host components required"
+msgstr "需要主機元件"
+
+#: waydroid_helper/host_integration.py
+msgid "Install waydroid-helper-host.tar.gz from this Flatpak, then try again. You can copy the commands to run in a host terminal. If your distribution manages Waydroid Helper, use its package manager."
+msgstr "請安裝此 Flatpak 隨附的 waydroid-helper-host.tar.gz，然後再試一次。你可以複製安裝指令，在主機終端機中執行。如果已透過發行版安裝 Waydroid Helper，請使用發行版的套件管理員。"
+
+#: waydroid_helper/host_integration.py
+msgid "Copy Install Commands"
+msgstr "複製安裝指令"
+
+#: waydroid_helper/host_integration.py
+msgid "Could not check host components"
+msgstr "無法檢查主機元件"

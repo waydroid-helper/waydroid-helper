@@ -17,16 +17,18 @@ i18n.merge_file(
     install_dir: get_option('datadir') / 'applications',
 )
 
-conf = configuration_data()
-conf.set('package_bindir', get_option('prefix') / get_option('bindir'))
+if get_option('install_host_services')
+  conf = configuration_data()
+  conf.set('package_bindir', get_option('prefix') / get_option('bindir'))
 
-configure_file(
-    input: 'com.jaoushingan.WaydroidHelper.policy.in',
-    output: 'com.jaoushingan.WaydroidHelper.policy',
-    configuration: conf,
-    install: true,
-    install_dir: get_option('datadir') / 'polkit-1' / 'actions',
-)
+  configure_file(
+      input: 'com.jaoushingan.WaydroidHelper.policy.in',
+      output: 'com.jaoushingan.WaydroidHelper.policy',
+      configuration: conf,
+      install: true,
+      install_dir: get_option('datadir') / 'polkit-1' / 'actions',
+  )
+endif
 
 i18n.merge_file(
     input: 'com.jaoushingan.WaydroidHelper.metainfo.xml.in',
