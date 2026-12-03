@@ -72,7 +72,7 @@ function get_gpu_info {
 # $1 startdir
 # $2 name
 # $3 version
-function call_package() {
+function call_package() (
     local startdir="$1"
     local name="$2"
     local version="$3"
@@ -83,6 +83,18 @@ function call_package() {
     local manifest="$startdir/manifest.json"
     rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
     rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
+
+    if [[ -f /.flatpak-info ]]; then
+        # Flatpak omits root from its account files. Recipes use it in chown and install.
+        local accounts
+        accounts=$(mktemp -d) || return 1
+        trap 'rm -rf -- "$accounts"' EXIT
+        cp /etc/passwd /etc/group "$accounts/" || return 1
+        echo 'root:x:0:0:root:/root:/bin/sh' >> "$accounts/passwd" || return 1
+        echo 'root:x:0:' >> "$accounts/group" || return 1
+        export NSS_WRAPPER_PASSWD="$accounts/passwd" NSS_WRAPPER_GROUP="$accounts/group"
+        export LD_PRELOAD="libnss_wrapper.so${LD_PRELOAD:+:$LD_PRELOAD}"
+    fi
 
     local build_cmd='
         set -e
@@ -95,20 +107,15 @@ function call_package() {
         tar -czpf "$archive" -C "$pkgdir" .
     '
 
-    if ! CARCH="$CARCH" SDK="$SDK" startdir="$startdir" srcdir="$srcdir" pkgdir="$pkgdir" archive="$archive" \
-        fakeroot bash -c "$build_cmd"; then
-        echo "fakeroot failed, checking for fakeroot-sysv..."
-        if command -v fakeroot-sysv >/dev/null 2>&1; then
-            echo "Using fakeroot-sysv as fallback..."
-            rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
-            rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
-            CARCH="$CARCH" SDK="$SDK" startdir="$startdir" srcdir="$srcdir" pkgdir="$pkgdir" archive="$archive" \
-                fakeroot-sysv bash -c "$build_cmd" || return 1
-        else
-            echo "Error: fakeroot-sysv not found, cannot proceed" >&2
-            exit 1
-        fi
-    fi
+    export CARCH="${CARCH:-}" SDK="${SDK:-}" startdir srcdir pkgdir archive
+    fakeroot bash -c "$build_cmd" || {
+        local status=$?
+        command -v fakeroot-sysv >/dev/null 2>&1 || return "$status"
+        echo "Using fakeroot-sysv as fallback..."
+        rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
+        rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
+        fakeroot-sysv bash -c "$build_cmd" || return $?
+    }
 
     # Record exact installed file list from the generated archive (preserves files, symlinks, and whiteout devices).
     python3 - "$startdir/$archive" "$manifest" <<'PYEOF'
@@ -128,7 +135,7 @@ files.sort()
 with open(manifest_path, "w", encoding="utf-8") as fh:
     json.dump({"files": files}, fh, indent=2)
 PYEOF
-}
+)
 
 function rm_apk() {
     local apks=("$@")
@@ -564,6 +571,12 @@ case "$action" in
         clear_package_data "$@"
     ;;
     call_package)
+        # Extension recipes are shell code. Only the subsequent fixed CLI
+        # transaction belongs in the authenticated host process.
+        if (( EUID == 0 )); then
+            echo "Build extension packages as the desktop user." >&2
+            exit 1
+        fi
         if [ $# -lt 3 ]; then
             echo "Usage: $0 call_package <startdir> <name> <version>"
             exit 1

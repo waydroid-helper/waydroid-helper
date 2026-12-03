@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+output=${1:?output archive path}
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+install -Dm755 "$root/waydroid_helper/waydroid-cli.in" "$stage/usr/bin/waydroid-cli"
+private=usr/libexec/waydroid-helper
+install -Dm755 "$root/flatpak/host-service" "$stage/$private/host-service"
+install -m644 "$root/waydroid_helper/tools/mount_service.py" "$root/waydroid_helper/tools/monitor_service.py" "$stage/$private/"
+for mode in mount monitor; do
+    case "$mode" in
+        mount) scope=system ;;
+        monitor) scope=user ;;
+    esac
+    unit="waydroid-$mode.service"
+    install -d "$stage/usr/lib/systemd/$scope"
+    sed "s|/usr/bin/waydroid-helper --start-$mode|/$private/host-service $mode|" \
+        "$root/systemd/$scope/$unit" >"$stage/usr/lib/systemd/$scope/$unit"
+done
+install -Dm644 "$root/dbus/id.waydro.Mount.conf" "$stage/usr/share/dbus-1/system.d/id.waydro.Mount.conf"
+activation=usr/share/dbus-1/system-services/id.waydro.Mount.service
+install -d "$stage/$(dirname "$activation")"
+sed "s|/usr/bin/waydroid-helper --start-mount|/$private/host-service mount|" \
+    "$root/dbus/id.waydro.Mount.service" >"$stage/$activation"
+policy=com.jaoushingan.WaydroidHelper.policy
+install -d "$stage/usr/share/polkit-1/actions"
+sed 's|@package_bindir@|/usr/bin|g' "$root/data/$policy.in" >"$stage/usr/share/polkit-1/actions/$policy"
+mkdir -p "$(dirname "$output")"
+# Only ship files. Extracting this archive must not reset ownership, mode or
+# timestamps on existing system directories such as /usr and /usr/bin.
+output=$(realpath -m "$output")
+(cd "$stage" && find usr -type f -print0 | LC_ALL=C sort -z |
+    tar --null --no-recursion --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$output" -T -)

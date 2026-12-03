@@ -24,6 +24,7 @@ from gettext import gettext as _
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from waydroid_helper.util import connect_weakly
+from waydroid_helper.util.host import host_data_dir, host_selection
 
 from .file_dialog import FileDialog
 
@@ -142,22 +143,15 @@ class SharedFolderDialog(base_dialog, metaclass=DialogMeta):
         GLib.UserDirectory.DIRECTORY_DESKTOP,
     ]
 
-    default_map:dict[str|None,str] = {
-        GLib.get_user_special_dir(
-            GLib.UserDirectory.DIRECTORY_DOCUMENTS
-        ): os.path.expanduser("~/.local/share/waydroid/data/media/0/Documents"),
-        GLib.get_user_special_dir(
-            GLib.UserDirectory.DIRECTORY_DOWNLOAD
-        ): os.path.expanduser("~/.local/share/waydroid/data/media/0/Download"),
-        GLib.get_user_special_dir(
-            GLib.UserDirectory.DIRECTORY_MUSIC
-        ): os.path.expanduser("~/.local/share/waydroid/data/media/0/Music"),
-        GLib.get_user_special_dir(
-            GLib.UserDirectory.DIRECTORY_PICTURES
-        ): os.path.expanduser("~/.local/share/waydroid/data/media/0/Pictures"),
-        GLib.get_user_special_dir(
-            GLib.UserDirectory.DIRECTORY_VIDEOS
-        ): os.path.expanduser("~/.local/share/waydroid/data/media/0/Movies"),
+    default_map = {
+        GLib.get_user_special_dir(directory): str(host_data_dir() / "waydroid/data/media/0" / name)
+        for directory, name in (
+            (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "Documents"),
+            (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "Download"),
+            (GLib.UserDirectory.DIRECTORY_MUSIC, "Music"),
+            (GLib.UserDirectory.DIRECTORY_PICTURES, "Pictures"),
+            (GLib.UserDirectory.DIRECTORY_VIDEOS, "Movies"),
+        )
     }
 
     def __init__(self, parent):
@@ -267,6 +261,7 @@ class SharedFolderDialog(base_dialog, metaclass=DialogMeta):
 
     def _on_folder_selected(self, success: bool, path: str | None):
         if success and path:
+            path = host_selection(path)
             self.current_path = path
             self.file_chooser_button.set_label(path)
             self._set_default_target(self.current_path)

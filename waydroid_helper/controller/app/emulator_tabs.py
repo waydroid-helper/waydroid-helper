@@ -3,11 +3,41 @@
 from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk
+from waydroid_helper.util.host import FLATPAK, host_data_dir
 
 try:
     from gi.repository.GioUnix import DesktopAppInfo
 except ImportError:  # GLib before 2.80 exposes this type in Gio.
     from gi.repository.Gio import DesktopAppInfo
+
+
+def _app_metadata(package):
+    desktop_id = f"waydroid.{package}.desktop"
+    if FLATPAK:
+        # The launcher runs on the host. DesktopAppInfo also checks whether
+        # its Exec command is installed, so read its display fields directly.
+        data = host_data_dir()
+        entry = GLib.KeyFile()
+        title = package
+        try:
+            entry.load_from_file(str(data / "applications" / desktop_id), GLib.KeyFileFlags.NONE)
+            title = entry.get_locale_string("Desktop Entry", "Name", None)
+            icon = entry.get_string("Desktop Entry", "Icon")
+            if icon:
+                gicon = Gio.Icon.new_for_string(icon)
+                if not isinstance(gicon, Gio.FileIcon) or gicon.get_file().query_exists(None):
+                    return title, gicon
+        except GLib.Error:
+            pass
+        icon_path = data / "waydroid/data/icons" / f"{package}.png"
+        if icon_path.is_file():
+            return title, Gio.FileIcon.new(Gio.File.new_for_path(str(icon_path)))
+        return title, None
+    try:
+        entry = DesktopAppInfo.new(desktop_id)
+    except TypeError:  # A task may have no exported launcher entry.
+        entry = None
+    return (entry.get_display_name(), entry.get_icon()) if entry else (package, None)
 
 
 class EmulatorTabs:
@@ -190,17 +220,11 @@ class EmulatorTabs:
                 task_id, package = app["id"], app["package"]
                 if task_id in self.pages:
                     continue
-                try:
-                    entry = DesktopAppInfo.new(f"waydroid.{package}.desktop")
-                except TypeError:  # A task may have no exported launcher entry.
-                    entry = None
+                title, icon = _app_metadata(package)
                 page = self.view.append(Gtk.Box())
                 page.task_id = task_id
-                page.set_title(entry.get_display_name() if entry else package)
-                page.set_icon(
-                    (entry.get_icon() if entry else None)
-                    or self.view.get_default_icon()
-                )
+                page.set_title(title)
+                page.set_icon(icon or self.view.get_default_icon())
                 self.pages[task_id] = page
             self.view.set_selected_page(self.pages.get(active, self.home_page))
         self._update_picker()

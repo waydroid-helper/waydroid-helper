@@ -12,6 +12,7 @@ from gettext import gettext as _
 from waydroid_helper.compat_widget.dialog import Dialog, ADW_VERSION
 from waydroid_helper.compat_widget.header_bar import HeaderBar
 from waydroid_helper.compat_widget.file_dialog import FileDialog
+from waydroid_helper.util.host import host_selection
 from waydroid_helper.config.models import RootConfig
 
 
@@ -551,7 +552,7 @@ class KeyMappingPreferenceDialog(Dialog):
 
         def on_file_selected(success: bool, file_path: str | None):
             if success and file_path:
-                self.executable_entry.set_text(file_path)
+                self.executable_entry.set_text(host_selection(file_path))
             else:
                 pass
 

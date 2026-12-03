@@ -15,6 +15,8 @@ from gi.repository import Adw, Gio, GObject, Gtk
 
 from waydroid_helper.compat_widget import SharedFolderDialog, MessageDialog
 from waydroid_helper.util import SubprocessManager, logger
+from waydroid_helper.util.host import FLATPAK, host_config_dir
+from waydroid_helper.host_integration import require_host_components
 
 
 class SharedFolder(GObject.Object):
@@ -80,6 +82,11 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         self._subprocess: SubprocessManager = SubprocessManager()
 
     def _on_add_button_clicked(self, button: Gtk.Button):
+        asyncio.create_task(self._add_folder())
+
+    async def _add_folder(self):
+        if not await require_host_components(self.get_root(), shared_folders=True):
+            return
         self.dialog: SharedFolderDialog = SharedFolderDialog(parent=self.get_root())
         self.dialog.connect("saved", self._on_dialog_saved) # pyright: ignore[reportUnknownMemberType]
         self.dialog.present()
@@ -92,25 +99,16 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
     async def read_drop_file(self):
         monitor_service_name = "waydroid-monitor.service"
         mount_service_name = "waydroid-mount.service"
-        try:
-            await self._subprocess.submit(
-                f"systemctl --user list-unit-files {monitor_service_name}",
-                shell=False
-            ).get()
-            await self._subprocess.submit(
-                f"systemctl list-unit-files {mount_service_name}",
-                shell=False
-            ).get()
-        except Exception:
-            logger.error(
-                f"{monitor_service_name} or {monitor_service_name} not exists!"
-            )
-            self.hide()
-            return
+        if not FLATPAK:
+            try:
+                await self._subprocess.submit(f"systemctl --user list-unit-files {monitor_service_name}").get()
+                await self._subprocess.submit(f"systemctl list-unit-files {mount_service_name}").get()
+            except Exception:
+                logger.error(f"Could not find {monitor_service_name} or {mount_service_name}")
+                self.hide()
+                return
 
-        drop_in_dir = os.path.expanduser(
-            f"~/.config/systemd/user/{monitor_service_name}.d"
-        )
+        drop_in_dir = host_config_dir() / "systemd/user" / f"{monitor_service_name}.d"
         drop_in_file: str = os.path.join(drop_in_dir, "override.conf")
         sources: list[str] = []
         targets: list[str] = []
@@ -139,7 +137,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
 
     async def write_drop_file(self):
         service_name = "waydroid-monitor.service"
-        drop_in_dir = os.path.expanduser(f"~/.config/systemd/user/{service_name}.d")
+        drop_in_dir = host_config_dir() / "systemd/user" / f"{service_name}.d"
         os.makedirs(drop_in_dir, exist_ok=True)
         drop_in_file = os.path.join(drop_in_dir, "override.conf")
         contents = ["[Service]"]
@@ -167,6 +165,8 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
 
     def restart_service(self):
         async def _restart_service():
+            if not await require_host_components(self.get_root(), shared_folders=True):
+                return
             try:
                 await self._subprocess.submit("systemctl --user daemon-reload", shell=False).get()
                 await self._subprocess.submit(
@@ -184,6 +184,11 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         return row
 
     def _on_folder_removed(self, row: SharedFolderRow, folder: SharedFolder):
+        asyncio.create_task(self._remove_folder(folder))
+
+    async def _remove_folder(self, folder: SharedFolder):
+        if not await require_host_components(self.get_root(), shared_folders=True):
+            return
         for i in range(self.list_store.get_n_items()):
             match self.list_store.get_item(i):
                 case SharedFolder() as item if item.source == folder.source and item.target == folder.target:

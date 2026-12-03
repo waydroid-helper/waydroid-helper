@@ -1,0 +1,128 @@
+app-id: com.jaoushingan.WaydroidHelper
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+# A single-file bundle has no remote from which to fetch an app Locale extension.
+separate-locales: false
+command: waydroid-helper
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  # Extension archives need virtual ownership; root is unmapped in the sandbox.
+  - --env=FAKEROOTDONTTRYCHOWN=1
+  - --persist=.android
+  # The fork of libmanette uses both evdev and hidraw, including Bluetooth HID.
+  - --device=all
+  - --filesystem=/run/udev:ro
+  - --filesystem=/var/lib/waydroid:ro
+  - --filesystem=xdg-data/waydroid
+  - --filesystem=xdg-data/applications:ro
+  - --filesystem=xdg-data/waydroid-helper:create
+  - --filesystem=xdg-config/waydroid-helper:create
+  - --filesystem=xdg-config/systemd/user/waydroid-monitor.service.d:create
+  - --talk-name=org.freedesktop.Flatpak
+  - --system-talk-name=id.waydro.Mount
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /lib/*.a
+  - /share/aclocal
+  - /share/gir-1.0
+  - /share/man
+modules:
+  - name: wlroots
+    buildsystem: meson
+    config-opts: [-Dexamples=false, -Dsession=disabled]
+    sources:
+      - type: archive
+        url: https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz
+        sha256: 972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343
+  - name: protobuf
+    buildsystem: cmake-ninja
+    config-opts: [-Dprotobuf_BUILD_TESTS=OFF, -Dprotobuf_BUILD_SHARED_LIBS=ON, -DCMAKE_BUILD_TYPE=Release]
+    sources:
+      - type: archive
+        url: https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protobuf-all-21.12.tar.gz
+        sha256: 2c6a36c7b5a55accae063667ef3c55f2642e67476d96d355ff0acb13dbb47f09
+    cleanup: [/bin/protoc*, /lib/libprotoc*, /lib/libprotobuf-lite*]
+  - name: protobuf-c
+    config-opts: [--disable-protoc, --disable-static]
+    sources:
+      - type: archive
+        url: https://github.com/protobuf-c/protobuf-c/releases/download/v1.5.2/protobuf-c-1.5.2.tar.gz
+        sha256: e2c86271873a79c92b58fef7ebf8de1aa0df4738347a8bd5d4e65a80a16d0d24
+  - name: adb
+    buildsystem: simple
+    build-commands:
+      - cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=/app -Dprotobuf_MODULE_COMPATIBLE=ON -DCMAKE_BUILD_TYPE=Release -DANDROID_TOOLS_USE_BUNDLED_FMT=ON
+      - cmake --build build --target adb -j "$FLATPAK_BUILDER_N_JOBS"
+      - install -Dm755 build/vendor/adb /app/bin/adb
+    sources:
+      - type: archive
+        url: https://github.com/nmeum/android-tools/releases/download/35.0.2/android-tools-35.0.2.tar.xz
+        sha256: d2c3222280315f36d8bfa5c02d7632b47e365bfe2e77e99a3564fb6576f04097
+      - type: patch
+        path: android-tools-cstdint.patch
+      # Android's public zip_writer.h includes this header even for release builds.
+      - type: file
+        url: https://raw.githubusercontent.com/google/googletest/v1.17.0/googletest/include/gtest/gtest_prod.h
+        sha256: 3c6301ef533db8686e474dd5a0de4d98a31cbb630e2273f712472d1be25aa261
+        dest: vendor/libziparchive/include/gtest
+  - name: vte
+    buildsystem: meson
+    config-opts: [-Dgtk3=false, -Dgtk4=true, -Dvapi=false, -D_systemd=false]
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/vte/0.78/vte-0.78.4.tar.xz
+        sha256: 2dea4e412266592b6460a3fe4488f5e3d50712f139815790c0ecb44710f7e17e
+  - name: libshumate
+    buildsystem: meson
+    config-opts: [-Dgtk_doc=false, -Dvapi=false]
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libshumate/1.7/libshumate-1.7.1.tar.xz
+        sha256: 5316878f7d6a2124d8d53bdd3a34b3656f1c2337b2082aa59ed667969c0bd8f4
+  - name: fakeroot
+    sources:
+      - type: archive
+        url: https://deb.debian.org/debian/pool/main/f/fakeroot/fakeroot_1.37.1.1.orig.tar.gz
+        sha256: 86b0b75bf319ca42e525c098675b6ed10a06b76e69ec9ccf20ef5e03883b3a14
+  - name: nss_wrapper
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DCMAKE_INSTALL_LIBDIR=lib]
+    cleanup: [/bin/nss_wrapper.pl]
+    sources:
+      - type: archive
+        url: https://ftp.samba.org/pub/cwrap/nss_wrapper-1.1.16.tar.gz
+        sha256: dc79ab072779be4403b45b60cd044dd13780d4bb9675d27abf1932ada7c8a88d
+  - dbus-python.json
+  - python-modules.json
+  - name: waydroid-helper
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - --wrap-mode=nodownload
+      - -Dembedded_window=enabled
+      - -Dgamepad=enabled
+      - -Dinstall_host_services=false
+    post-install:
+      - |
+        "$FLATPAK_BUILDER_BUILDDIR"/flatpak/build-host.sh /app/share/waydroid-helper/waydroid-helper-host.tar.gz
+    sources:
+      - type: dir
+        path: ..
+        skip: [.git, .build, .flatpak-builder, .venv, venv, AppDir, core, build, dist, casilda, libmanette, __pycache__]
+      - type: archive
+        url: https://codeload.github.com/waydroid-helper/casilda/tar.gz/46e8dd89264a9f5fa9568646c0c0748bb136c8ae
+        dest-filename: casilda.tar.gz
+        sha256: 765e76a1168ebbb5d34604c7abdcd8a845058d485cad3a8dda88f2f1e56ac328
+        dest: subprojects/casilda
+      - type: archive
+        url: https://codeload.github.com/waydroid-helper/libmanette/tar.gz/f04d4ebaac8043dc54570769f441ef421ba7042a
+        dest-filename: libmanette.tar.gz
+        sha256: 909afc1a9d6a7ebfda13fd9ded30ddaebdd494433859ac1e6504b42433294384
+        dest: subprojects/libmanette

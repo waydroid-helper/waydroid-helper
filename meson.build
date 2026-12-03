@@ -26,8 +26,10 @@ summary({'Embedded window': has_embedded_window, 'Gamepad': has_gamepad}, bool_y
 subdir('data')
 subdir('waydroid_helper')
 subdir('po')
-subdir('dbus')
-subdir('systemd')
+if get_option('install_host_services')
+  subdir('dbus')
+  subdir('systemd')
+endif
 
 gnome.post_install(
      glib_compile_schemas: true,

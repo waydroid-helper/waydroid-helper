@@ -1,4 +1,5 @@
 import os
+import pwd
 import subprocess
 from typing import final
 
@@ -16,13 +17,33 @@ class MountError(dbus.DBusException):
 
 class MountService(dbus.service.Object):
     def __init__(self):
-        bus_name = dbus.service.BusName("id.waydro.Mount", bus=dbus.SystemBus())
+        self.bus = dbus.SystemBus()
+        bus_name = dbus.service.BusName("id.waydro.Mount", bus=self.bus)
         dbus.service.Object.__init__(self, bus_name, "/org/waydro/Mount")
 
-    @dbus.service.method("id.waydro.Mount", in_signature="ssuu", out_signature="a{sv}")
-    def BindMount(self, source, target, uid, gid):
+    def _authorize(self, sender, operation, target):
+        # Authorize the live D-Bus connection, not a caller-provided PID or
+        # uid. A unique bus name cannot be reused after a client disconnects.
+        # Include the concrete operation and destination in the agent prompt.
+        caller = self.bus.get_unix_user(sender)
+        if caller != 0:
+            result = subprocess.run(
+                ["pkcheck", "--action-id", "com.jaoushingan.WaydroidHelper.mount",
+                 "--system-bus-name", sender, "--allow-user-interaction",
+                 "--detail", "operation", operation, "--detail", "target", target],
+                capture_output=True, text=True,
+            )
+            if result.returncode:
+                raise MountError("Shared folder authorization was declined")
+        return caller
+
+    @dbus.service.method("id.waydro.Mount", in_signature="ssuu", out_signature="a{sv}", sender_keyword="sender")
+    def BindMount(self, source, target, uid, gid, sender=None):
         source_str = os.path.realpath(str(source))
         target_str = os.path.realpath(str(target))
+        caller = self._authorize(sender, f"mount {source_str} on", target_str)
+        if caller and (int(uid) != caller or int(gid) != pwd.getpwuid(caller).pw_gid):
+            raise MountError("Shared folder ownership must match the calling user")
         try:
             stat_info = os.stat(target_str)
             fuse_version_result = subprocess.run(
@@ -69,9 +90,10 @@ class MountService(dbus.service.Object):
             error_msg = f"Unexpected error: {str(e)}"
             raise MountError(error_msg)
 
-    @dbus.service.method("id.waydro.Mount", in_signature="s", out_signature="a{sv}")
-    def Unmount(self, target):
+    @dbus.service.method("id.waydro.Mount", in_signature="s", out_signature="a{sv}", sender_keyword="sender")
+    def Unmount(self, target, sender=None):
         target_str = os.path.realpath(str(target))
+        self._authorize(sender, "unmount", target_str)
         try:
             result = subprocess.run(
                 ["umount", "-l", target_str], capture_output=True, text=True

@@ -32,6 +32,8 @@ from waydroid_helper.extensions.models import (
 )
 from waydroid_helper.extensions.ui.styles import badge_strip, create_badge, create_banner, wrapped_label
 from waydroid_helper.util import Task, connect_weakly, logger
+from waydroid_helper.host_integration import show_host_install_dialog
+from waydroid_helper.util.host import MissingHostComponents
 
 
 def _format_timestamp(ts: int) -> str:
@@ -817,6 +819,8 @@ class ExtensionDetailPage(NavigationPage):
                 release_id,
                 remove_conflicts=True,
             )
+        except MissingHostComponents:
+            show_host_install_dialog(self.get_root())
         except Exception as exc:
             logger.error(f"Install failed: {exc}")
             self._show_error(_("Installation Failed"), str(exc))
@@ -840,6 +844,8 @@ class ExtensionDetailPage(NavigationPage):
 
         try:
             await self._manager.uninstall_extension(self._extension_id)
+        except MissingHostComponents:
+            show_host_install_dialog(self.get_root())
         except Exception as exc:
             logger.error(f"Uninstall failed: {exc}")
             self._show_error(_("Uninstallation Failed"), str(exc))

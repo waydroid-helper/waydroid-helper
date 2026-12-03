@@ -9,6 +9,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from waydroid_helper.util.log import logger
+from waydroid_helper.host_integration import require_host_components
 from waydroid_helper.util.subprocess_manager import SubprocessManager
 
 gi.require_version("Gtk", "4.0")
@@ -250,9 +251,10 @@ class GSFIDRetrieverDialog(dialog.Dialog):
         self._current_task = asyncio.create_task(self._async_retrieve())
 
     async def _async_retrieve(self):
-        self.stack.set_visible_child_name("progress1")
-
         try:
+            if not await require_host_components(self.get_root()):
+                return
+            self.stack.set_visible_child_name("progress1")
             await self.waydroid.start_session()
             success = await wait_for_state(
                 self.waydroid, SessionState.RUNNING, timeout=30.0
@@ -362,16 +364,15 @@ class GSFIDRetrieverDialog(dialog.Dialog):
 
     def _on_clear_data(self, button):
         """清理 Google Play Services 和 Google Play Store 的数据"""
-        # 禁用按钮防止重复点击
-        button.set_sensitive(False)
-        button.set_label(_("Clearing..."))
-        
-        # 创建异步任务来清理数据
         self._current_task = asyncio.create_task(self._async_clear_data(button))
 
     async def _async_clear_data(self, button):
         """异步清理包数据"""
         try:
+            if not await require_host_components(self.get_root()):
+                return
+            button.set_sensitive(False)
+            button.set_label(_("Clearing..."))
             # 需要清理的包名列表
             packages_to_clear = [
                 "com.google.android.gms",      # Google Play Services

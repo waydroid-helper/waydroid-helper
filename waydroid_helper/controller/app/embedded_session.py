@@ -7,6 +7,8 @@ from gettext import gettext as _
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from waydroid_helper.util.host import display_directory, host_command
+
 import gi
 from gi.repository import GLib
 
@@ -27,7 +29,7 @@ def compositor_type():
 
 async def waydroid_output(*arguments):
     process = await asyncio.create_subprocess_exec(
-        "waydroid", *arguments,
+        *host_command("waydroid", *arguments, env={"LC_ALL": "C"}),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env={**os.environ, "LC_ALL": "C"},
@@ -79,8 +81,8 @@ class EmbeddedSession:
         # A compositor can retain native GTK references until process exit.
         # Keep its socket and lock in a private runtime directory so window
         # teardown can release both independently of the GObject finalizer.
-        self._runtime_dir = TemporaryDirectory(prefix="wdh-", dir=GLib.get_user_runtime_dir())
-        self.socket = f"{Path(self._runtime_dir.name).name}/wayland-0"
+        self._runtime_dir = TemporaryDirectory(prefix="wdh-", dir=display_directory())
+        self.socket = str((Path(self._runtime_dir.name) / "wayland-0").relative_to(GLib.get_user_runtime_dir()))
         self.launcher = None
 
     def release_display(self):
@@ -93,14 +95,14 @@ class EmbeddedSession:
         # a concurrent desktop launch cannot attach our input to its display.
         status = await session_status()
         if status.get("Session") == "STOPPED":
-            env = {**os.environ, "WAYLAND_DISPLAY": self.socket}
+            overrides = {"WAYLAND_DISPLAY": self.socket}
             # Waydroid's session launcher can set the boot density in units of
             # 20 DPI. Custom values are set exactly by Android's window manager.
             if dpi and dpi % 20 == 0:
-                env["GRID_UNIT_PX"] = str(dpi // 20)
+                overrides["GRID_UNIT_PX"] = str(dpi // 20)
             self.launcher = await asyncio.create_subprocess_exec(
-                "waydroid", "show-full-ui",
-                env=env,
+                *host_command("waydroid", "show-full-ui", env=overrides),
+                env={**os.environ, **overrides},
             )
             logger.info(
                 "Starting embedded Waydroid on %s (pid %s)", self.socket, self.launcher.pid

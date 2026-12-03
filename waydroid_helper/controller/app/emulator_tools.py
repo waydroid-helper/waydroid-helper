@@ -10,6 +10,7 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from waydroid_helper.compat_widget.file_dialog import FileDialog
+from waydroid_helper.util.host import FLATPAK, host_command, host_data_dir
 from waydroid_helper.controller.app.emulator_display import device_command
 from waydroid_helper.controller.app.emulator_preferences import EmulatorPreferences
 from waydroid_helper.controller.app.emulator_location import VirtualLocation
@@ -196,9 +197,15 @@ class EmulatorTools:
 
                     def open_folder(_button, selected=path):
                         if side == "host":
-                            Gtk.show_uri(self.window, selected.absolute().as_uri(), 0)
+                            uri = selected.absolute().as_uri()
+                            if FLATPAK:
+                                # A saved host path can be outside the document
+                                # portal grants of this particular app instance.
+                                Gio.Subprocess.new(host_command("gio", "open", uri), Gio.SubprocessFlags.NONE)
+                            else:
+                                Gtk.show_uri(self.window, uri, 0)
                         else:
-                            media = Path.home() / ".local/share/waydroid/data/media/0"
+                            media = host_data_dir() / "waydroid/data/media/0"
                             if not selected.is_relative_to(media):
                                 self.window.show_notification(
                                     _("This folder is outside Android shared storage.")

@@ -1,4 +1,5 @@
 [D-BUS Service]
 Name=id.waydro.Mount
+Exec=/usr/bin/waydroid-helper --start-mount
 User=root
 SystemdService=waydroid-mount.service

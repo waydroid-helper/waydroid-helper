@@ -1,0 +1,11 @@
+{
+  "name": "dbus-python",
+  "buildsystem": "meson",
+  "sources": [
+    {
+      "type": "archive",
+      "url": "https://files.pythonhosted.org/packages/ff/24/63118050c7dd7be04b1ccd60eab53fef00abe844442e1b6dec92dae505d6/dbus-python-1.4.0.tar.gz",
+      "sha256": "991666e498f60dbf3e49b8b7678f5559b8a65034fdf61aae62cdecdb7d89c770"
+    }
+  ]
+}

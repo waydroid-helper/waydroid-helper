@@ -7,12 +7,14 @@
 from gettext import gettext as _
 import os
 import json
+import shlex
 import stat
 from pathlib import Path
 from typing import Any
 import gi
 
 from waydroid_helper.util import logger
+from waydroid_helper.util.host import FLATPAK, host_app_file, host_command
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -304,7 +306,7 @@ class TerminalWidget(Gtk.Box):
     def run_command(self, command: str):
         completion_msg = _("Script execution completed. You can close this window.")
         full_command = f"clear; {command}; echo '{completion_msg}'; exit"
-        shell = os.environ.get("SHELL", "/bin/bash")
+        shell = "/bin/bash" if FLATPAK else os.environ.get("SHELL", "/bin/bash")
 
         env_vars = os.environ.copy()
         env_vars["PATH"] = f"/usr/bin:/bin:{os.environ.get('PATH','')}"
@@ -449,7 +451,9 @@ class ScriptsPage(Gtk.Box):
             if script_info.command:
                 command = script_info.command
             else:
-                command = executable_path
+                # The terminal lives in the sandbox, while the bundled scripts
+                # operate on host desktop entries, Waydroid, Weston and sudo.
+                command = shlex.join(host_command("/bin/bash", host_app_file(executable_path)))
             
             terminal_window = TerminalWindow(script_info.name, parent_window=self.get_root())
             terminal_window.present()

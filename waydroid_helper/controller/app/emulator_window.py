@@ -1,7 +1,6 @@
 """Decorated emulator window sharing the existing mapping workspace."""
 
 import asyncio
-from pathlib import Path
 from gettext import gettext as _
 
 from gi.repository import Gdk, Gio, GLib, Gtk
@@ -41,6 +40,7 @@ from waydroid_helper.controller.core.handler.mapping.key_mapping_event_handler i
     TextInputMappingHandler,
 )
 from waydroid_helper.extensions.repository import ExtensionRepository
+from waydroid_helper.util.host import host_config_dir
 from waydroid_helper.util.subprocess_manager import launch_helper
 from waydroid_helper.util.log import logger
 
@@ -91,7 +91,7 @@ class EmulatorWindow(MappingWindow):
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
             self.gamepad = GamepadInput(self, self._redraw_gamepad_keycaps)
-        profiles = Path(GLib.get_user_config_dir()) / "waydroid-helper" / "profiles"
+        profiles = host_config_dir() / "waydroid-helper" / "profiles"
         self.profiles = ProfileWorkspace(self, profiles)
         self.foreground_package = "home"
         self.profile_dialog = None

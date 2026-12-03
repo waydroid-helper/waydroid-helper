@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from typing import Any
-from gi.repository import GLib
+from waydroid_helper.util.host import host_config_dir
 
 from waydroid_helper.util.log import logger
 
@@ -9,7 +9,7 @@ from waydroid_helper.util.log import logger
 class ConfigManager:
     """配置管理器 - 无状态的文件读写类"""
     
-    DEFAULT_CONFIG_DIR = Path(GLib.get_user_config_dir()) / "waydroid-helper"
+    DEFAULT_CONFIG_DIR = host_config_dir() / "waydroid-helper"
     DEFAULT_CONFIG_FILE = "config.json"
     
     def __init__(self, config_dir: Path | None = None):

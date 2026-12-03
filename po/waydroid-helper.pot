@@ -2310,3 +2310,27 @@ msgstr ""
 #: waydroid_helper/extensions/ui/detail_page.py:349
 msgid "Refresh catalog"
 msgstr ""
+
+#: waydroid_helper/host_integration.py
+msgid "Shared folders need the host mount and monitor services, and bindfs."
+msgstr ""
+
+#: waydroid_helper/host_integration.py
+msgid "This action needs the Waydroid Helper CLI on the host."
+msgstr ""
+
+#: waydroid_helper/host_integration.py
+msgid "Host components required"
+msgstr ""
+
+#: waydroid_helper/host_integration.py
+msgid "Install waydroid-helper-host.tar.gz from this Flatpak, then try again. You can copy the commands to run in a host terminal. If your distribution manages Waydroid Helper, use its package manager."
+msgstr ""
+
+#: waydroid_helper/host_integration.py
+msgid "Copy Install Commands"
+msgstr ""
+
+#: waydroid_helper/host_integration.py
+msgid "Could not check host components"
+msgstr ""
