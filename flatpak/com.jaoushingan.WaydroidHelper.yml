@@ -90,6 +90,15 @@ modules:
       - type: archive
         url: https://deb.debian.org/debian/pool/main/f/fakeroot/fakeroot_1.37.1.1.orig.tar.gz
         sha256: 86b0b75bf319ca42e525c098675b6ed10a06b76e69ec9ccf20ef5e03883b3a14
+  - name: nss_wrapper
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DCMAKE_INSTALL_LIBDIR=lib]
+    cleanup: [/bin/nss_wrapper.pl]
+    sources:
+      - type: archive
+        url: https://ftp.samba.org/pub/cwrap/nss_wrapper-1.1.16.tar.gz
+        sha256: dc79ab072779be4403b45b60cd044dd13780d4bb9675d27abf1932ada7c8a88d
   - dbus-python.json
   - python-modules.json
   - name: waydroid-helper
