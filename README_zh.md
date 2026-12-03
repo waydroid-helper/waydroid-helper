@@ -32,6 +32,9 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
 2. 下载适合您发行版的软件包
 3. 安装软件包
 
+### Flatpak
+
+使用 Flatpak 版 Helper 前，先在宿主机上安装并初始化 Waydroid。安装扩展和使用共享文件夹还需要宿主组件。参见 [Flatpak 构建与安装指南](flatpak/README.md)。
 
 ### Casilda 内嵌窗口（测试版）
 
@@ -77,6 +80,22 @@ sudo ninja -C build install
 - **[按键映射指南](docs/KEY_MAPPING_zh.md)**：使用按键映射系统通过键盘和鼠标控制 Android 应用和游戏的综合指南
 
 ## 故障排除
+
+### ADB 显示 unauthorized，Waydroid 里看不到授权窗口
+
+`adb devices` 显示 Waydroid 实例为 `unauthorized` 时，先查看 **Waydroid 的 Android 窗口**。如果能看到「允许 USB 调试吗？」，点击「允许」即可。即使通过 TCP 连接，Android 也会使用这个标题。
+
+在 Droidspaces 中运行的 Waydroid（Android 13 / LineageOS 20）上，授权框可能一闪就消失。此时 `adbd` 已通过 TCP 5555 监听，但 `service.adb.tcp.port` 仍为空。SystemUI 因此按 USB 连接处理授权请求，收到宿主内核报告的 USB 断开状态后立即关闭弹窗。已获授权的密钥仍可连接，需要确认的密钥会一直显示 `unauthorized`。[SystemUI 授权窗口源码](https://github.com/LineageOS/android_frameworks_base/blob/lineage-20.0/packages/SystemUI/src/com/android/systemui/usb/UsbDebuggingActivity.java)
+
+在**运行 Waydroid 的 Linux 终端**里（使用 Droidspaces 时即容器内的终端），可用 `sudo waydroid shell -- logcat -d -s UsbDebuggingActivity` 查看日志。如果弹窗消失时出现 `USB disconnected, notifying service`，保持 Waydroid 窗口打开，显式设置 TCP 端口并重连该实例。将示例 IP 换成 `waydroid status` 显示的实例地址。
+
+```sh
+sudo waydroid shell -- setprop service.adb.tcp.port 5555
+adb disconnect 192.168.240.112:5555
+adb connect 192.168.240.112:5555
+```
+
+在 Waydroid 弹窗中点击「允许」，再运行 `adb devices`，该实例应显示为 `device`。端口属性只对本次 Android 启动有效。重启后若再次遇到相同问题，可重复上述步骤。
 
 ### 共享文件夹不工作
 启用 systemd 服务

@@ -33,6 +33,10 @@ Available for openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian and 
 2. Download the appropriate package for your distribution
 3. Install the package
 
+### Flatpak
+
+Install and initialize Waydroid on the host before launching the Helper Flatpak. Extension installation and shared folders also use host components. See the [Flatpak build and installation guide](flatpak/README.md).
+
 ### Experimental Casilda window
 
 Choose **Try embedded window** in the instance's **Key Mapper** group to use Android and its key mappings in the same window. You can also run `waydroid-helper --emulator`. If the default session is already running, the window asks before restarting it. Closing the window stops the session it started.
@@ -77,6 +81,22 @@ sudo ninja -C build install
 - **[Key Mapping Guide](docs/KEY_MAPPING.md)**: Comprehensive guide for using the key mapping system to control Android apps and games with keyboard and mouse
 
 ## Troubleshooting
+
+### ADB shows unauthorized and the prompt disappears in Waydroid
+
+If `adb devices` lists your Waydroid instance as `unauthorized`, look in the **Waydroid Android window** for **Allow USB debugging?** and select **Allow**. Android uses this wording for TCP connections too.
+
+On Waydroid running inside Droidspaces (Android 13 / LineageOS 20), the prompt can close before you can select **Allow**. In the affected setup, `adbd` listens on TCP port 5555 while `service.adb.tcp.port` is empty. SystemUI then handles the request as a USB connection and dismisses the prompt as soon as it receives the host kernel’s USB disconnected state. Trusted keys still work, while keys awaiting approval remain `unauthorized`. [SystemUI authorization dialog source](https://github.com/LineageOS/android_frameworks_base/blob/lineage-20.0/packages/SystemUI/src/com/android/systemui/usb/UsbDebuggingActivity.java)
+
+In the **Linux terminal that runs Waydroid** (inside the Linux container for Droidspaces), use `sudo waydroid shell -- logcat -d -s UsbDebuggingActivity` to check the log. If it shows `USB disconnected, notifying service` when the prompt closes, keep the Waydroid window open, set the TCP port explicitly and reconnect the instance. Replace the example IP with the instance address from `waydroid status`.
+
+```sh
+sudo waydroid shell -- setprop service.adb.tcp.port 5555
+adb disconnect 192.168.240.112:5555
+adb connect 192.168.240.112:5555
+```
+
+Select **Allow** in Waydroid, then run `adb devices`. The instance should now show `device`. The port setting lasts until Android restarts. Repeat these steps if the same problem recurs.
 
 ### Shared Folders not working
 Enable systemd service
