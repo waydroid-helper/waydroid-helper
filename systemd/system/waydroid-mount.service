@@ -3,6 +3,8 @@ Description=Waydroid Mount
 
 [Service]
 UMask=0022
+StateDirectory=waydroid-helper
+StateDirectoryMode=0755
 BusName=id.waydro.Mount
 ExecStart=/usr/bin/waydroid-helper --start-mount
 

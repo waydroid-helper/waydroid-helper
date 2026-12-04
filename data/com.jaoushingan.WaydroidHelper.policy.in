@@ -15,12 +15,12 @@
   </action>
 
   <action id="com.jaoushingan.WaydroidHelper.mount">
-    <description>Change a Waydroid shared folder mount</description>
+    <description>Configure Waydroid shared folders</description>
     <message>Authentication is required to $(operation) $(target)</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
-      <allow_active>auth_admin</allow_active>
+      <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>
 </policyconfig>
