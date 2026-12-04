@@ -123,6 +123,22 @@ usr
     │       └── id.waydro.Mount.service
 
 ```
+
+#### The host shows a mount but Android still shows an empty folder
+
+Waydroid recursively bind-mounts its data directory at `/data` when the container starts. Helper mounts shared folders later, once it knows the active Android user. If the host mount containing the target's parent is `private`, Linux keeps that later mount in the host's mount namespace. Helper can report success while Android still sees the original directory. [Linux mount propagation](https://docs.kernel.org/filesystems/sharedsubtree.html)
+
+With Waydroid running, run these read-only checks in the Linux terminal that runs Waydroid. This example uses Android user `0` and the `Download` folder. Adjust both paths for your configured share.
+
+```sh
+media="${XDG_DATA_HOME:-$HOME/.local/share}/waydroid/data/media/0"
+sudo findmnt --target "$media" --output TARGET,PROPAGATION
+sudo findmnt --mountpoint "$media/Download" --output TARGET,FSTYPE
+sudo waydroid shell -- cat /proc/self/mountinfo | awk '$5 == "/data/media/0/Download"'
+```
+
+If the first `findmnt` shows `private`, the second shows `fuse.bindfs`, and the Android check prints nothing, the share is mounted on the host only.
+
 ### Waydroid fails to start after installing MicroG or GApps
 If you encounter issues with waydroid not starting after installing microg or gapps, try the following solutions:
 

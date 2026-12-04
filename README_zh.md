@@ -122,6 +122,22 @@ usr
     │       └── id.waydro.Mount.service
 
 ```
+
+#### 宿主显示已挂载，Android 里的目录仍然是空的
+
+Waydroid 启动容器时会把数据目录递归绑定挂载到 Android 的 `/data`。Helper 要等到识别出当前 Android 用户之后，才挂载共享文件夹。如果宿主上目标父目录所在挂载的传播属性是 `private`，Linux 就只在宿主的挂载命名空间中记录这次新增挂载。此时 Helper 会报告成功，Android 看到的仍是原来的目录。[Linux 挂载传播文档](https://docs.kernel.org/filesystems/sharedsubtree.html)
+
+保持 Waydroid 运行，在启动 Waydroid 的 Linux 终端执行以下只读检查。示例使用 Android 用户 `0` 的 `Download` 目录，请按实际共享配置调整宿主和 Android 两边的路径。
+
+```sh
+media="${XDG_DATA_HOME:-$HOME/.local/share}/waydroid/data/media/0"
+sudo findmnt --target "$media" --output TARGET,PROPAGATION
+sudo findmnt --mountpoint "$media/Download" --output TARGET,FSTYPE
+sudo waydroid shell -- cat /proc/self/mountinfo | awk '$5 == "/data/media/0/Download"'
+```
+
+如果第一条 `findmnt` 显示 `private`，第二条显示 `fuse.bindfs`，而 Android 的检查没有输出，就说明共享目录已在宿主挂载，但这次挂载没有传播进 Android。
+
 ### 安装 microg 或 gapps 后 waydroid 无法启动
 如果在安装 microg 或 gapps 后遇到 waydroid 无法启动的问题，请尝试以下解决方案：
 
