@@ -343,17 +343,26 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
                 seen_targets.add(canon_target)
 
         try:
-            await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 _call_mount_service,
                 "SetMounts",
                 merged,
                 timeout=POLKIT_DBUS_TIMEOUT,
             )
+            if int(result.get("returncode", 0)) != 0:
+                detail = str(result.get("stderr") or "").strip() or _(
+                    "Mount service returned exit code {code}."
+                ).format(code=int(result["returncode"]))
+                raise RuntimeError(detail)
         except Exception as e:
             self._handle_service_error(
                 _("Failed to migrate legacy shared folders"),
                 e,
             )
+            try:
+                await self._refresh_mounts_from_service()
+            except Exception:
+                pass
             return
 
         migrated_pairs = await self._refresh_mounts_from_service()
@@ -453,10 +462,11 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
                 folder.target,
                 timeout=POLKIT_DBUS_TIMEOUT,
             )
-            if int(result.get("returncode", 0)) != 0 and result.get("stderr"):
-                logger.warning(
-                    f"Removed shared folder {folder.target}, but unmount returned: {result['stderr']}"
-                )
+            if int(result.get("returncode", 0)) != 0:
+                detail = str(result.get("stderr") or "").strip() or _(
+                    "Mount service returned exit code {code}."
+                ).format(code=int(result["returncode"]))
+                raise RuntimeError(detail)
         except Exception as e:
             self._handle_service_error(
                 _("Failed to remove shared folder {target}").format(
@@ -464,6 +474,10 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
                 ),
                 e,
             )
+            try:
+                await self._refresh_mounts_from_service()
+            except Exception:
+                pass
             return
 
         for i in range(self.list_store.get_n_items()):

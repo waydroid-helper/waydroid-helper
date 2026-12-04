@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime, timezone
 from gettext import gettext as _
@@ -17,7 +16,6 @@ from gi.repository import Adw, GLib, GObject, Gtk
 from waydroid_helper.compat_widget import (
     ADW_VERSION,
     HeaderBar,
-    MessageDialog,
     NavigationPage,
     ToolbarView,
 )
@@ -29,6 +27,11 @@ from waydroid_helper.extensions.models import (
     OperationKind,
     Release,
     Variant,
+)
+from waydroid_helper.extensions.ui.confirmation import (
+    confirm_and_uninstall,
+    confirm_operation,
+    show_error,
 )
 from waydroid_helper.extensions.ui.styles import badge_strip, create_badge, create_banner, wrapped_label
 from waydroid_helper.util import Task, connect_weakly, logger
@@ -404,7 +407,9 @@ class ExtensionDetailPage(NavigationPage):
         self.prompt_install(release_id)
 
     def _on_uninstall(self, _button: Gtk.Button) -> None:
-        self._task.create_task(self._confirm_and_uninstall())
+        self._task.create_task(
+            confirm_and_uninstall(self.get_root(), self._manager, self._extension_id)
+        )
 
     def _rebuild_banners(self) -> None:
         _clear_box(self._banners_box)
@@ -704,42 +709,6 @@ class ExtensionDetailPage(NavigationPage):
 
     # --- Dialogs & Actions ---
 
-    async def _ask_confirmation(
-        self,
-        title: str,
-        body: str,
-        confirm_label: str,
-        *,
-        destructive: bool = False,
-    ) -> bool:
-        dialog = MessageDialog(heading=title, body=body, parent=self.get_root())
-        dialog.add_response(Gtk.ResponseType.CANCEL, _("Cancel"))
-        dialog.add_response(Gtk.ResponseType.OK, confirm_label)
-        dialog.set_response_appearance(
-            Gtk.ResponseType.OK,
-            "destructive-action" if destructive else "suggested-action",
-        )
-        dialog.set_default_response(Gtk.ResponseType.CANCEL if destructive else Gtk.ResponseType.OK)
-
-        future: asyncio.Future[bool] = asyncio.Future()
-
-        def on_response(_dlg: MessageDialog, response: Gtk.ResponseType | str) -> None:
-            accepted = (
-                response == Gtk.ResponseType.OK
-                or response == Gtk.ResponseType.OK.value_nick
-            )
-            if not future.done():
-                future.set_result(accepted)
-
-        dialog.connect("response", on_response)  # pyright: ignore[reportUnknownMemberType]
-        dialog.present()
-        return await future
-
-    def _show_error(self, title: str, message: str) -> None:
-        dialog = MessageDialog(heading=title, body=message, parent=self.get_root())
-        dialog.add_response(Gtk.ResponseType.OK, _("OK"))
-        dialog.present()
-
     async def _confirm_and_install(self, release_id: str) -> None:
         if self._manager.is_busy():
             return
@@ -804,13 +773,25 @@ class ExtensionDetailPage(NavigationPage):
                 + f"\n{conflict_names}"
             )
 
-        confirmed = await self._ask_confirmation(
+        if rel.hooks.seccomp_allow:
+            syscalls = ", ".join(rel.hooks.seccomp_allow)
+            body_parts.append(
+                "⚠️ "
+                + _(
+                    "This extension relaxes Waydroid's seccomp filter to allow additional system calls:"
+                )
+                + f"\n{syscalls}"
+            )
+
+        restore = await confirm_operation(
+            self.get_root(),
             heading,
             "\n\n".join(body_parts),
             confirm_label,
             destructive=bool(plan.conflicts_to_remove),
+            release_candidates=self._manager.seccomp_release_candidates(plan),
         )
-        if not confirmed:
+        if restore is None:
             return
 
         try:
@@ -818,34 +799,10 @@ class ExtensionDetailPage(NavigationPage):
                 self._extension_id,
                 release_id,
                 remove_conflicts=True,
+                restore_seccomp=restore,
             )
         except MissingHostComponents:
             show_host_install_dialog(self.get_root())
         except Exception as exc:
             logger.error(f"Install failed: {exc}")
-            self._show_error(_("Installation Failed"), str(exc))
-
-    async def _confirm_and_uninstall(self) -> None:
-        if self._manager.is_busy():
-            return
-        ext = self._extension()
-        inst = self._manager.get_installed(self._extension_id)
-        if inst is None:
-            return
-        name = ext.name if ext else inst.package_name
-        confirmed = await self._ask_confirmation(
-            _("Uninstall {0}").format(name),
-            _("Do you want to uninstall {0} ({1})?").format(name, inst.version),
-            _("Uninstall"),
-            destructive=True,
-        )
-        if not confirmed:
-            return
-
-        try:
-            await self._manager.uninstall_extension(self._extension_id)
-        except MissingHostComponents:
-            show_host_install_dialog(self.get_root())
-        except Exception as exc:
-            logger.error(f"Uninstall failed: {exc}")
-            self._show_error(_("Uninstallation Failed"), str(exc))
+            show_error(self.get_root(), _("Installation Failed"), str(exc))

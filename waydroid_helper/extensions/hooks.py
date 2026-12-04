@@ -117,6 +117,21 @@ def resolve_installed_apk_data_paths(
         return []
 
 
+def install_seccomp_changes(
+    extension_id: str,
+    target_release: Release,
+    existing_installed: InstalledPackage | None,
+    conflicting_installed: list[InstalledPackage],
+) -> dict[str, list[str]]:
+    """Collect requester updates for the host capability check and transaction."""
+    changes: dict[str, list[str]] = {
+        pkg.extension_id: [] for pkg in conflicting_installed if pkg.hooks.seccomp_allow
+    }
+    if target_release.hooks.seccomp_allow or (existing_installed and existing_installed.hooks.seccomp_allow):
+        changes[extension_id] = list(target_release.hooks.seccomp_allow)
+    return changes
+
+
 def build_install_execution_plan(
     operation_kind: OperationKind,
     target_release: Release,
@@ -125,6 +140,8 @@ def build_install_execution_plan(
     existing_installed: InstalledPackage | None,
     conflicting_installed: list[InstalledPackage],
     extension_id: str,
+    *,
+    restore_seccomp: tuple[str, ...] = (),
 ) -> ExecutionPlan:
     """Build a unified, minimal-pkexec ExecutionPlan for install / upgrade / variant switch."""
     plan = ExecutionPlan()
@@ -201,15 +218,19 @@ def build_install_execution_plan(
     plan.host_steps.extend(post_host)
     plan.post_runtime_steps.extend(post_rt)
 
-    changes = {pkg.extension_id: [] for pkg in conflicting_installed if pkg.hooks.seccomp_allow}
-    if target_release.hooks.seccomp_allow or (existing_installed and existing_installed.hooks.seccomp_allow):
-        changes[extension_id] = list(target_release.hooks.seccomp_allow)
+    changes = install_seccomp_changes(extension_id, target_release, existing_installed, conflicting_installed)
     if changes:
-        plan.host_steps.append({"action": "set_seccomp_allow", "extensions": changes})
+        plan.host_steps.append({
+            "action": "set_seccomp_allow",
+            "extensions": changes,
+            "restore": list(restore_seccomp),
+        })
     return plan
 
 
-def build_uninstall_execution_plan(installed: InstalledPackage) -> ExecutionPlan:
+def build_uninstall_execution_plan(
+    installed: InstalledPackage, *, restore_seccomp: tuple[str, ...] = ()
+) -> ExecutionPlan:
     """Build a unified, minimal-pkexec ExecutionPlan for uninstalling an extension."""
     plan = ExecutionPlan()
     hooks: HooksSpec = installed.hooks
@@ -239,5 +260,9 @@ def build_uninstall_execution_plan(installed: InstalledPackage) -> ExecutionPlan
     plan.host_steps.extend(post_host)
     plan.post_runtime_steps.extend(post_rt)
     if hooks.seccomp_allow:
-        plan.host_steps.append({"action": "set_seccomp_allow", "extensions": {installed.extension_id: []}})
+        plan.host_steps.append({
+            "action": "set_seccomp_allow",
+            "extensions": {installed.extension_id: []},
+            "restore": list(restore_seccomp),
+        })
     return plan

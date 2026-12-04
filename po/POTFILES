@@ -48,6 +48,7 @@ waydroid_helper/extensions/ui/styles.py
 waydroid_helper/extensions/ui/extension_row.py
 waydroid_helper/extensions/ui/installed_view.py
 waydroid_helper/extensions/ui/browse_view.py
+waydroid_helper/extensions/ui/confirmation.py
 waydroid_helper/extensions/ui/detail_page.py
 waydroid_helper/extensions/ui/extensions_page.py
 waydroid_helper/compat_widget/file_dialog.py

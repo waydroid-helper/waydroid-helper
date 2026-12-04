@@ -1,9 +1,14 @@
 #!/usr/bin/python3 -I
 """Run the host-only services without importing the GTK application."""
 
+import os
 import runpy
 import sys
 from pathlib import Path
+
+VERSION = "@VERSION@"
+if VERSION and not VERSION.startswith("@"):
+    os.environ.setdefault("WAYDROID_HELPER_VERSION", VERSION)
 
 services = {"mount": "mount_service.py", "monitor": "monitor_service.py"}
 if len(sys.argv) != 2 or sys.argv[1] not in services:

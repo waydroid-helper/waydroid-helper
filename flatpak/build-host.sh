@@ -4,9 +4,18 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 output=${1:?output archive path}
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-install -Dm755 "$root/waydroid_helper/waydroid-cli.in" "$stage/usr/bin/waydroid-cli"
+version=$(sed -n "s/^[[:space:]]*version:[[:space:]]*'\([^']*\)'.*/\1/p" "$root/meson.build" | head -n 1)
+if [ -z "$version" ]; then
+    echo "Failed to determine project version from meson.build" >&2
+    exit 1
+fi
+install -d "$stage/usr/bin"
+sed "s|@VERSION@|$version|g" "$root/waydroid_helper/waydroid-cli.in" >"$stage/usr/bin/waydroid-cli"
+chmod 755 "$stage/usr/bin/waydroid-cli"
 private=usr/libexec/waydroid-helper
-install -Dm755 "$root/flatpak/host-service" "$stage/$private/host-service"
+install -d "$stage/$private"
+sed "s|@VERSION@|$version|g" "$root/flatpak/host-service" >"$stage/$private/host-service"
+chmod 755 "$stage/$private/host-service"
 install -m644 "$root/waydroid_helper/tools/mount_service.py" "$root/waydroid_helper/tools/monitor_service.py" "$stage/$private/"
 for mode in mount monitor; do
     case "$mode" in

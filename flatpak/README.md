@@ -38,8 +38,10 @@ Python 3, dbus-python, PyGObject, bindfs and e2fsprogs installed:
 tar -tzf waydroid-helper-host.tar.gz
 sudo tar -xzf waydroid-helper-host.tar.gz -C /
 sudo systemctl daemon-reload
+sudo systemctl try-restart waydroid-mount.service
 systemctl --user daemon-reload
-systemctl --user enable --now waydroid-monitor.service
+systemctl --user enable waydroid-monitor.service
+systemctl --user restart waydroid-monitor.service
 flatpak run com.jaoushingan.WaydroidHelper
 ```
 

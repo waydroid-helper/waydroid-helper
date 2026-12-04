@@ -45,6 +45,10 @@ if ! sudo -n true 2>/dev/null; then
     print_warning "This script requires sudo privileges to run waydroid logcat"
     print_info "You may be prompted for your password"
 fi
+if ! sudo -v; then
+    print_error "Failed to acquire sudo privileges"
+    exit 1
+fi
 
 # Create log directory if it doesn't exist
 LOG_DIR="$HOME/waydroid-logs"

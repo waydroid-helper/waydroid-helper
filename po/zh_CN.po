@@ -2792,3 +2792,21 @@ msgstr "复制安装命令"
 #: waydroid_helper/host_integration.py
 msgid "Could not check host components"
 msgstr "无法检查宿主组件"
+
+#: waydroid_helper/extensions/ui/confirmation.py
+msgid ""
+"After this operation, no installed extension will need these system calls. "
+"Keep allowing them in Waydroid or restore their previous seccomp restrictions?"
+msgstr "操作完成后，已安装的扩展都不再需要以下系统调用。要在 Waydroid 中继续允许这些调用，还是恢复原有的 seccomp 限制？"
+
+#: waydroid_helper/extensions/ui/confirmation.py
+msgid "Keep Allowed"
+msgstr "继续允许"
+
+#: waydroid_helper/extensions/ui/confirmation.py
+msgid "Restore Restrictions"
+msgstr "恢复限制"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "This extension relaxes Waydroid's seccomp filter to allow additional system calls:"
+msgstr "此扩展将放宽 Waydroid 的 seccomp 限制，允许以下系统调用："

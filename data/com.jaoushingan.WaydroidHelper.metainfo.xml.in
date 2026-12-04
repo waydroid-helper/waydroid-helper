@@ -9,6 +9,9 @@
 	<description>
 	  <p>A GUI application for Waydroid configuration and extension installation</p>
 	</description>
+	<url type="homepage">https://github.com/waydroid-helper/waydroid-helper</url>
+	<url type="bugtracker">https://github.com/waydroid-helper/waydroid-helper/issues</url>
+	<content_rating type="oars-1.1"/>
 	<releases>
 	  <release version="0.3.0" date="2026-12-03"/>
 	</releases>

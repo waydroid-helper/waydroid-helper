@@ -49,6 +49,7 @@ project_name = '@project_name@'
 sys.path.insert(1, pkgdatadir)
 os.environ['PKGDATADIR'] = pkgdatadir
 os.environ['PROJECT_NAME'] = project_name
+os.environ['WAYDROID_HELPER_VERSION'] = VERSION
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 locale.bindtextdomain('waydroid-helper', localedir)
 locale.textdomain('waydroid-helper')

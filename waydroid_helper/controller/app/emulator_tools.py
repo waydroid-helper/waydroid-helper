@@ -1,7 +1,6 @@
 """Device actions for the embedded window's Tools menu."""
 
 import asyncio
-import os
 import secrets
 import tempfile
 from gettext import gettext as _
@@ -15,6 +14,28 @@ from waydroid_helper.controller.app.emulator_display import device_command
 from waydroid_helper.controller.app.emulator_preferences import EmulatorPreferences
 from waydroid_helper.controller.app.emulator_location import VirtualLocation
 from waydroid_helper.util.log import logger
+
+
+def _write_file_stream(src: Path, dest: Path) -> None:
+    """Stream-copy src into dest via GIO so Flatpak document-portal grants work."""
+    out = Gio.File.new_for_path(str(dest)).replace(
+        None, False, Gio.FileCreateFlags.NONE, None
+    )
+    try:
+        with src.open("rb") as fh:
+            while chunk := fh.read(1024 * 1024):
+                ok, _written = out.write_all(chunk, None)
+                if not ok:
+                    raise OSError(f"Short write while saving {dest}")
+        out.close(None)
+    except BaseException:
+        cancel = Gio.Cancellable()
+        cancel.cancel()
+        try:
+            out.close(cancel)
+        except GLib.Error:
+            pass
+        raise
 
 
 class EmulatorTools:
@@ -90,6 +111,9 @@ class EmulatorTools:
         remote = f"/data/local/tmp/wdh-{secrets.token_hex(10)}.mp4"
         proc = None
         serial = self.serial
+        recorded = False
+        empty_recording = False
+        saved = False
         try:
             # Capture only this Android display. The shell replaces itself with
             # screenrecord, so SIGINT targets this recording and finalizes MP4.
@@ -114,19 +138,36 @@ class EmulatorTools:
                     (stderr or stdout).decode(errors="replace").strip()
                     or _("Recording failed.")
                 )
-            with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+            recorded = True
+            cache_root = Path(GLib.get_user_cache_dir()) / "waydroid-helper"
+            cache_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix="wdh-record-", dir=cache_root
+            ) as directory:
                 movie = Path(directory) / "recording.mp4"
                 await device_command(serial, "pull", remote, str(movie), timeout=180)
                 if not movie.stat().st_size:
+                    empty_recording = True
                     raise RuntimeError(_("Android returned an empty recording."))
-                os.replace(movie, path)
+                await asyncio.to_thread(_write_file_stream, movie, path)
+                saved = True
             self.window.show_notification(_("Recording saved"))
         finally:
             if proc and proc.returncode is None:
                 proc.kill()
                 await proc.wait()
             try:
-                await device_command(serial, "shell", "rm", "-f", remote)
+                if saved or empty_recording or not recorded:
+                    try:
+                        await device_command(serial, "shell", "rm", "-f", remote)
+                    except Exception:
+                        logger.warning(
+                            "Failed to clean up temporary Android recording %s", remote
+                        )
+                else:
+                    logger.warning(
+                        "Preserving Android recording %s after save failure", remote
+                    )
             finally:
                 self.record_task = self.record_pid = None
                 self.record_ready.set()

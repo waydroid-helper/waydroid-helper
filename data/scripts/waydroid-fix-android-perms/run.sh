@@ -46,6 +46,11 @@ print_info "This may help resolve black screen issues in some games"
 print_warning "This script requires sudo privileges to modify Android directory permissions"
 print_info "You may be prompted for your password"
 
+if ! sudo -v; then
+    print_error "Failed to acquire sudo privileges"
+    exit 1
+fi
+
 print_info "Starting Android directory permissions workaround..."
 echo
 
@@ -60,16 +65,58 @@ DIRS=(
 )
 
 # Fix permissions for each directory
+UPDATED_COUNT=0
+FAILED_COUNT=0
 for dir in "${DIRS[@]}"; do
     print_info "Setting permissions: $dir"
-    if sudo waydroid shell -- sh -c "chmod 777 -R $dir" 2>/dev/null; then
+    rc=0
+    output=$(sudo waydroid shell -- sh -c '
+        found=0
+        failed=0
+        for target in '"$dir"'; do
+            if [ -e "$target" ]; then
+                found=1
+                if ! chmod 777 -R "$target"; then
+                    failed=1
+                fi
+            fi
+        done
+        if [ "$failed" -ne 0 ]; then
+            printf "__WDH_STATUS__=FAIL\n"
+        elif [ "$found" -eq 1 ]; then
+            printf "__WDH_STATUS__=OK\n"
+        else
+            printf "__WDH_STATUS__=SKIP\n"
+        fi
+    ') || rc=$?
+    status=$(printf '%s\n' "$output" | sed -n 's/^__WDH_STATUS__=//p' | tail -n 1 | tr -d '\r')
+    clean_output=$(printf '%s\n' "$output" | grep -v '^__WDH_STATUS__=' || true)
+    if [ -n "$clean_output" ]; then
+        printf '%s\n' "$clean_output"
+    fi
+    if [ "$rc" -ne 0 ]; then
+        print_error "Failed: $dir (sudo/waydroid exit code $rc)"
+        FAILED_COUNT=$((FAILED_COUNT + 1))
+    elif [ "$status" = "OK" ]; then
         print_success "Completed: $dir"
+        UPDATED_COUNT=$((UPDATED_COUNT + 1))
+    elif [ "$status" = "SKIP" ]; then
+        print_warning "Skipped (does not exist): $dir"
     else
-        print_warning "Skipped (may not exist): $dir"
+        print_error "Failed: $dir (${status:-no status returned from waydroid shell})"
+        FAILED_COUNT=$((FAILED_COUNT + 1))
     fi
 done
 
 echo
+if [ "$FAILED_COUNT" -gt 0 ]; then
+    print_error "Android directory permissions workaround failed on $FAILED_COUNT target(s)"
+    exit 1
+fi
+if [ "$UPDATED_COUNT" -eq 0 ]; then
+    print_error "No matching Android directories were found"
+    exit 1
+fi
 print_success "Android directory permissions workaround completed!"
-print_info "All directories have been set to 777 permissions"
+print_info "Updated $UPDATED_COUNT directory target(s) to 777 permissions"
 

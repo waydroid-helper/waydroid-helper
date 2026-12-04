@@ -113,6 +113,7 @@ extensions_ui_sources = [
     'extensions/ui/extension_row.py',
     'extensions/ui/installed_view.py',
     'extensions/ui/browse_view.py',
+    'extensions/ui/confirmation.py',
     'extensions/ui/detail_page.py',
     'extensions/ui/extensions_page.py',
 ]

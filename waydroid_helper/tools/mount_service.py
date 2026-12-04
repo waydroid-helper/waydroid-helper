@@ -103,12 +103,50 @@ def _open_dir_nofollow(path: str) -> tuple[int, os.stat_result]:
         raise
 
 
+def _open_mount_target_nofollow(path: str) -> tuple[int, int]:
+    """Open (parent_fd, target_fd) along a canonical path without following symlinks.
+
+    Uses O_PATH so stale FUSE mounts can still be pinned without invoking FUSE open().
+    """
+    if not path or "\0" in path or not path.startswith("/"):
+        raise MountError(f"Invalid directory path: {path}")
+    parts = PurePosixPath(path).parts
+    if len(parts) < 2 or any(p in (".", "..") for p in parts[1:]):
+        raise MountError(f"Path must be canonical: {path}")
+
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
+    parent_fd = os.open("/", flags)
+    try:
+        for component in parts[1:-1]:
+            next_fd = os.open(component, flags | os.O_NOFOLLOW, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+        target_fd = os.open(parts[-1], flags | os.O_NOFOLLOW, dir_fd=parent_fd)
+        return parent_fd, target_fd
+    except BaseException:
+        os.close(parent_fd)
+        raise
+
+
+def _get_fd_mnt_id(fd: int) -> int:
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("mnt_id:"):
+                    return int(line.split(":", 1)[1].strip())
+    except (OSError, ValueError) as e:
+        raise MountError(f"Failed to inspect mount ID for file descriptor: {e}") from e
+    raise MountError("Mount ID missing from /proc/self/fdinfo")
+
+
 def _unescape_mountinfo_field(value: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value)
 
 
-def _parse_mountinfo(mountinfo_path: str = MOUNTINFO_PATH) -> list[tuple[str, str, str]]:
-    entries: list[tuple[str, str, str]] = []
+def _parse_mountinfo(
+    mountinfo_path: str = MOUNTINFO_PATH,
+) -> list[tuple[int, str, str, str]]:
+    entries: list[tuple[int, str, str, str]] = []
     try:
         with open(mountinfo_path, "r", encoding="utf-8", errors="surrogateescape") as f:
             for line in f:
@@ -119,10 +157,14 @@ def _parse_mountinfo(mountinfo_path: str = MOUNTINFO_PATH) -> list[tuple[str, st
                 right_fields = right.split(" ")
                 if len(left_fields) < 5 or len(right_fields) < 2:
                     continue
+                try:
+                    mnt_id = int(left_fields[0])
+                except ValueError:
+                    continue
                 mount_point = _unescape_mountinfo_field(left_fields[4])
                 fstype = _unescape_mountinfo_field(right_fields[0])
                 mount_source = _unescape_mountinfo_field(right_fields[1])
-                entries.append((mount_point, fstype, mount_source))
+                entries.append((mnt_id, mount_point, fstype, mount_source))
     except OSError as e:
         raise MountError(f"Failed to read mount table: {e}") from e
     return entries
@@ -132,10 +174,19 @@ def _get_top_mount(
     target: str, mountinfo_path: str = MOUNTINFO_PATH
 ) -> tuple[str, str] | None:
     result: tuple[str, str] | None = None
-    for mount_point, fstype, mount_source in _parse_mountinfo(mountinfo_path):
+    for _mnt_id, mount_point, fstype, mount_source in _parse_mountinfo(mountinfo_path):
         if mount_point == target:
             result = (fstype, mount_source)
     return result
+
+
+def _get_mount_by_id(
+    mnt_id: int, mountinfo_path: str = MOUNTINFO_PATH
+) -> tuple[str, str, str] | None:
+    for entry_id, mount_point, fstype, mount_source in _parse_mountinfo(mountinfo_path):
+        if entry_id == mnt_id:
+            return mount_point, fstype, mount_source
+    return None
 
 
 def _is_safe_fsname(path: str) -> bool:
@@ -153,12 +204,19 @@ class MountManager:
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
         authorizer: Callable[[int, str | None, str, str], None] | None = None,
         passwd_lookup: Callable[[int], pwd.struct_passwd] = pwd.getpwuid,
+        mnt_id_lookup: Callable[[int], int] | None = None,
     ) -> None:
         self.config_dir = config_dir
         self.mountinfo_path = mountinfo_path
         self.runner = runner
         self.authorizer = authorizer or self._default_authorize
         self.passwd_lookup = passwd_lookup
+        if mnt_id_lookup is not None:
+            self._mnt_id_lookup: Callable[[int], int] | None = mnt_id_lookup
+        elif mountinfo_path == MOUNTINFO_PATH:
+            self._mnt_id_lookup = _get_fd_mnt_id
+        else:
+            self._mnt_id_lookup = None
 
     def _default_authorize(
         self, caller_uid: int, sender: str | None, operation: str, target: str
@@ -358,25 +416,66 @@ class MountManager:
             raise MountError(f"Invalid bindfs FUSE version: {tokens[4]}") from e
 
     def _unmount_if_bindfs(self, target_str: str) -> dict[str, object]:
-        top_mount = _get_top_mount(target_str, self.mountinfo_path)
-        if top_mount is None:
-            return {"returncode": 0, "stdout": "", "stderr": ""}
-        fstype, _mount_source = top_mount
-        if fstype != BINDFS_FSTYPE:
-            raise MountError(
-                f"Refusing to unmount non-bindfs filesystem ({fstype}) at {target_str}"
-            )
         try:
-            result = self.runner(
-                ["umount", "-l", target_str], capture_output=True, text=True
-            )
+            parent_fd, target_fd = _open_mount_target_nofollow(target_str)
+        except FileNotFoundError as e:
+            if _get_top_mount(target_str, self.mountinfo_path) is None:
+                return {"returncode": 0, "stdout": "", "stderr": ""}
+            raise MountError(
+                f"Mount target '{target_str}' disappeared before unmount: {e}"
+            ) from e
         except OSError as e:
-            raise MountError(f"OS Error: {e}") from e
-        return {
-            "returncode": result.returncode,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }
+            raise MountError(
+                f"Refusing to unmount invalid target '{target_str}': {e}"
+            ) from e
+
+        try:
+            if self._mnt_id_lookup is not None:
+                parent_mnt_id = self._mnt_id_lookup(parent_fd)
+                target_mnt_id = self._mnt_id_lookup(target_fd)
+                if target_mnt_id == parent_mnt_id:
+                    return {"returncode": 0, "stdout": "", "stderr": ""}
+                mount_entry = _get_mount_by_id(target_mnt_id, self.mountinfo_path)
+                if mount_entry is None:
+                    raise MountError(
+                        f"Mount entry {target_mnt_id} for {target_str} not found in mount table"
+                    )
+                _mount_point, fstype, _mount_source = mount_entry
+            else:
+                top_mount = _get_top_mount(target_str, self.mountinfo_path)
+                if top_mount is None:
+                    return {"returncode": 0, "stdout": "", "stderr": ""}
+                fstype, _mount_source = top_mount
+
+            if fstype != BINDFS_FSTYPE:
+                raise MountError(
+                    f"Refusing to unmount non-bindfs filesystem ({fstype}) at {target_str}"
+                )
+            try:
+                result = self.runner(
+                    ["umount", "-n", "-c", "-i", "-l", f"/proc/self/fd/{target_fd}"],
+                    capture_output=True,
+                    text=True,
+                    pass_fds=(target_fd,),
+                )
+            except OSError as e:
+                raise MountError(f"OS Error: {e}") from e
+            return {
+                "returncode": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            }
+        finally:
+            os.close(parent_fd)
+            os.close(target_fd)
+
+    def _require_unmount_if_bindfs(self, target_str: str) -> dict[str, object]:
+        result = self._unmount_if_bindfs(target_str)
+        if int(result["returncode"]) != 0:
+            stderr = str(result.get("stderr") or "").strip()
+            detail = stderr or f"umount exited with status {result['returncode']}"
+            raise MountError(f"Failed to unmount {target_str}: {detail}")
+        return result
 
     def list_mounts(self, caller_uid: int) -> list[tuple[str, str]]:
         return [
@@ -479,16 +578,15 @@ class MountManager:
                 entry["source"] == removed_source and entry["target"] == removed_target
             )
         ]
-        self._save_entries(caller_uid, remaining)
 
         still_used = any(entry["target"] == removed_target for entry in remaining)
+        unmount_result: dict[str, object] = {"returncode": 0, "stdout": "", "stderr": ""}
         if not still_used:
-            try:
-                self._validate_target_path(removed_target, caller_uid, caller_home)
-                return self._unmount_if_bindfs(removed_target)
-            except MountError:
-                return {"returncode": 0, "stdout": "", "stderr": ""}
-        return {"returncode": 0, "stdout": "", "stderr": ""}
+            self._validate_target_path(removed_target, caller_uid, caller_home)
+            unmount_result = self._require_unmount_if_bindfs(removed_target)
+
+        self._save_entries(caller_uid, remaining)
+        return unmount_result
 
     def set_mounts(
         self,
@@ -526,18 +624,38 @@ class MountManager:
         validated = validate_all()
 
         previous = self._load_entries(caller_uid)
-        self._save_entries(caller_uid, validated)
-
-        new_targets = {entry["target"] for entry in validated}
+        new_by_target = {entry["target"]: entry["source"] for entry in validated}
+        failed_targets: set[str] = set()
+        errors: list[str] = []
+        seen_unmount_targets: set[str] = set()
         for old in previous:
             old_target = old["target"]
-            if old_target not in new_targets:
-                try:
-                    self._validate_target_path(old_target, caller_uid, caller_home)
-                    self._unmount_if_bindfs(old_target)
-                except MountError:
-                    pass
+            if new_by_target.get(old_target) == old["source"]:
+                continue
+            if old_target in seen_unmount_targets:
+                continue
+            seen_unmount_targets.add(old_target)
+            try:
+                self._validate_target_path(old_target, caller_uid, caller_home)
+                self._require_unmount_if_bindfs(old_target)
+            except MountError as e:
+                failed_targets.add(old_target)
+                errors.append(str(e))
 
+        if failed_targets:
+            # Keep failed old entries authorized for retry and preserve unchanged
+            # entries, while dropping entries whose mounts were already torn down.
+            remaining_previous = [
+                old
+                for old in previous
+                if old["target"] in failed_targets
+                or new_by_target.get(old["target"]) == old["source"]
+            ]
+            if remaining_previous != previous:
+                self._save_entries(caller_uid, remaining_previous)
+            raise MountError("; ".join(errors))
+
+        self._save_entries(caller_uid, validated)
         return {"returncode": 0, "stdout": "", "stderr": ""}
 
     def bind_mount(
@@ -633,12 +751,8 @@ class MountManager:
                 if resolved_target != target_str:
                     # Target was moved concurrently during mount; undo the displaced mount.
                     try:
-                        self.runner(
-                            ["umount", "-l", resolved_target],
-                            capture_output=True,
-                            text=True,
-                        )
-                    except OSError:
+                        self._unmount_if_bindfs(resolved_target)
+                    except MountError:
                         pass
                     raise MountError("Target directory changed concurrently during mount")
 
@@ -758,6 +872,21 @@ class MountService(dbus.service.Object):
     def Unmount(self, target, sender=None):
         caller_uid = self._caller_uid(sender)
         return self.manager.unmount(caller_uid, str(target))
+
+    @dbus.service.method("id.waydro.Mount", in_signature="", out_signature="s")
+    def GetVersion(self):
+        env_version = os.environ.get("WAYDROID_HELPER_VERSION", "").strip()
+        if env_version and not env_version.startswith("@"):
+            return env_version
+        try:
+            from waydroid_helper.build_features import VERSION
+
+            version = str(VERSION).strip()
+            if version and not version.startswith("@"):
+                return version
+        except Exception:
+            pass
+        return ""
 
     @dbus.service.method("id.waydro.Mount", in_signature="", out_signature="s")
     def GetCurrentUser(self):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from gettext import gettext as _
 from typing import TYPE_CHECKING, Any, final
 
@@ -13,16 +12,15 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GObject, Gtk
 
-from waydroid_helper.compat_widget import MessageDialog, NavigationView, Spinner
+from waydroid_helper.compat_widget import NavigationView, Spinner
 from waydroid_helper.extensions.manager import ExtensionManager
 from waydroid_helper.extensions.models import ExtensionManagerState, Release
 from waydroid_helper.extensions.ui.browse_view import BrowseView
+from waydroid_helper.extensions.ui.confirmation import confirm_and_uninstall
 from waydroid_helper.extensions.ui.detail_page import ExtensionDetailPage
 from waydroid_helper.extensions.ui.installed_view import InstalledView
 from waydroid_helper.extensions.ui.styles import ensure_extension_styles
-from waydroid_helper.util import Task, logger
-from waydroid_helper.host_integration import show_host_install_dialog
-from waydroid_helper.util.host import MissingHostComponents
+from waydroid_helper.util import Task
 
 if TYPE_CHECKING:
     from waydroid_helper.waydroid import Waydroid
@@ -209,57 +207,9 @@ class ExtensionsPage(Gtk.Box):
         page.prompt_install(release.id)
 
     def _on_quick_uninstall(self, extension_id: str) -> None:
-        self._task.create_task(self._confirm_and_uninstall(extension_id))
-
-    async def _confirm_and_uninstall(self, extension_id: str) -> None:
-        if self.extension_manager.is_busy():
-            return
-        inst = self.extension_manager.get_installed(extension_id)
-        if inst is None:
-            return
-        ext = self.extension_manager.get_extension(extension_id)
-        display_name = ext.name if ext else inst.package_name
-
-        dialog = MessageDialog(
-            heading=_("Uninstall {0}").format(display_name),
-            body=_("Do you want to uninstall {0} ({1})?").format(
-                display_name, inst.version
-            ),
-            parent=self.get_root(),
+        self._task.create_task(
+            confirm_and_uninstall(self.get_root(), self.extension_manager, extension_id)
         )
-        dialog.add_response(Gtk.ResponseType.CANCEL, _("Cancel"))
-        dialog.add_response(Gtk.ResponseType.OK, _("Uninstall"))
-        dialog.set_response_appearance(Gtk.ResponseType.OK, "destructive-action")
-        dialog.set_default_response(Gtk.ResponseType.CANCEL)
-
-        future: asyncio.Future[bool] = asyncio.Future()
-
-        def on_response(_dlg: MessageDialog, response: Gtk.ResponseType | str) -> None:
-            accepted = (
-                response == Gtk.ResponseType.OK
-                or response == Gtk.ResponseType.OK.value_nick
-            )
-            if not future.done():
-                future.set_result(accepted)
-
-        dialog.connect("response", on_response)  # pyright: ignore[reportUnknownMemberType]
-        dialog.present()
-        if not await future:
-            return
-
-        try:
-            await self.extension_manager.uninstall_extension(extension_id)
-        except MissingHostComponents:
-            show_host_install_dialog(self.get_root())
-        except Exception as exc:
-            logger.error(f"Uninstall failed for {extension_id}: {exc}")
-            err = MessageDialog(
-                heading=_("Uninstallation Failed"),
-                body=str(exc),
-                parent=self.get_root(),
-            )
-            err.add_response(Gtk.ResponseType.OK, _("OK"))
-            err.present()
 
     async def refresh(self) -> None:
         await self.extension_manager.refresh_catalog()

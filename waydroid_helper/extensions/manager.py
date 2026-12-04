@@ -24,6 +24,7 @@ from waydroid_helper.extensions.hooks import (
     ExecutionPlan,
     build_install_execution_plan,
     build_uninstall_execution_plan,
+    install_seccomp_changes,
     resolve_installed_apk_data_paths,
 )
 from waydroid_helper.extensions.models import (
@@ -337,6 +338,32 @@ class ExtensionManager(GObject.Object):
             raise KeyError(f"Extension {extension_id} is not installed")
         return plan_uninstall(self.catalog.get_extension(extension_id), inst)
 
+    def seccomp_release_candidates(self, plan: OperationPlan) -> tuple[str, ...]:
+        """Return syscalls whose last installed requester leaves in this operation."""
+        replaced_ids = {conflict.extension_id for conflict in plan.conflicts_to_remove}
+        replaced_ids.add(plan.extension.id)
+        outgoing: set[str] = set()
+        remaining: set[str] = set()
+
+        # Installed records describe the hooks actually applied, even when a release
+        # has disappeared from the catalog. A replacement also keeps any allowance
+        # requested by its target release throughout the transaction.
+        for package in self.installed.values():
+            if package.extension_id in replaced_ids:
+                outgoing.update(package.hooks.seccomp_allow)
+            else:
+                remaining.update(package.hooks.seccomp_allow)
+        if plan.target_release is not None:
+            remaining.update(plan.target_release.hooks.seccomp_allow)
+        return tuple(sorted(outgoing - remaining))
+
+    def _confirmed_seccomp_restore(
+        self, plan: OperationPlan, approved: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        # Recheck the user's selection under the operation lock. Another operation
+        # may have changed the installed requesters since the dialog was opened.
+        return tuple(name for name in self.seccomp_release_candidates(plan) if name in approved)
+
     # --- Internal execution helpers ---
 
     def _emit_progress(
@@ -518,6 +545,7 @@ class ExtensionManager(GObject.Object):
         release_id: str,
         *,
         remove_conflicts: bool = True,
+        restore_seccomp: tuple[str, ...] = (),
     ) -> OperationPlan:
         async with self._lock:
             plan = self.plan_install(extension_id, release_id)
@@ -528,7 +556,15 @@ class ExtensionManager(GObject.Object):
                 names = ", ".join(c.display_name for c in plan.conflicts_to_remove)
                 raise RuntimeError(_("Conflicting extensions installed: {0}").format(names))
 
-            await check_host_components()
+            conflicting_pkgs = [
+                self.installed[c.extension_id]
+                for c in plan.conflicts_to_remove
+                if c.extension_id in self.installed
+            ]
+            seccomp_changes = install_seccomp_changes(
+                extension_id, release, plan.existing_installed, conflicting_pkgs
+            )
+            await check_host_components(seccomp_choice=bool(seccomp_changes))
             self._active_op = (extension_id, release.id, plan.kind.value)
             self._operation_logs[extension_id] = []
             self.emit("operation-started", extension_id, release.id, plan.kind.value)
@@ -606,11 +642,6 @@ class ExtensionManager(GObject.Object):
                     installed_files = [str(f) for f in (manifest_data.get("files") or [])]
 
                 # Stage 3: Privilege-separated batched transaction (55% -> 98%).
-                conflicting_pkgs = [
-                    self.installed[c.extension_id]
-                    for c in plan.conflicts_to_remove
-                    if c.extension_id in self.installed
-                ]
                 exec_plan = build_install_execution_plan(
                     operation_kind=plan.kind,
                     target_release=release,
@@ -619,6 +650,7 @@ class ExtensionManager(GObject.Object):
                     existing_installed=plan.existing_installed,
                     conflicting_installed=conflicting_pkgs,
                     extension_id=extension_id,
+                    restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp),
                 )
                 legacy_dir_name = (
                     plan.existing_installed.legacy_dir_name
@@ -665,14 +697,18 @@ class ExtensionManager(GObject.Object):
             finally:
                 self._active_op = None
 
-    async def uninstall_extension(self, extension_id: str) -> OperationPlan:
+    async def uninstall_extension(
+        self, extension_id: str, *, restore_seccomp: tuple[str, ...] = ()
+    ) -> OperationPlan:
         async with self._lock:
             plan = self.plan_uninstall(extension_id)
             assert plan.existing_installed is not None
             inst = plan.existing_installed
-            exec_plan = build_uninstall_execution_plan(inst)
+            exec_plan = build_uninstall_execution_plan(
+                inst, restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp)
+            )
             if exec_plan.pre_runtime_steps or exec_plan.host_steps or exec_plan.post_runtime_steps:
-                await check_host_components()
+                await check_host_components(seccomp_choice=bool(inst.hooks.seccomp_allow))
 
             self._active_op = (extension_id, inst.release_id, OperationKind.UNINSTALL.value)
             self._operation_logs[extension_id] = []
