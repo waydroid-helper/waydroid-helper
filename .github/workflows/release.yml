@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -79,6 +81,8 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
       - name: Build the Flatpak and host archive
         run: flatpak/build.sh --disable-rofiles-fuse
       - name: Store the Flatpak bundle
@@ -96,6 +100,35 @@ jobs:
           include-hidden-files: true
           path: .build/flatpak/dist/waydroid-helper-host.tar.gz
           if-no-files-found: error
+
+  obs-flatpak:
+    name: Publish Flatpak bundles to OBS
+    needs: build-flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: waydroid-helper-flatpak-obs
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flatpak-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/bundles
+      - name: Install the OBS client
+        run: pipx install 'osc==1.28.0'
+      - name: Publish and verify the public downloads
+        env:
+          OBS_USER: ${{ secrets.OBS_USER }}
+          OBS_PASS: ${{ secrets.OBS_PASS }}
+          OBS_PROJECT: ${{ secrets.OBS_PROJECT }}
+          OBS_PACKAGE: ${{ secrets.OBS_PACKAGE }}
+          RELEASE_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+        run: packaging/obs/publish-flatpak.sh "$RUNNER_TEMP/bundles"
 
   github-release:
     name: GitHub Release
