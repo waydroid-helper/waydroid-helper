@@ -64,9 +64,42 @@ jobs:
           name: ${{ matrix.artifact-name }}
           path: AppDir/dist/
 
+  build-flatpak:
+    name: Build Flatpak (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Flatpak and host archive
+        run: flatpak/build.sh --disable-rofiles-fuse
+      - name: Store the Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-${{ matrix.arch }}
+          include-hidden-files: true
+          path: .build/flatpak/dist/*.flatpak
+          if-no-files-found: error
+      - name: Store the architecture-independent host archive
+        if: matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-host
+          include-hidden-files: true
+          path: .build/flatpak/dist/waydroid-helper-host.tar.gz
+          if-no-files-found: error
+
   github-release:
     name: GitHub Release
-    needs: [build-linux]
+    needs: [build-linux, build-flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,13 +114,8 @@ jobs:
         with:
           path: AppDir/dist/
 
-      - name: Create GitHub Release
+      - name: Publish release packages
         run: |
-          gh release create "$RELEASE_TAG" \
+          gh release create "$RELEASE_TAG" AppDir/dist/*/* \
             --repo "${{ github.repository }}" \
-            --notes ""
-
-      - name: Upload dists to GitHub Release
-        run: |
-          gh release upload "$RELEASE_TAG" AppDir/dist/**/* \
-            --repo "${{ github.repository }}"
+            --verify-tag --title "$RELEASE_TAG" --generate-notes

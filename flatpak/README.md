@@ -5,6 +5,17 @@ and extension builder run in the GNOME 51 sandbox. Waydroid itself must be
 installed and initialized on the host. Install the matching host integration
 for privileged CLI operations and shared folders.
 
+## Install a release
+
+Download the bundle for your host architecture from [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases).
+With Flathub configured for the GNOME runtime, install it from your download directory:
+
+```sh
+flatpak install --user "./com.jaoushingan.WaydroidHelper-$(flatpak --default-arch).flatpak"
+```
+
+The matching `waydroid-helper-host.tar.gz` is attached to the same release.
+
 ## Build and install
 
 From the source checkout, on the architecture you intend to run:

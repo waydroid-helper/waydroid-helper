@@ -1,5 +1,5 @@
 Name:           waydroid-helper
-Version:        0.3.0
+Version:        0.3.1
 Release:        0.%(date +%%Y%%m%%d.%%H)%{?dist}
 Summary:        A GUI application for Waydroid configuration and extension installation
 
@@ -183,6 +183,9 @@ install -Dm644 subprojects/libmanette/COPYING %{buildroot}%{_datadir}/licenses/%
 %{_prefix}/lib/systemd/user/waydroid-monitor.service
 
 %changelog
+* Sat Dec 05 2026 Rikka <ayasa0520@gmail.com> - 0.3.1-1
+- Add Flatpak distribution and update shared folder and extension management.
+
 * Thu Dec 03 2026 Rikka <ayasa0520@gmail.com> - 0.3.0-1
 - Add the embedded Waydroid window and gamepad mapping, and update AppImage packaging.
 
