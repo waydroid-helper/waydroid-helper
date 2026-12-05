@@ -24,28 +24,91 @@ Waydroid Helper is a graphical user interface application written in Python usin
 
 ## Installation
 
-[Install from Open Build Service](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)
+Install and initialize Waydroid on the host before using Waydroid Helper.
 
-Available for openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian and Arch Linux.
+### 1. Package Manager (Open Build Service)
 
-### Installing from Releases
-1. Go to the [releases](https://github.com/waydroid-helper/waydroid-helper/releases) page
-2. Download the appropriate package for your distribution
-3. Install the package
+Native packages are available for **openSUSE Tumbleweed, Fedora, Mageia, Debian, Ubuntu, Raspbian, and Arch Linux**, and include all required host components automatically.
 
-### Flatpak
+1. Open the [Open Build Service download page](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper).
+2. Select your distribution.
+3. Follow the instructions on the page to add the repository and run the corresponding commands for your package manager to install `waydroid-helper`.
 
-Install and initialize Waydroid on the host before launching the Helper Flatpak. Extension installation and shared folders also use host components. See the [Flatpak build and installation guide](flatpak/README.md).
+### 2. Flatpak
 
-### Experimental Casilda window
+The Flatpak bundle runs in the GNOME 51 sandbox and includes the embedded Casilda window and gamepad support out of the box.
 
-Choose **Try embedded window** in the instance's **Key Mapper** group to use Android and its key mappings in the same window. You can also run `waydroid-helper --emulator`. If the default session is already running, the window asks before restarting it. Closing the window stops the session it started.
+#### Install the Flatpak bundle
 
-The embedded window uses a pinned revision of [Waydroid Helper’s Casilda fork](https://github.com/waydroid-helper/casilda), based on [upstream Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0.
+1. Download `com.jaoushingan.WaydroidHelper-<arch>.flatpak` (`x86_64` or `aarch64`) from [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases).
+2. Configure Flathub (for the GNOME runtime) and install the bundle from your download directory:
 
-Meson enables the embedded window when it can build Casilda with Meson 1.8+, GTK 4.24+, wlroots 0.20 and GObject Introspection. Gamepad input in that window uses [Waydroid Helper’s libmanette fork](https://github.com/waydroid-helper/libmanette), based on [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13. It is enabled when libevdev, libgudev and hidapi-hidraw are also available. The interface shows the features included in the installed package.
+   ```sh
+   flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+   flatpak install --user "./com.jaoushingan.WaydroidHelper-$(flatpak --default-arch).flatpak"
+   ```
 
-Both Meson options, `embedded_window` and `gamepad`, default to `auto`. Use `enabled` to require a feature or `disabled` to omit it.
+3. Launch Waydroid Helper from your application menu or with:
+
+   ```sh
+   flatpak run com.jaoushingan.WaydroidHelper
+   ```
+
+#### Install the host package (`waydroid-helper-host.tar.gz`)
+
+Privileged CLI operations (such as installing or removing extensions) and shared folders require host components (`waydroid-cli`, polkit policy, D-Bus mount service, and systemd user monitor).
+
+> **Note**: If a matching native `waydroid-helper` package is already installed via your distribution's package manager, it already provides these files—do not extract the host archive over package-managed paths.
+
+On a writable systemd host with Waydroid, polkit, Python 3, `dbus-python`, PyGObject, `bindfs`, and `e2fsprogs` installed:
+
+1. Download `waydroid-helper-host.tar.gz` from the same [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases) page, **or** extract the bundled copy from the installed Flatpak:
+
+   ```sh
+   flatpak run --command=cat com.jaoushingan.WaydroidHelper \
+       /app/share/waydroid-helper/waydroid-helper-host.tar.gz > waydroid-helper-host.tar.gz
+   ```
+
+2. Extract the archive to `/` and enable the host services (you can inspect its contents first with `tar -tzf waydroid-helper-host.tar.gz`):
+
+   ```sh
+   sudo tar -xzf waydroid-helper-host.tar.gz -C /
+   sudo systemctl daemon-reload
+   sudo systemctl try-restart waydroid-mount.service
+   systemctl --user daemon-reload
+   systemctl --user enable waydroid-monitor.service
+   systemctl --user restart waydroid-monitor.service
+   ```
+
+For building the Flatpak from source and details on sandbox permissions, see the [Flatpak build and installation guide](flatpak/README.md).
+
+### 3. AppImage
+
+1. Download the `.AppImage` file for your architecture (`x86_64` or `aarch64`) from [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases).
+2. Make it executable and run it (replace the filename with the file you downloaded):
+
+   ```sh
+   chmod +x ./waydroid-helper.AppImage
+   ./waydroid-helper.AppImage
+   ```
+
+> **Note**: To use shared folders with the AppImage, you need to manually set up the D-Bus and systemd service files on the host. See [Shared Folders not working](#shared-folders-not-working).
+
+### 4. Manual Build and Installation
+
+Install the required system and build dependencies (GTK 4, libadwaita, VTE for GTK 4, PyGObject, Meson, Ninja, gettext, adb, fakeroot, and `bindfs` for shared folders), then build and install with Meson:
+
+```sh
+git clone https://github.com/waydroid-helper/waydroid-helper.git
+cd waydroid-helper
+python3 -m venv .venv
+source .venv/bin/activate
+pip install meson -r requirements.txt
+meson setup --prefix /usr build
+sudo ninja -C build install
+```
+
+Both Meson options, `embedded_window` and `gamepad`, default to `auto`. Pass `-Dembedded_window=enabled` or `-Dgamepad=enabled` to require a feature, or `disabled` to omit it (see [Experimental Casilda Window](#experimental-casilda-window)).
 
 To rebuild an existing installation:
 
@@ -55,19 +118,13 @@ meson compile -C build
 sudo meson install -C build --no-rebuild
 ```
 
-### Manual Build and Installation
+## Experimental Casilda Window
 
-For manual installation, you'll need to install the dependencies and build the project using Meson.
+Choose **Try embedded window** in the instance's **Key Mapper** group to use Android and its key mappings in the same window. You can also run `waydroid-helper --emulator`. If the default session is already running, the window asks before restarting it. Closing the window stops the session it started.
 
-```bash
-git clone https://github.com/waydroid-helper/waydroid-helper.git
-cd waydroid-helper
-python3 -m venv .venv
-source .venv/bin/activate
-pip install meson -r requirements.txt
-meson setup --prefix /usr build
-sudo ninja -C build install
-```
+The embedded window uses a pinned revision of [Waydroid Helper’s Casilda fork](https://github.com/waydroid-helper/casilda), based on [upstream Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0.
+
+Meson enables the embedded window when it can build Casilda with Meson 1.8+, GTK 4.24+, wlroots 0.20 and GObject Introspection. Gamepad input in that window uses [Waydroid Helper’s libmanette fork](https://github.com/waydroid-helper/libmanette), based on [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13. It is enabled when libevdev, libgudev and hidapi-hidraw are also available. The Flatpak bundle includes both features out of the box, and the interface shows the features included in the installed package.
 
 ## Screenshots
 
@@ -100,7 +157,7 @@ Select **Allow** in Waydroid, then run `adb devices`. The instance should now sh
 
 ### Shared Folders not working
 Enable systemd service
-```
+```sh
 systemctl --user enable waydroid-monitor.service --now
 sudo systemctl enable waydroid-mount.service --now
 ```
@@ -153,7 +210,7 @@ These modules rely on SuperCall, a kernel-side IOCTL interface installed through
 
 Remove the reboot rule from the Waydroid seccomp configuration and then apply the change:
 
-```
+```sh
 sudo sed -i '/reboot/d' /usr/lib/waydroid/data/configs/waydroid.seccomp
 sudo waydroid upgrade -o
 ```

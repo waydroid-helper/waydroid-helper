@@ -13,7 +13,8 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
   - 支持复杂的游戏场景（FPS、MOBA）
   - 查看[按键映射指南](docs/KEY_MAPPING_zh.md)获取详细说明
 - 为 Waydroid 安装扩展
-  - [Magisk](https://github.com/HuskyDG/magisk-files/)
+  - [Magisk](https://github.com/topjohnwu/Magisk)
+  - ~~[Magisk](https://github.com/HuskyDG/magisk-files/)~~
   - [libhoudini](https://github.com/supremegamers/vendor_intel_proprietary_houdini)
   - [libndk](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt)
   - [OpenGapps](https://sourceforge.net/projects/opengapps/)
@@ -23,28 +24,91 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
 
 ## 安装
 
-[从 Open Build Service 安装](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)
+在使用 Waydroid Helper 之前，请先在宿主机上安装并初始化 Waydroid。
 
-支持 openSUSE Tumbleweed、Fedora、Mageia、Debian、Ubuntu、Raspbian 和 Arch Linux。
+### 1. 通过包管理器安装（Open Build Service）
 
-### 从发布版本安装
-1. 前往[发布页面](https://github.com/waydroid-helper/waydroid-helper/releases)
-2. 下载适合您发行版的软件包
-3. 安装软件包
+原生软件包支持 **openSUSE Tumbleweed、Fedora、Mageia、Debian、Ubuntu、Raspbian 和 Arch Linux**，并会自动包含所需的宿主组件。
 
-### Flatpak
+1. 打开 [Open Build Service 下载页面](https://software.opensuse.org/download.html?project=home%3ACuteNeko%3Awaydroid-helper&package=waydroid-helper)。
+2. 在页面中找到并选择你使用的 Linux 发行版。
+3. 按照页面提示添加软件源，并执行对应包管理器的命令安装 `waydroid-helper`。
 
-使用 Flatpak 版 Helper 前，先在宿主机上安装并初始化 Waydroid。安装扩展和使用共享文件夹还需要宿主组件。参见 [Flatpak 构建与安装指南](flatpak/README.md)。
+### 2. Flatpak
 
-### Casilda 内嵌窗口（测试版）
+Flatpak 版运行在 GNOME 51 沙盒环境中，默认内置 Casilda 内嵌窗口和手柄支持。
 
-在实例详情的「按键映射器」中点击「试用内嵌窗口」，即可在同一个窗口中使用 Android 和按键映射。也可以运行 `waydroid-helper --emulator`。如果默认会话正在运行，窗口会先询问是否重启该会话。关闭内嵌窗口会停止它启动的会话。
+#### 安装 Flatpak 包
 
-内嵌窗口使用 [Waydroid Helper 维护的 Casilda 分支](https://github.com/waydroid-helper/casilda)，基于 [GNOME GitLab 上的上游 Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0，构建时固定到具体提交。
+1. 前往 [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases) 下载对应架构（`x86_64` 或 `aarch64`）的 `com.jaoushingan.WaydroidHelper-<arch>.flatpak`。
+2. 添加 Flathub 源（用于获取 GNOME 运行时），并在下载目录中执行以下命令安装：
 
-构建环境具备 Meson 1.8+、GTK 4.24+、wlroots 0.20 和 GObject Introspection 时，默认启用内嵌窗口。窗口内的手柄输入使用 [Waydroid Helper 维护的 libmanette](https://github.com/waydroid-helper/libmanette)，基于 [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13。同时具备 libevdev、libgudev 和 hidapi-hidraw 时，默认启用手柄。界面只显示当前安装包提供的入口。
+   ```sh
+   flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+   flatpak install --user "./com.jaoushingan.WaydroidHelper-$(flatpak --default-arch).flatpak"
+   ```
 
-Meson 选项 `embedded_window` 和 `gamepad` 默认为 `auto`，设为 `enabled` 可要求构建对应功能，设为 `disabled` 可关闭。
+3. 通过应用启动器或以下命令运行：
+
+   ```sh
+   flatpak run com.jaoushingan.WaydroidHelper
+   ```
+
+#### 安装宿主包（`waydroid-helper-host.tar.gz`）
+
+安装/卸载扩展、执行需要提权的 CLI 操作以及使用共享文件夹，需要安装宿主组件（包含 `waydroid-cli`、polkit 策略、D-Bus 挂载服务和 systemd 用户监控服务）。
+
+> **注意**：如果宿主机已通过发行版包管理器安装了对应版本的原生 `waydroid-helper` 软件包，则已具备这些宿主组件，请勿使用宿主包覆盖包管理器管理的文件。
+
+在已安装 Waydroid、polkit、Python 3、`dbus-python`、PyGObject、`bindfs` 和 `e2fsprogs` 的可写 systemd 宿主机上：
+
+1. 从同一 [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases) 页面下载 `waydroid-helper-host.tar.gz`，**或者**直接从已安装的 Flatpak 中提取内置副本：
+
+   ```sh
+   flatpak run --command=cat com.jaoushingan.WaydroidHelper \
+       /app/share/waydroid-helper/waydroid-helper-host.tar.gz > waydroid-helper-host.tar.gz
+   ```
+
+2. 将宿主包解压到根目录 `/` 并启用宿主服务（解压前可先运行 `tar -tzf waydroid-helper-host.tar.gz` 检查文件列表）：
+
+   ```sh
+   sudo tar -xzf waydroid-helper-host.tar.gz -C /
+   sudo systemctl daemon-reload
+   sudo systemctl try-restart waydroid-mount.service
+   systemctl --user daemon-reload
+   systemctl --user enable waydroid-monitor.service
+   systemctl --user restart waydroid-monitor.service
+   ```
+
+如需从源码构建 Flatpak 或了解沙盒权限详情，请参阅 [Flatpak 构建与安装指南](flatpak/README.md)。
+
+### 3. AppImage
+
+1. 前往 [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases) 下载对应架构（`x86_64` 或 `aarch64`）的 `.AppImage` 文件。
+2. 赋予可执行权限并运行（请将文件名替换为实际下载的文件名）：
+
+   ```sh
+   chmod +x ./waydroid-helper.AppImage
+   ./waydroid-helper.AppImage
+   ```
+
+> **注意**：AppImage 用户如需使用共享文件夹，还需手动在宿主机配置 D-Bus 与 systemd 服务文件，详见[共享文件夹不工作](#共享文件夹不工作)。
+
+### 4. 手动构建和安装
+
+请先安装所需的系统和构建依赖（GTK 4、libadwaita、VTE for GTK 4、PyGObject、Meson、Ninja、gettext、adb、fakeroot，使用共享文件夹还需 `bindfs`），然后使用 Meson 构建并安装：
+
+```sh
+git clone https://github.com/waydroid-helper/waydroid-helper.git
+cd waydroid-helper
+python3 -m venv .venv
+source .venv/bin/activate
+pip install meson -r requirements.txt
+meson setup --prefix /usr build
+sudo ninja -C build install
+```
+
+Meson 选项 `embedded_window` 和 `gamepad` 默认为 `auto`，传入 `-Dembedded_window=enabled` 或 `-Dgamepad=enabled` 可强制启用对应功能，设为 `disabled` 可关闭（详见 [Casilda 内嵌窗口（测试版）](#casilda-内嵌窗口测试版)）。
 
 重新构建已有的安装：
 
@@ -54,19 +118,13 @@ meson compile -C build
 sudo meson install -C build --no-rebuild
 ```
 
-### 手动构建和安装
+## Casilda 内嵌窗口（测试版）
 
-对于手动安装，您需要安装依赖项并使用 Meson 构建项目。
+在实例详情的「按键映射器」中点击「试用内嵌窗口」，即可在同一个窗口中使用 Android 和按键映射。也可以运行 `waydroid-helper --emulator`。如果默认会话正在运行，窗口会先询问是否重启该会话。关闭内嵌窗口会停止它启动的会话。
 
-```bash
-git clone https://github.com/waydroid-helper/waydroid-helper.git
-cd waydroid-helper
-python3 -m venv .venv
-source .venv/bin/activate
-pip install meson -r requirements.txt
-meson setup --prefix /usr build
-sudo ninja -C build install
-```
+内嵌窗口使用 [Waydroid Helper 维护的 Casilda 分支](https://github.com/waydroid-helper/casilda)，基于 [GNOME GitLab 上的上游 Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0，构建时固定到具体提交。
+
+构建环境具备 Meson 1.8+、GTK 4.24+、wlroots 0.20 和 GObject Introspection 时，默认启用内嵌窗口。窗口内的手柄输入使用 [Waydroid Helper 维护的 libmanette](https://github.com/waydroid-helper/libmanette)，基于 [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13。同时具备 libevdev、libgudev 和 hidapi-hidraw 时，默认启用手柄。Flatpak 版默认内置这两项功能，界面只会显示当前安装包提供的入口。
 
 ## 截图
 
@@ -99,7 +157,7 @@ adb connect 192.168.240.112:5555
 
 ### 共享文件夹不工作
 启用 systemd 服务
-```
+```sh
 systemctl --user enable waydroid-monitor.service --now
 sudo systemctl enable waydroid-mount.service --now
 ```
@@ -138,12 +196,24 @@ sudo waydroid shell -- cat /proc/self/mountinfo | awk '$5 == "/data/media/0/Down
 
 如果第一条 `findmnt` 显示 `private`，第二条显示 `fuse.bindfs`，而 Android 的检查没有输出，就说明共享目录已在宿主挂载，但这次挂载没有传播进 Android。
 
-### 安装 microg 或 gapps 后 waydroid 无法启动
-如果在安装 microg 或 gapps 后遇到 waydroid 无法启动的问题，请尝试以下解决方案：
+### 安装 MicroG 或 GApps 后 Waydroid 无法启动
+如果在安装 MicroG 或 GApps 后遇到 Waydroid 无法启动的问题，请尝试以下解决方案：
 
 1. **确保使用 vanilla 镜像**：确认您正在使用 vanilla 的 image 而不是 gapps 版本
-2. **完全重置数据**：如果上述方法仍然无法解决问题，请完全清除 `~/.local/share/waydroid/data` 目录，然后重新执行 `sudo waydroid init -f`. **注意**：此操作将删除所有 waydroid 数据，请确保已备份重要信息。
+2. **完全重置数据**：如果上述方法仍然无法解决问题，请完全清除 `~/.local/share/waydroid/data` 目录，然后重新执行 `sudo waydroid init -f`。**注意**：此操作将删除所有 Waydroid 数据，请确保已备份重要信息。
 
+### ZygiskNext / ReZygisk 无法工作
+
+在某些情况下，ZygiskNext 或 ReZygisk 可能无法在 Waydroid 中正常工作。
+
+这些模块依赖 SuperCall，它是通过 `reboot` 系统调用的 kprobe 钩子安装的内核侧 IOCTL 接口。Waydroid 默认的 seccomp 配置拦截了 `reboot` 系统调用，导致 SuperCall 接口无法初始化。
+
+从 Waydroid 的 seccomp 配置中移除 `reboot` 规则并应用更改：
+
+```sh
+sudo sed -i '/reboot/d' /usr/lib/waydroid/data/configs/waydroid.seccomp
+sudo waydroid upgrade -o
+```
 
 ## 致谢
 
