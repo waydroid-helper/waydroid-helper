@@ -7,15 +7,14 @@ for privileged CLI operations and shared folders.
 
 ## Install a release
 
-Download the bundle for your host architecture from the [OBS download directory](https://download.opensuse.org/repositories/home:/CuteNeko:/waydroid-helper/openSUSE_Tumbleweed/).
-The bundles work on distributions with Flatpak support.
+Download the bundle for your host architecture from [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases).
 With Flathub configured for the GNOME runtime, install it from your download directory:
 
 ```sh
 flatpak install --user "./com.jaoushingan.WaydroidHelper-$(flatpak --default-arch).flatpak"
 ```
 
-The matching `waydroid-helper-host.tar.gz` is in the same directory. [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases) also carries the versioned releases.
+The matching `waydroid-helper-host.tar.gz` is attached to the same release.
 
 ## Build and install
 

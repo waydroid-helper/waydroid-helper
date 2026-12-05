@@ -101,13 +101,6 @@ jobs:
           path: .build/flatpak/dist/waydroid-helper-host.tar.gz
           if-no-files-found: error
 
-  obs-flatpak:
-    needs: github-release
-    uses: ./.github/workflows/obs-flatpak.yml
-    with:
-      tag: ${{ github.event.inputs.tag_name || github.ref_name }}
-    secrets: inherit
-
   github-release:
     name: GitHub Release
     needs: [build-linux, build-flatpak]
