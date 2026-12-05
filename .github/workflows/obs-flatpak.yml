@@ -1,0 +1,47 @@
+name: Publish a Flatpak release to OBS
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-flatpak-releases
+  queue: max
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the release bundles and host archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/bundles" \
+            --pattern '*.flatpak' --pattern 'waydroid-helper-host.tar.gz'
+      - name: Install the OBS client
+        run: pipx install 'osc==1.28.0'
+      - name: Publish and verify the public downloads
+        env:
+          OBS_USER: ${{ secrets.OBS_USER }}
+          OBS_PASS: ${{ secrets.OBS_PASS }}
+          OBS_PROJECT: ${{ secrets.OBS_PROJECT }}
+          OBS_PACKAGE: ${{ secrets.OBS_PACKAGE }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: packaging/obs/publish-flatpak.sh "$RUNNER_TEMP/bundles"

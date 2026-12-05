@@ -42,6 +42,7 @@ cat > simpleimage <<RECIPE
 Name: $package
 Version: $version
 BuildRequires: bash coreutils
+#!BuildIgnore: rpmlint-mini
 #!NoSquashfs
 #!NoTarBall
 %build

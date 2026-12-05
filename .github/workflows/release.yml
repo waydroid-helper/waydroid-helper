@@ -102,33 +102,11 @@ jobs:
           if-no-files-found: error
 
   obs-flatpak:
-    name: Publish Flatpak bundles to OBS
-    needs: build-flatpak
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    concurrency:
-      group: waydroid-helper-flatpak-obs
-      queue: max
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag_name || github.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: flatpak-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/bundles
-      - name: Install the OBS client
-        run: pipx install 'osc==1.28.0'
-      - name: Publish and verify the public downloads
-        env:
-          OBS_USER: ${{ secrets.OBS_USER }}
-          OBS_PASS: ${{ secrets.OBS_PASS }}
-          OBS_PROJECT: ${{ secrets.OBS_PROJECT }}
-          OBS_PACKAGE: ${{ secrets.OBS_PACKAGE }}
-          RELEASE_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
-        run: packaging/obs/publish-flatpak.sh "$RUNNER_TEMP/bundles"
+    needs: github-release
+    uses: ./.github/workflows/obs-flatpak.yml
+    with:
+      tag: ${{ github.event.inputs.tag_name || github.ref_name }}
+    secrets: inherit
 
   github-release:
     name: GitHub Release
