@@ -24,7 +24,6 @@ from waydroid_helper.extensions.hooks import (
     ExecutionPlan,
     build_install_execution_plan,
     build_uninstall_execution_plan,
-    install_seccomp_syscalls,
     resolve_installed_apk_data_paths,
 )
 from waydroid_helper.extensions.models import (
@@ -557,10 +556,7 @@ class ExtensionManager(GObject.Object):
                 for c in plan.conflicts_to_remove
                 if c.extension_id in self.installed
             ]
-            seccomp_syscalls = install_seccomp_syscalls(
-                release, plan.existing_installed, conflicting_pkgs
-            )
-            await check_host_components(seccomp_profiles=bool(seccomp_syscalls))
+            await check_host_components()
             self._active_op = (extension_id, release.id, plan.kind.value)
             self._operation_logs[extension_id] = []
             self.emit("operation-started", extension_id, release.id, plan.kind.value)
@@ -703,7 +699,7 @@ class ExtensionManager(GObject.Object):
                 inst, restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp)
             )
             if exec_plan.pre_runtime_steps or exec_plan.host_steps or exec_plan.post_runtime_steps:
-                await check_host_components(seccomp_profiles=bool(inst.hooks.seccomp_allow))
+                await check_host_components()
 
             self._active_op = (extension_id, inst.release_id, OperationKind.UNINSTALL.value)
             self._operation_logs[extension_id] = []

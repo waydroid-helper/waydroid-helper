@@ -9,9 +9,6 @@ if [ "${1:-}" = "--version" ]; then
     echo "$VERSION"
     exit 0
 fi
-if [ "${1:-}" = "--supports-seccomp-profiles" ]; then
-    exit 0
-fi
 
 resolve_user_home() {
     local target_home=""

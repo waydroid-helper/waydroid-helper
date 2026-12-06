@@ -101,7 +101,7 @@ def _probe_mount_service(required_version: str) -> bool:
         bus.close()
 
 
-async def check_host_components(*, shared_folders=False, seccomp_profiles=False):
+async def check_host_components(*, shared_folders=False):
     if not FLATPAK:
         return
     required_version = app_version()
@@ -115,13 +115,9 @@ async def check_host_components(*, shared_folders=False, seccomp_profiles=False)
             "systemctl cat waydroid-mount.service >/dev/null 2>&1"
         )
     else:
-        seccomp_probe = ""
-        if seccomp_profiles:
-            seccomp_probe = "/usr/bin/waydroid-cli --supports-seccomp-profiles >/dev/null 2>&1 && "
         probe = (
             f"grep -q 'com.jaoushingan.WaydroidHelper.cli' {policy} && "
             "test -x /usr/bin/waydroid-cli && "
-            f"{seccomp_probe}"
             'v=$(/usr/bin/waydroid-cli --version 2>/dev/null) && '
             'printf "%s\\n" "$v"'
         )
