@@ -45,7 +45,8 @@ if BUILD_APPIMAGE == 'True':
     if datadir not in xdg_dirs:
         os.environ['XDG_DATA_DIRS'] = os.pathsep.join([datadir, *xdg_dirs])
 
-    if os.path.realpath(os.environ.get('APPDIR') or '/') == prefix:
+    appdir = os.environ.get('APPDIR')
+    if appdir and os.path.realpath(appdir) == prefix:
         os.environ['WAYDROID_HELPER_APPDIR'] = prefix
     os.environ['WAYDROID_CLI_PATH'] = os.path.join(bindir, 'waydroid-cli')
 else:

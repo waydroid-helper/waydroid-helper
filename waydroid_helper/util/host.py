@@ -246,29 +246,28 @@ def display_directory() -> Path:
 
 
 def host_data_dir() -> Path:
+    # Android data and extension installation receipts describe the same
+    # host instance across packaging formats.
+    if FLATPAK or APPIMAGE_DIR:
+        return Path(
+            os.environ.get("HOST_XDG_DATA_HOME")
+            or Path(os.environ.get("HOST_HOME") or Path.home()) / ".local/share"
+        )
+
     from gi.repository import GLib
 
-    # Android data and extension installation receipts describe the same
-    # host instance across packaging formats. Flatpak preserves a relocated
-    # host XDG directory in HOST_XDG_DATA_HOME while isolating its own cache.
-    if FLATPAK:
-        return Path(os.environ.get("HOST_XDG_DATA_HOME") or Path.home() / ".local/share")
-    if APPIMAGE_DIR:
-        env = host_environment()
-        home = Path(env["HOME"]) if env.get("HOME") else Path.home()
-        return Path(env.get("XDG_DATA_HOME") or home / ".local/share")
     return Path(GLib.get_user_data_dir())
 
 
 def host_config_dir() -> Path:
+    if FLATPAK or APPIMAGE_DIR:
+        return Path(
+            os.environ.get("HOST_XDG_CONFIG_HOME")
+            or Path(os.environ.get("HOST_HOME") or Path.home()) / ".config"
+        )
+
     from gi.repository import GLib
 
-    if FLATPAK:
-        return Path(os.environ.get("HOST_XDG_CONFIG_HOME") or Path.home() / ".config")
-    if APPIMAGE_DIR:
-        env = host_environment()
-        home = Path(env["HOME"]) if env.get("HOME") else Path.home()
-        return Path(env.get("XDG_CONFIG_HOME") or home / ".config")
     return Path(GLib.get_user_config_dir())
 
 
