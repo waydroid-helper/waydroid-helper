@@ -59,6 +59,7 @@ class WorkspaceManager:
         # 初始化拖拽和调整大小状态
         self.dragging_widget = None
         self.resizing_widget = None
+        self.sub_handle_widget = None
         self.drag_start_x = 0
         self.drag_start_y = 0
         self.resize_start_x = 0
@@ -70,6 +71,7 @@ class WorkspaceManager:
         self.interaction_start_x = 0
         self.interaction_start_y = 0
         self.pending_resize_direction = None
+        self.pending_sub_handle = None
         self.event_bus.subscribe(
             EventType.CREATE_WIDGET,
             self._on_create_widget_requested,
@@ -122,6 +124,8 @@ class WorkspaceManager:
             self.handle_widget_drag(x, y)
         elif self.resizing_widget:
             self.handle_widget_resize(x, y)
+        elif self.sub_handle_widget:
+            self.handle_sub_handle_motion(x, y)
         elif self.selected_widget:
             # 检查是否应该开始拖拽或调整大小
             dx = abs(x - self.interaction_start_x)
@@ -131,6 +135,14 @@ class WorkspaceManager:
             if dx > 5 or dy > 5:  # 5像素的拖拽阈值
                 if self.pending_resize_direction:
                     self.start_widget_resize(self.selected_widget, self.interaction_start_x, self.interaction_start_y, self.pending_resize_direction)
+                elif self.pending_sub_handle:
+                    self.start_sub_handle_drag(
+                        self.selected_widget,
+                        self.interaction_start_x,
+                        self.interaction_start_y,
+                        self.pending_sub_handle,
+                    )
+                    self.handle_sub_handle_motion(x, y)
                 else:
                     self.start_widget_drag(self.selected_widget, self.interaction_start_x, self.interaction_start_y)
                     self.handle_widget_drag(x, y)
@@ -139,24 +151,37 @@ class WorkspaceManager:
 
     def _update_cursor(self, x, y):
         # The editor uses the desktop arrow for ordinary hover and movement.
-        # Only painted handles advertise resizing. Once a resize begins, keep
-        # its axis even if the pointer moves past the edge of the control.
+        # Only painted handles advertise resizing or internal anchor dragging.
+        # Once a gesture begins, keep its cursor until release.
+        if self.sub_handle_widget is not None:
+            self._set_cursor_name("grabbing")
+            return
+
         direction = self.resize_direction
+        cursor_name = self._RESIZE_CURSORS.get(direction)
         if direction is None and self.dragging_widget is None:
             widget = self.get_widget_at_position(x, y)
-            if (
-                capabilities.is_selected(widget)
-                and isinstance(widget, capabilities.ResizableWidget)
-                and widget.supports_resizing()
-            ):
+            if capabilities.is_selected(widget):
                 local_x, local_y = self.global_to_local_coords(widget, x, y)
-                direction = ResizeGeometryCalculator.handle_at(
-                    local_x, local_y, widget.get_allocated_width(), widget.get_allocated_height()
-                )
-        self._set_resize_cursor(direction)
+                if (
+                    isinstance(widget, capabilities.ResizableWidget)
+                    and widget.supports_resizing()
+                ):
+                    width = widget.get_allocated_width()
+                    height = widget.get_allocated_height()
+                    anchor_getter = getattr(widget, "get_resize_handle_anchor", None)
+                    anchor = anchor_getter(width, height) if anchor_getter is not None else None
+                    direction = ResizeGeometryCalculator.handle_at(
+                        local_x, local_y, width, height, anchor=anchor
+                    )
+                    cursor_name = self._RESIZE_CURSORS.get(direction)
+                if cursor_name is None and capabilities.hit_test_sub_handle(
+                    widget, local_x, local_y
+                ):
+                    cursor_name = "grab"
+        self._set_cursor_name(cursor_name)
 
-    def _set_resize_cursor(self, direction):
-        name = self._RESIZE_CURSORS.get(direction)
+    def _set_cursor_name(self, name):
         if name != self._cursor_name:
             self.fixed.set_cursor_from_name(name)
             self._cursor_name = name
@@ -165,6 +190,8 @@ class WorkspaceManager:
         """处理编辑模式下的指针释放事件"""
         if self.resizing_widget:
             capabilities.notify_resize_release(self.resizing_widget)
+        elif self.sub_handle_widget:
+            capabilities.finish_sub_handle_drag(self.sub_handle_widget)
 
         elif self.click_to_bind and self.dragging_widget is None and self.selected_widget and x is not None:
             widget = self.selected_widget
@@ -184,6 +211,7 @@ class WorkspaceManager:
         """Use the editor's binding gesture while keeping drag and resize available."""
         
         local_x, local_y = self.global_to_local_coords(widget, x, y)
+        was_selected = capabilities.is_selected(widget)
         
         self.clear_all_selections(exclude_widget=widget)
         capabilities.set_selected(widget, True)
@@ -212,9 +240,15 @@ class WorkspaceManager:
                 capabilities.set_selected(widget, True)
 
             self.pending_resize_direction = resize_direction
+            self.pending_sub_handle = None
             return
         
         self.pending_resize_direction = None
+        self.pending_sub_handle = (
+            capabilities.hit_test_sub_handle(widget, local_x, local_y)
+            if was_selected
+            else None
+        )
         
         capabilities.notify_click(widget, local_x, local_y)
 
@@ -294,6 +328,21 @@ class WorkspaceManager:
 
         capabilities.handle_resize_motion(self.resizing_widget, x, y)
 
+    def start_sub_handle_drag(self, widget, x, y, handle_id):
+        """开始拖拽组件内部锚点手柄"""
+        self.sub_handle_widget = widget
+        if capabilities.supports_editing_interaction(widget):
+            widget.cancel_editing()
+        local_x, local_y = self.global_to_local_coords(widget, x, y)
+        capabilities.start_sub_handle_drag(widget, handle_id, local_x, local_y)
+
+    def handle_sub_handle_motion(self, x, y):
+        """处理组件内部锚点手柄移动"""
+        if not self.sub_handle_widget:
+            return
+        local_x, local_y = self.global_to_local_coords(self.sub_handle_widget, x, y)
+        capabilities.handle_sub_handle_motion(self.sub_handle_widget, local_x, local_y)
+
     def clear_all_selections(self, exclude_widget=None, reset_interaction: bool = True):
         """取消所有组件的选择状态"""
         for child in self.iter_widgets():
@@ -314,6 +363,8 @@ class WorkspaceManager:
                 self.dragging_widget = None
             if self.resizing_widget == widget:
                 self.resizing_widget = None
+            if self.sub_handle_widget == widget:
+                self.sub_handle_widget = None
             if self.selected_widget == widget:
                 self.selected_widget = None
             capabilities.notify_delete(widget)
@@ -326,9 +377,10 @@ class WorkspaceManager:
 
     def clear_interaction_state(self):
         """Reset transient pointer state owned by the workspace manager."""
-        self._set_resize_cursor(None)
+        self._set_cursor_name(None)
         self.dragging_widget = None
         self.resizing_widget = None
+        self.sub_handle_widget = None
         self.selected_widget = None
         self.drag_start_x = 0
         self.drag_start_y = 0
@@ -338,6 +390,7 @@ class WorkspaceManager:
         self.interaction_start_x = 0
         self.interaction_start_y = 0
         self.pending_resize_direction = None
+        self.pending_sub_handle = None
 
     def delete_selected_widgets(self):
         """删除所有选中的widget"""

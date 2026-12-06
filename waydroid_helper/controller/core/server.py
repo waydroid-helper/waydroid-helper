@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 
 from waydroid_helper.controller.core.control_msg import ControlMsg
 from waydroid_helper.controller.core.event_bus import (Event, EventType,
@@ -10,7 +11,9 @@ class Server:
     def __init__(self, host: str = "0.0.0.0", port: int = 10721, event_bus: EventBus|None = None):
         self.host: str = host
         self.port: int = port
-        self.message_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.message_queue: asyncio.Queue[bytes | Callable[[], None] | None] = (
+            asyncio.Queue()
+        )
         if event_bus:
             self.event_bus = event_bus
         else:
@@ -50,7 +53,6 @@ class Server:
             logger.info("Control socket closed: %s", error)
         finally:
             self.connected_event.clear()
-            self.disconnected_event.set()
             tasks = [task for task in (incoming, outgoing) if task is not None]
             for task in tasks:
                 task.cancel()
@@ -59,10 +61,18 @@ class Server:
                 self.message_queue.get_nowait()
             writer.close()
             self.writers.remove(writer)
+            self.event_bus.emit(Event(EventType.CONTROL_DISCONNECTED, self, None))
+            self.disconnected_event.set()
 
     async def _write_messages(self, writer):
-        while (message := await self.message_queue.get()) is not None:
-            writer.write(message)
+        while (item := await self.message_queue.get()) is not None:
+            if callable(item):
+                try:
+                    item()
+                except Exception:
+                    logger.exception("Post-flush control callback failed")
+                continue
+            writer.write(item)
             await writer.drain()
 
     async def _read_device_messages(self, reader):
@@ -105,6 +115,13 @@ class Server:
             except asyncio.CancelledError:
                 pass
         logger.info("Server closed.")
+
+    def schedule_after_flush(self, callback: Callable[[], None]) -> bool:
+        """Invoke callback once all previously queued control bytes have drained."""
+        if not self.connected_event.is_set():
+            return False
+        self.message_queue.put_nowait(callback)
+        return True
 
     def send(self, msg: bytes):
         """优化版本：直接使用 put_nowait，避免额外的函数调用开销"""

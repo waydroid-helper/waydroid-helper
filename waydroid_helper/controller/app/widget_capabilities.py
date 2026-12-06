@@ -89,6 +89,21 @@ class ResizeReleaseWidget(ResizableWidget, Protocol):
 
 
 @runtime_checkable
+class SubHandleDragWidget(Protocol):
+    def hit_test_sub_handle(self, x: float, y: float) -> str | None:
+        ...
+
+    def start_sub_handle_drag(self, handle_id: str, x: float, y: float) -> None:
+        ...
+
+    def handle_sub_handle_motion(self, local_x: float, local_y: float) -> None:
+        ...
+
+    def finish_sub_handle_drag(self) -> None:
+        ...
+
+
+@runtime_checkable
 class BoundedWidget(Protocol):
     def get_widget_bounds(self) -> WidgetBounds:
         ...
@@ -230,6 +245,33 @@ def notify_resize_release(widget: Any) -> bool:
     if not widget.supports_resizing():
         return False
     widget.on_resize_release()
+    return True
+
+
+def hit_test_sub_handle(widget: Any, x: float, y: float) -> str | None:
+    if not isinstance(widget, SubHandleDragWidget):
+        return None
+    return widget.hit_test_sub_handle(x, y)
+
+
+def start_sub_handle_drag(widget: Any, handle_id: str, x: float, y: float) -> bool:
+    if not isinstance(widget, SubHandleDragWidget):
+        return False
+    widget.start_sub_handle_drag(handle_id, x, y)
+    return True
+
+
+def handle_sub_handle_motion(widget: Any, local_x: float, local_y: float) -> bool:
+    if not isinstance(widget, SubHandleDragWidget):
+        return False
+    widget.handle_sub_handle_motion(local_x, local_y)
+    return True
+
+
+def finish_sub_handle_drag(widget: Any) -> bool:
+    if not isinstance(widget, SubHandleDragWidget):
+        return False
+    widget.finish_sub_handle_drag()
     return True
 
 

@@ -28,6 +28,7 @@ class EventType(str, Enum):
 
     # ControlMsg
     CONTROL_MSG = "control-msg"  # 控制消息
+    CONTROL_DISCONNECTED = "control-disconnected"  # 控制连接断开
 
     # 宏命令事件
     MACRO_KEY_PRESSED = "macro-key-pressed"  # 宏命令按键按下

@@ -238,3 +238,4 @@ class ControllerRuntimeContext:
     default_handler_config: DefaultHandlerRuntimeConfig = field(
         default_factory=DefaultHandlerRuntimeConfig
     )
+    schedule_after_control_flush: Callable[[Callable[[], None]], bool] | None = None

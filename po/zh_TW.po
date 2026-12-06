@@ -1685,3 +1685,40 @@ msgstr "複製安裝指令"
 #: waydroid_helper/host_integration.py
 msgid "Could not check host components"
 msgstr "無法檢查主機元件"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+#: waydroid_helper/controller/widgets/components/analog_stick.py
+msgctxt "Controller Widgets"
+msgid "Reset delay (ms)"
+msgstr "回中延遲 (ms)"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+#: waydroid_helper/controller/widgets/components/analog_stick.py
+msgctxt "Controller Widgets"
+msgid ""
+"Wait time between lifting and re-pressing the virtual finger at the "
+"boundary. Try 24 ms if camera movement stalls on reset."
+msgstr "虛擬手指到達邊界抬起後重新按下前的等待時間。如果回中時視角卡頓，可嘗試設為 24 毫秒。"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid "Release finger when idle"
+msgstr "閒置自動抬起"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid ""
+"Automatically lift the virtual camera finger after the mouse stays still, "
+"returning it to the start point for the next move."
+msgstr "滑鼠靜止一段時間後自動抬起虛擬視角手指，下次移動時從起點重新按下。"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid "Idle release delay (ms)"
+msgstr "自動抬起延遲 (ms)"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid ""
+"Time to wait without mouse movement before lifting the virtual camera finger."
+msgstr "滑鼠無移動後等待多久自動抬起虛擬視角手指。"

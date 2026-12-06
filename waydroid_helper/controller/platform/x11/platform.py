@@ -50,7 +50,7 @@ class X11Platform(PlatformBase):
         if self.pointer_locked:
             return True
         self.pointer_locked = True
-        self.ignore_motion = True
+        self._ignore_motion = True
         self._disable_window_controllers()
         self.warp_to_center()
         GLib.idle_add(self.clear_ignore_once)
@@ -84,7 +84,7 @@ class X11Platform(PlatformBase):
         if self._ignore_motion:
             self._ignore_motion = False
             return False
-        logger.info(f"motion {time.time_ns()}")
+        logger.debug(f"motion {time.time_ns()}")
         dx = x - self.widget.get_allocated_width() // 2 
         dy = y - self.widget.get_allocated_height() // 2 
         if self._relative_pointer_callback:
@@ -93,11 +93,11 @@ class X11Platform(PlatformBase):
         self.warp_to_center()
         GLib.idle_add(self.clear_ignore_once)
 
-        logger.info(f"motion end {time.time_ns()}")
+        logger.debug(f"motion end {time.time_ns()}")
         return True
 
     def warp_to_center(self):
-        logger.info(f"warp to center {time.time_ns()}")
+        logger.debug(f"warp to center {time.time_ns()}")
         libx11.XWarpPointer(
             self._xdisplay,
             ctypes.c_ulong(0),
@@ -107,11 +107,11 @@ class X11Platform(PlatformBase):
             self.widget.get_allocated_height() // 2 * self._factor
         )
         libx11.XFlush(self._xdisplay)
-        logger.info(f"warp to center end {time.time_ns()}")
+        logger.debug(f"warp to center end {time.time_ns()}")
 
     def clear_ignore_once(self):
         self._ignore_motion = False
-        logger.info(f"clear ignore once {time.time_ns()}")
+        logger.debug(f"clear ignore once {time.time_ns()}")
         return False
     
     def _disable_window_controllers(self):

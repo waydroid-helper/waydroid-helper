@@ -93,6 +93,9 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
             )
             self.global_start_x = widget_x + x
             self.global_start_y = widget_y + y
+
+        if hasattr(self._wrapped_widget, "on_resize_started"):
+            self._wrapped_widget.on_resize_started()
     
     def is_resizing(self):
         """检查是否正在调整大小"""
@@ -102,6 +105,8 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         """调整大小释放事件"""
         self.is_resizing_flag = False
         self.resize_direction = None
+        if hasattr(self._wrapped_widget, "on_resize_finished"):
+            self._wrapped_widget.on_resize_finished()
     
     def handle_resize_motion(self, global_x, global_y):
         """处理调整大小的鼠标移动"""
@@ -122,6 +127,10 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         )
         
         # 应用变化
+        old_x = self._wrapped_widget.x
+        old_y = self._wrapped_widget.y
+        old_width = self._wrapped_widget.width
+        old_height = self._wrapped_widget.height
         self._wrapped_widget.width = resize_result.width
         self._wrapped_widget.height = resize_result.height
         self._wrapped_widget.x = resize_result.x
@@ -133,6 +142,9 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         parent = self._wrapped_widget.get_parent()
         if parent:
             parent.move(self._wrapped_widget, resize_result.x, resize_result.y)
+
+        if hasattr(self._wrapped_widget, "on_bounds_resized"):
+            self._wrapped_widget.on_bounds_resized(old_x, old_y, old_width, old_height)
         
         self._wrapped_widget.queue_draw()
     
@@ -151,7 +163,9 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
     def draw_resize_handles(self, cr, width, height):
         """绘制调整大小的手柄"""
         size = self._geometry.HANDLE_SIZE
-        for _, x, y in self._geometry.handles(width, height):
+        anchor_getter = getattr(self._wrapped_widget, "get_resize_handle_anchor", None)
+        anchor = anchor_getter(width, height) if anchor_getter is not None else None
+        for _, x, y in self._geometry.handles(width, height, anchor=anchor):
             cr.rectangle(x-size/2, y-size/2, size, size)
             cr.set_source_rgba(.82, .86, .9, .88)
             cr.fill()

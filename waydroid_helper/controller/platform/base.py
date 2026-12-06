@@ -41,3 +41,9 @@ class PlatformBase(ABC):
         self, callback: Callable[[float, float, float, float], None] | None
     ):
         """设置相对鼠标移动回调"""
+
+    def set_pointer_unlocked_callback(
+        self, callback: Callable[[], None] | None
+    ) -> None:
+        """可选：当合成器意外解除指针锁时的通知回调"""
+        pass

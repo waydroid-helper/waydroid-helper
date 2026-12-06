@@ -46,7 +46,12 @@ class PointerConstraint(GObject.Object):
             GObject.SignalFlags.RUN_FIRST,
             None,
             (float, float, float, float),
-        )
+        ),
+        "unlocked": (
+            GObject.SignalFlags.RUN_FIRST,
+            None,
+            (),
+        ),
     }
 
     def __init__(self, widget):
@@ -61,6 +66,8 @@ class PointerConstraint(GObject.Object):
         self.compositor = None
         self.seat = None
         self.pointer = None
+        self.is_locked = False
+        self._unlocking = False
 
     def seat_handle_capabilities(self, seat, caps):
         if (caps & WlSeat.capability.pointer) and not self.pointer:
@@ -98,9 +105,24 @@ class PointerConstraint(GObject.Object):
 
         self.wl_display.roundtrip()
         self.wl_display.roundtrip()
-        if not (self.pointer_constraints and self.pointer and self.seat):
-            logger.error("Failed to get required interfaces")
-            exit(1)
+        if not (
+            self.pointer_constraints
+            and self.relative_pointer_manager
+            and self.pointer
+            and self.seat
+        ):
+            logger.error("Failed to get required Wayland pointer interfaces")
+            raise RuntimeError("Failed to get required Wayland pointer interfaces")
+
+    def _handle_locked(self, _locked_pointer):
+        self.is_locked = True
+        logger.debug("Wayland pointer lock confirmed by compositor")
+
+    def _handle_unlocked(self, _locked_pointer):
+        self.is_locked = False
+        if not self._unlocking:
+            logger.debug("Wayland pointer unlocked by compositor")
+            self.emit("unlocked")
 
     def relative_pointer_handle_relative_motion(
         self,
@@ -116,13 +138,21 @@ class PointerConstraint(GObject.Object):
 
     def lock_pointer(self):
         try:
-            if self.pointer_constraints and self.pointer:
-                self.locked_pointer = self.pointer_constraints.lock_pointer(
-                    self.wl_surface,
-                    self.pointer,
-                    None,
-                    ZwpPointerConstraintsV1.lifetime.persistent,
-                )
+            if not (self.pointer_constraints and self.pointer):
+                logger.error("Cannot lock mouse: missing pointer constraints or pointer")
+                return False
+
+            self._unlocking = False
+            self.locked_pointer = self.pointer_constraints.lock_pointer(
+                self.wl_surface,
+                self.pointer,
+                None,
+                ZwpPointerConstraintsV1.lifetime.persistent,
+            )
+            if self.locked_pointer is None:
+                return False
+            self.locked_pointer.dispatcher["locked"] = self._handle_locked
+            self.locked_pointer.dispatcher["unlocked"] = self._handle_unlocked
 
             if self.relative_pointer_manager and self.pointer:
                 self.relative_pointer = (
@@ -140,7 +170,9 @@ class PointerConstraint(GObject.Object):
             return False
 
     def unlock_pointer(self):
+        self._unlocking = True
         try:
+            self.is_locked = False
             if self.locked_pointer:
                 self.locked_pointer.destroy()
                 self.locked_pointer = None
@@ -152,6 +184,8 @@ class PointerConstraint(GObject.Object):
         except Exception as e:
             logger.error(f"Failed to unlock mouse: {e}")
             return False
+        finally:
+            self._unlocking = False
 
 
 class WaylandPlatform(PlatformBase):
@@ -162,6 +196,7 @@ class WaylandPlatform(PlatformBase):
         logger.debug(f"Initializing WaylandPlatform: {widget}")
         self.pointer_constraint = None
         self._relative_pointer_callback = None
+        self._pointer_unlocked_callback = None
 
     def cleanup(self):
         """清理 Wayland 资源"""
@@ -174,6 +209,10 @@ class WaylandPlatform(PlatformBase):
         if self._relative_pointer_callback:
             self._relative_pointer_callback(dx, dy, dx_unaccel, dy_unaccel)
 
+    def _pointer_unlocked_signal_callback(self, _obj):
+        if self._pointer_unlocked_callback:
+            self._pointer_unlocked_callback()
+
     def lock_pointer(self) -> bool:
         try:
             # 如果已经有锁定的指针，先解锁
@@ -181,12 +220,14 @@ class WaylandPlatform(PlatformBase):
                 self.unlock_pointer()
 
             # 创建新的指针约束
-            self.pointer_constraint = PointerConstraint(self.widget)
-            self.pointer_constraint.setup()
-            self.pointer_constraint.lock_pointer()  # 不传 widget 参数
-            self.pointer_constraint.connect(
-                "relative-motion", self.relative_pointer_callback
-            )
+            constraint = PointerConstraint(self.widget)
+            constraint.setup()
+            if not constraint.lock_pointer():
+                constraint.unlock_pointer()
+                return False
+            constraint.connect("relative-motion", self.relative_pointer_callback)
+            constraint.connect("unlocked", self._pointer_unlocked_signal_callback)
+            self.pointer_constraint = constraint
 
             logger.debug(f"Successfully locked mouse to widget: {type(self.widget).__name__}")
             return True
@@ -204,6 +245,9 @@ class WaylandPlatform(PlatformBase):
         try:
             self.pointer_constraint.unlock_pointer()
             self.pointer_constraint.disconnect_by_func(self.relative_pointer_callback)
+            self.pointer_constraint.disconnect_by_func(
+                self._pointer_unlocked_signal_callback
+            )
             self.pointer_constraint = None
             logger.debug("Mouse unlocked")
             return True
@@ -220,3 +264,8 @@ class WaylandPlatform(PlatformBase):
         self, callback: Callable[[float, float, float, float], None] | None
     ):
         self._relative_pointer_callback = callback
+
+    def set_pointer_unlocked_callback(
+        self, callback: Callable[[], None] | None
+    ) -> None:
+        self._pointer_unlocked_callback = callback

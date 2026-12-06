@@ -1392,3 +1392,45 @@ msgstr "Installationsbefehle kopieren"
 #: waydroid_helper/host_integration.py
 msgid "Could not check host components"
 msgstr "Host-Komponenten konnten nicht geprüft werden"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+#: waydroid_helper/controller/widgets/components/analog_stick.py
+msgctxt "Controller Widgets"
+msgid "Reset delay (ms)"
+msgstr "Rücksetzverzögerung (ms)"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+#: waydroid_helper/controller/widgets/components/analog_stick.py
+msgctxt "Controller Widgets"
+msgid ""
+"Wait time between lifting and re-pressing the virtual finger at the "
+"boundary. Try 24 ms if camera movement stalls on reset."
+msgstr ""
+"Wartezeit zwischen dem Abheben und erneuten Aufsetzen des virtuellen Fingers "
+"am Rand. Bei Kamera-Aussetzern beim Zurücksetzen 24 ms ausprobieren."
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid "Release finger when idle"
+msgstr "Finger bei Inaktivität abheben"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid ""
+"Automatically lift the virtual camera finger after the mouse stays still, "
+"returning it to the start point for the next move."
+msgstr ""
+"Hebt den virtuellen Kamerafinger automatisch ab, wenn die Maus stillsteht, "
+"und setzt ihn bei der nächsten Bewegung am Startpunkt neu auf."
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid "Idle release delay (ms)"
+msgstr "Verzögerung bis zum Abheben (ms)"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid ""
+"Time to wait without mouse movement before lifting the virtual camera finger."
+msgstr ""
+"Wartezeit ohne Mausbewegung, bevor der virtuelle Kamerafinger abgehoben wird."

@@ -188,6 +188,7 @@ controller_scrcpy_sources = [
 ]
 
 controller_core_sources = [
+    'controller/core/camera_pan.py',
     'controller/core/constants.py',
     'controller/core/control_msg.py',
     'controller/core/pinch.py',

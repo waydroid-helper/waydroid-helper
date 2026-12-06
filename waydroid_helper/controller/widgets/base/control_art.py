@@ -110,16 +110,21 @@ def sights(cr, x, y, radius):
         cr.restore()
 
 
-def range_guides(cr, width, height):
+def range_guides(cr, width, height, anchor=None):
+    ax, ay = anchor if anchor is not None else (width / 2, height / 2)
     cr.set_source_rgba(0.85, 0.91, 0.98, 0.14)
     cr.rectangle(2, 2, width - 4, height - 4)
     cr.fill()
+    cr.set_source_rgba(0.85, 0.91, 0.98, 0.45)
+    cr.set_line_width(1)
+    cr.rectangle(2, 2, width - 4, height - 4)
+    cr.stroke()
     cr.set_source_rgba(0.85, 0.91, 0.98, 0.6)
     cr.set_line_width(1)
-    cr.move_to(width / 2, 2)
-    cr.line_to(width / 2, height - 2)
-    cr.move_to(2, height / 2)
-    cr.line_to(width - 2, height / 2)
+    cr.move_to(ax, 2)
+    cr.line_to(ax, height - 2)
+    cr.move_to(2, ay)
+    cr.line_to(width - 2, ay)
     cr.stroke()
 
 

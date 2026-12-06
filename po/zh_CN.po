@@ -2810,3 +2810,40 @@ msgstr "恢复限制"
 #: waydroid_helper/extensions/ui/detail_page.py
 msgid "This extension relaxes Waydroid's seccomp filter to allow additional system calls:"
 msgstr "此扩展将放宽 Waydroid 的 seccomp 限制，允许以下系统调用："
+
+#: waydroid_helper/controller/widgets/components/aim.py
+#: waydroid_helper/controller/widgets/components/analog_stick.py
+msgctxt "Controller Widgets"
+msgid "Reset delay (ms)"
+msgstr "回中延迟（毫秒）"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+#: waydroid_helper/controller/widgets/components/analog_stick.py
+msgctxt "Controller Widgets"
+msgid ""
+"Wait time between lifting and re-pressing the virtual finger at the "
+"boundary. Try 24 ms if camera movement stalls on reset."
+msgstr "虚拟手指到达边界抬起后重新按下前的等待时间。如果回中时视角卡顿，可尝试设为 24 毫秒。"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid "Release finger when idle"
+msgstr "无操作自动抬起"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid ""
+"Automatically lift the virtual camera finger after the mouse stays still, "
+"returning it to the start point for the next move."
+msgstr "鼠标静止一段时间后自动抬起虚拟视角手指，下次移动时从起点重新按下。"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid "Idle release delay (ms)"
+msgstr "自动抬起延迟（毫秒）"
+
+#: waydroid_helper/controller/widgets/components/aim.py
+msgctxt "Controller Widgets"
+msgid ""
+"Time to wait without mouse movement before lifting the virtual camera finger."
+msgstr "鼠标无移动后等待多久自动抬起虚拟视角手指。"

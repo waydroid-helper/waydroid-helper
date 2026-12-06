@@ -46,18 +46,31 @@ class ResizeGeometryCalculator:
     FALLBACK_MIN_HEIGHT = 30
 
     @classmethod
-    def handles(cls, width: float, height: float):
+    def handles(
+        cls,
+        width: float,
+        height: float,
+        anchor: tuple[float, float] | None = None,
+    ):
         inset = cls.HANDLE_SIZE / 2
+        ax, ay = anchor if anchor is not None else (width / 2, height / 2)
         return (
-            ("n", width / 2, inset),
-            ("s", width / 2, height - inset),
-            ("w", inset, height / 2),
-            ("e", width - inset, height / 2),
+            ("n", ax, inset),
+            ("s", ax, height - inset),
+            ("w", inset, ay),
+            ("e", width - inset, ay),
         )
 
     @classmethod
-    def handle_at(cls, x: float, y: float, width: float, height: float) -> str | None:
-        for direction, cx, cy in cls.handles(width, height):
+    def handle_at(
+        cls,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        anchor: tuple[float, float] | None = None,
+    ) -> str | None:
+        for direction, cx, cy in cls.handles(width, height, anchor=anchor):
             if abs(x - cx) <= cls.BORDER and abs(y - cy) <= cls.BORDER:
                 return direction
         return None
@@ -123,8 +136,8 @@ class ResizeGeometryCalculator:
         new_height = snapshot.height
         new_x = snapshot.x
         new_y = snapshot.y
-        min_width = self.FALLBACK_MIN_WIDTH
-        min_height = self.FALLBACK_MIN_HEIGHT
+        min_width = max(snapshot.min_width, self.FALLBACK_MIN_WIDTH)
+        min_height = max(snapshot.min_height, self.FALLBACK_MIN_HEIGHT)
 
         if "e" in resize_direction:
             new_width = max(min_width, snapshot.width + global_dx)

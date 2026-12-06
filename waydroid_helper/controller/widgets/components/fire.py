@@ -1,5 +1,6 @@
 import asyncio
 import math
+import time
 from enum import Enum
 from gettext import pgettext
 from typing import TYPE_CHECKING, Any, cast
@@ -20,6 +21,7 @@ from waydroid_helper.controller.core import (
     EventType,
     KeyCombination,
 )
+from waydroid_helper.controller.core.camera_pan import DEFAULT_BATCH_INTERVAL_S
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.handler.event_handlers import InputEvent
 from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
@@ -86,17 +88,23 @@ class Fire(BaseWidget):
         self._drag_task: asyncio.Task[None] | None = None
         self._release_requested = False
         self._drag_pos: tuple[float, float] | None = None
+        self._drag_device_resolution: tuple[int, int] | None = None
+        self._last_sent_drag_px: tuple[int, int] | None = None
         self._drag_shot_enabled = False
         self._drag_horizontal_sensitivity = 20.0
         self._drag_vertical_sensitivity = 20.0
-        self._motion_task: asyncio.Task[None] | None = None
-        self._motion_queue: asyncio.Queue[tuple[float, float, float, float]] = (
-            asyncio.Queue()
-        )
-        self._motion_processor_running = False
+        self._acc_dx = 0.0
+        self._acc_dy = 0.0
+        self._motion_timer: asyncio.TimerHandle | None = None
+        self._last_motion_flush = 0.0
         self.platform: "PlatformBase | None" = None
         self.event_bus.subscribe(EventType.AIM_TRIGGERED, self._on_aim_triggered, subscriber=self)
         self.event_bus.subscribe(EventType.AIM_RELEASED, self._on_aim_released, subscriber=self)
+        self.event_bus.subscribe(
+            EventType.CONTROL_DISCONNECTED,
+            self._on_control_disconnected,
+            subscriber=self,
+        )
         
         self.setup_config()
 
@@ -344,6 +352,7 @@ class Fire(BaseWidget):
 
         self.platform = pointer_platform
         self.platform.set_relative_pointer_callback(self.on_relative_pointer_motion)
+        self.platform.set_pointer_unlocked_callback(self._on_platform_pointer_unlocked)
         self._set_root_cursor("none")
         logger.debug("Fire adopted Aim's existing pointer session")
         return True
@@ -353,94 +362,129 @@ class Fire(BaseWidget):
         try:
             if self.platform is not None:
                 self.platform.set_relative_pointer_callback(None)
+                self.platform.set_pointer_unlocked_callback(None)
                 self.platform.unlock_pointer()
         finally:
             if self.pointer_input_ownership.release(self):
                 self._set_root_cursor("default")
 
-    def _clear_motion_queue(self) -> None:
-        while not self._motion_queue.empty():
-            try:
-                self._motion_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
+    def _on_platform_pointer_unlocked(self) -> None:
+        if self._drag_state in {FireDragState.ACTIVATING, FireDragState.ACTIVE}:
+            logger.debug("Compositor unlocked Fire drag-shot pointer; exiting aiming session")
+            asyncio.create_task(self._release_after_compositor_unlock())
 
-    async def _stop_motion_processor(self) -> None:
-        if self._motion_task and not self._motion_task.done():
-            try:
-                await asyncio.wait_for(self._motion_task, timeout=0.1)
-            except asyncio.TimeoutError:
-                self._motion_task.cancel()
-                try:
-                    await self._motion_task
-                except asyncio.CancelledError:
-                    pass
+    async def _release_after_compositor_unlock(self) -> None:
+        if not await self._claim_drag_release():
+            return
+        await self._cleanup_drag_shot(
+            touch_down_sent=True,
+            pointer_locked=True,
+            aim_suspended=False,
+            flush_pending=False,
+        )
+        await self._set_drag_state(FireDragState.IDLE)
+        # Aim is still SUSPENDED until it learns the shared lock was revoked.
+        self.event_bus.emit(Event(EventType.EXIT_STARING, self, None))
 
+    def _on_control_disconnected(self, event: Event[Any]) -> None:
         self._clear_motion_queue()
+        self.pointer_id_manager.release(self)
+        self._last_sent_drag_px = None
+
+    def _clear_motion_queue(self) -> None:
+        if self._motion_timer is not None:
+            self._motion_timer.cancel()
+            self._motion_timer = None
+        self._acc_dx = 0.0
+        self._acc_dy = 0.0
 
     def on_relative_pointer_motion(
         self, dx: float, dy: float, dx_unaccel: float, dy_unaccel: float
     ) -> None:
-        """Queue Fire-owned relative pointer movement while drag shot is active."""
-        try:
-            self._motion_queue.put_nowait((dx, dy, dx_unaccel, dy_unaccel))
-        except asyncio.QueueFull:
+        """Accumulate Fire-owned relative pointer movement while drag shot is active."""
+        if self._drag_state != FireDragState.ACTIVE or self._drag_pos is None:
+            return
+        self._acc_dx += dx_unaccel
+        self._acc_dy += dy_unaccel
+        now = time.monotonic()
+        elapsed = now - self._last_motion_flush
+        if elapsed >= DEFAULT_BATCH_INTERVAL_S:
+            self._flush_drag_motion(now)
+        elif self._motion_timer is None:
             try:
-                self._motion_queue.get_nowait()
-                self._motion_queue.put_nowait((dx, dy, dx_unaccel, dy_unaccel))
-            except asyncio.QueueEmpty:
-                pass
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self._flush_drag_motion(now)
+                return
+            self._motion_timer = loop.call_later(
+                max(0.0, DEFAULT_BATCH_INTERVAL_S - elapsed),
+                self._on_motion_timer,
+            )
 
-        if not self._motion_processor_running:
-            self._motion_task = asyncio.create_task(self._motion_processor())
+    def _on_motion_timer(self) -> None:
+        self._motion_timer = None
+        self._flush_drag_motion(time.monotonic())
 
-    async def _motion_processor(self) -> None:
-        self._motion_processor_running = True
-        try:
-            while True:
-                dx, dy, dx_unaccel, dy_unaccel = await self._motion_queue.get()
-                if await self._get_drag_state() != FireDragState.ACTIVE:
-                    self._clear_motion_queue()
-                    break
-
-                await self._handle_single_motion(dx, dy, dx_unaccel, dy_unaccel)
-                self._motion_queue.task_done()
-
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Fire drag-shot motion processor failed")
-        finally:
-            self._motion_processor_running = False
-
-    async def _handle_single_motion(
-        self, dx: float, dy: float, dx_unaccel: float, dy_unaccel: float
-    ) -> None:
+    def _sync_drag_resolution(self, dev_w: int, dev_h: int) -> None:
         if self._drag_pos is None:
             return
+        prev = self._drag_device_resolution
+        if prev is not None and prev != (dev_w, dev_h) and prev[0] > 0 and prev[1] > 0:
+            self._drag_pos = self._clamp_to_surface(
+                self._drag_pos[0] * dev_w / prev[0],
+                self._drag_pos[1] * dev_h / prev[1],
+                dev_w,
+                dev_h,
+            )
+            self._last_sent_drag_px = None
+        self._drag_device_resolution = (dev_w, dev_h)
 
-        delta_x = dx_unaccel * self._drag_horizontal_sensitivity / 50
-        delta_y = dy_unaccel * self._drag_vertical_sensitivity / 50
+    def _flush_drag_motion(self, now: float, *, force: bool = False) -> None:
+        if (not force and self._drag_state != FireDragState.ACTIVE) or self._drag_pos is None:
+            self._clear_motion_queue()
+            return
+        dx_unaccel = self._acc_dx
+        dy_unaccel = self._acc_dy
+        self._acc_dx = 0.0
+        self._acc_dy = 0.0
+        self._last_motion_flush = now
+        if dx_unaccel == 0.0 and dy_unaccel == 0.0:
+            return
 
         w, h = self.screen_geometry.get_host_resolution()
-        self._drag_pos = self._clamp_to_host_surface(
+        if w <= 0 or h <= 0:
+            return
+        dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(w, h)
+        self._sync_drag_resolution(dev_w, dev_h)
+        scale_x = dev_w / w
+        scale_y = dev_h / h
+
+        delta_x = dx_unaccel * self._drag_horizontal_sensitivity / 50.0 * scale_x
+        delta_y = dy_unaccel * self._drag_vertical_sensitivity / 50.0 * scale_y
+
+        new_x, new_y = self._clamp_to_surface(
             self._drag_pos[0] + delta_x,
             self._drag_pos[1] + delta_y,
-            w,
-            h,
+            dev_w,
+            dev_h,
         )
-        self._send_touch_event(
+        self._drag_pos = (new_x, new_y)
+        px, py = round(new_x), round(new_y)
+        if self._last_sent_drag_px == (px, py):
+            return
+        if self._send_device_touch_event(
             AMotionEventAction.MOVE,
-            self._drag_pos[0],
-            self._drag_pos[1],
-            w,
-            h,
+            px,
+            py,
+            dev_w,
+            dev_h,
             1.0,
             0,
             AMotionEventButtons.PRIMARY,
-        )
+        ):
+            self._last_sent_drag_px = (px, py)
 
-    def _clamp_to_host_surface(
+    def _clamp_to_surface(
         self, x: float, y: float, w: int, h: int
     ) -> tuple[float, float]:
         # Drag shot has no widget/radius limit; this clamp only keeps the
@@ -465,43 +509,53 @@ class Fire(BaseWidget):
                 return
 
             aim_suspended = True
+            handoff_platform = handoff.get("pointer_platform")
             if not self.aim_triggered:
-                # Aim was released during the handoff, so it already exited and
-                # will not accept a resume request. Ownership was still
-                # transferred to Fire, so treat the pointer as locked to make
-                # cleanup release ownership and restore the cursor.
+                # Aim exited during the handoff after transferring ownership to
+                # Fire. Bind the handed-off platform so cleanup destroys the
+                # physical constraint instead of leaking it.
+                if handoff_platform is not None:
+                    self.platform = handoff_platform
                 await self._cleanup_drag_shot(
                     touch_down_sent=False,
                     pointer_locked=True,
                     aim_suspended=False,
+                    flush_pending=False,
                 )
                 await self._set_drag_state(FireDragState.IDLE)
                 return
 
-            if not self._adopt_pointer_session_for_drag(
-                handoff.get("pointer_platform")
-            ):
+            if not self._adopt_pointer_session_for_drag(handoff_platform):
                 await self._cleanup_drag_shot(
                     touch_down_sent=False,
                     pointer_locked=False,
                     aim_suspended=aim_suspended,
+                    flush_pending=False,
                 )
                 await self._set_drag_state(FireDragState.IDLE)
                 return
 
             pointer_locked = True
-            self._drag_pos = (float(self.center_x), float(self.center_y))
             w, h = self.screen_geometry.get_host_resolution()
-            touch_down_sent = self._send_touch_event(
+            dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(w, h)
+            start_x = (self.center_x * dev_w / w) if w > 0 else float(self.center_x)
+            start_y = (self.center_y * dev_h / h) if h > 0 else float(self.center_y)
+            self._drag_pos = self._clamp_to_surface(start_x, start_y, dev_w, dev_h)
+            self._drag_device_resolution = (dev_w, dev_h)
+            self._last_motion_flush = 0.0
+            px, py = round(self._drag_pos[0]), round(self._drag_pos[1])
+            touch_down_sent = self._send_device_touch_event(
                 AMotionEventAction.DOWN,
-                self._drag_pos[0],
-                self._drag_pos[1],
-                w,
-                h,
+                px,
+                py,
+                dev_w,
+                dev_h,
                 1.0,
                 AMotionEventButtons.PRIMARY,
                 AMotionEventButtons.PRIMARY,
             )
+            if touch_down_sent:
+                self._last_sent_drag_px = (px, py)
             if not touch_down_sent:
                 await self._cleanup_drag_shot(
                     touch_down_sent=False,
@@ -543,6 +597,7 @@ class Fire(BaseWidget):
             touch_down_sent=True,
             pointer_locked=True,
             aim_suspended=True,
+            flush_pending=True,
         )
         await self._set_drag_state(FireDragState.IDLE)
         return True
@@ -554,6 +609,7 @@ class Fire(BaseWidget):
             touch_down_sent=True,
             pointer_locked=True,
             aim_suspended=False,
+            flush_pending=False,
         )
         await self._set_drag_state(FireDragState.IDLE)
 
@@ -563,27 +619,44 @@ class Fire(BaseWidget):
         touch_down_sent: bool,
         pointer_locked: bool,
         aim_suspended: bool,
+        flush_pending: bool = False,
     ) -> None:
         """Release Fire resources before asking Aim to reclaim pointer lock."""
-        await self._stop_motion_processor()
+        if flush_pending and touch_down_sent and self._drag_pos is not None:
+            if self._motion_timer is not None:
+                self._motion_timer.cancel()
+                self._motion_timer = None
+            self._flush_drag_motion(time.monotonic(), force=True)
+        else:
+            self._clear_motion_queue()
 
         if touch_down_sent and self._drag_pos is not None:
             w, h = self.screen_geometry.get_host_resolution()
-            self._send_touch_event(
+            dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(w, h)
+            self._sync_drag_resolution(dev_w, dev_h)
+            px, py = (
+                self._last_sent_drag_px
+                if self._last_sent_drag_px is not None
+                else (round(self._drag_pos[0]), round(self._drag_pos[1]))
+            )
+            self._send_device_touch_event(
                 AMotionEventAction.UP,
-                self._drag_pos[0],
-                self._drag_pos[1],
-                w,
-                h,
+                px,
+                py,
+                dev_w,
+                dev_h,
                 0.0,
                 AMotionEventButtons.PRIMARY,
                 0,
             )
 
         self._drag_pos = None
+        self._drag_device_resolution = None
+        self._last_sent_drag_px = None
 
         if pointer_locked and aim_suspended and self.platform is not None:
             self.platform.set_relative_pointer_callback(None)
+            self.platform.set_pointer_unlocked_callback(None)
         elif pointer_locked:
             self._unlock_pointer_for_drag()
 
@@ -592,6 +665,41 @@ class Fire(BaseWidget):
             if resumed is None:
                 logger.warning("Fire drag shot ended but Aim did not resume")
                 self._unlock_pointer_for_drag()
+
+    def _send_device_touch_event(
+        self,
+        action: AMotionEventAction,
+        px: int,
+        py: int,
+        dev_w: int,
+        dev_h: int,
+        pressure: float,
+        action_button: AMotionEventButtons | int,
+        buttons: AMotionEventButtons | int,
+    ) -> bool:
+        if action == AMotionEventAction.DOWN:
+            pointer_id = self.pointer_id_manager.allocate(self)
+        else:
+            pointer_id = self.pointer_id_manager.get_allocated_id(self)
+
+        if pointer_id is None:
+            logger.warning("Fire could not find a pointer id for %s", action.name)
+            return False
+
+        msg = InjectTouchEventMsg(
+            action=action,
+            pointer_id=pointer_id,
+            position=(px, py, dev_w, dev_h),
+            device_resolution=(dev_w, dev_h),
+            pressure=pressure,
+            action_button=action_button,
+            buttons=buttons,
+        )
+        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
+
+        if action == AMotionEventAction.UP:
+            self.pointer_id_manager.release(self)
+        return True
 
     def _send_touch_event(
         self,
@@ -690,10 +798,8 @@ class Fire(BaseWidget):
         """Cancel pending drag-shot work before widget destruction."""
         if self._drag_task and not self._drag_task.done():
             self._drag_task.cancel()
-        if self._motion_task and not self._motion_task.done():
-            self._motion_task.cancel()
-        self._force_release_touch_and_pointer_lock()
         self._clear_motion_queue()
+        self._force_release_touch_and_pointer_lock()
 
     def on_delete(self):
         self.cleanup()
@@ -703,28 +809,49 @@ class Fire(BaseWidget):
         pointer_id = self.pointer_id_manager.get_allocated_id(self)
         if pointer_id is not None:
             w, h = self.screen_geometry.get_host_resolution()
-            x, y = self._drag_pos or (self.center_x, self.center_y)
-            self._send_touch_event(
-                AMotionEventAction.UP,
-                x,
-                y,
-                w,
-                h,
-                0.0,
-                AMotionEventButtons.PRIMARY,
-                0,
-            )
+            if self._drag_pos is not None or self._last_sent_drag_px is not None:
+                dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(w, h)
+                self._sync_drag_resolution(dev_w, dev_h)
+                px, py = (
+                    self._last_sent_drag_px
+                    if self._last_sent_drag_px is not None
+                    else (round(self._drag_pos[0]), round(self._drag_pos[1]))
+                )
+                self._send_device_touch_event(
+                    AMotionEventAction.UP,
+                    px,
+                    py,
+                    dev_w,
+                    dev_h,
+                    0.0,
+                    AMotionEventButtons.PRIMARY,
+                    0,
+                )
+            else:
+                self._send_touch_event(
+                    AMotionEventAction.UP,
+                    self.center_x,
+                    self.center_y,
+                    w,
+                    h,
+                    0.0,
+                    AMotionEventButtons.PRIMARY,
+                    0,
+                )
 
         if self._drag_state != FireDragState.IDLE:
             resume_aim = self.aim_triggered and self._active_aim_source is not None
             if resume_aim and self.platform is not None:
                 self.platform.set_relative_pointer_callback(None)
+                self.platform.set_pointer_unlocked_callback(None)
                 if not self._request_aim_resume_without_wait():
                     self._unlock_pointer_for_drag()
             else:
                 self._unlock_pointer_for_drag()
             self._drag_state = FireDragState.IDLE
             self._drag_pos = None
+            self._drag_device_resolution = None
+            self._last_sent_drag_px = None
 
     def get_editable_regions(self) -> list["EditableRegion"]:
         """获取可编辑区域列表 - 支持多区域编辑的widget应重写此方法"""

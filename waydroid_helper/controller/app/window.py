@@ -209,6 +209,7 @@ class MappingWindow(Adw.Window):
             mouse_natural_scroll=self.config.default_handler.mouse_natural_scroll,
             mouse_hover=self.config.default_handler.mouse_hover,
         )
+        self.server: Server | None = None
         self.runtime_context = ControllerRuntimeContext(
             event_bus=self.event_bus,
             screen_geometry=self.screen_geometry,
@@ -219,6 +220,7 @@ class MappingWindow(Adw.Window):
             is_edit_mode=lambda: self.current_mode == self.EDIT_MODE,
             pointer_input_ownership=self.pointer_input_ownership,
             default_handler_config=default_handler_config,
+            schedule_after_control_flush=self._schedule_after_control_flush,
         )
 
         self._setup_notification_overlay(overlay)
@@ -376,6 +378,11 @@ class MappingWindow(Adw.Window):
 
     async def cleanup_scrcpy(self) -> None:
         await self.scrcpy_lifecycle.cleanup()
+
+    def _schedule_after_control_flush(self, callback) -> bool:
+        if self.server is None:
+            return False
+        return self.server.schedule_after_flush(callback)
 
     def fixed_put(self, widget, x, y) -> None:
         self.fixed.put(widget, x, y)
