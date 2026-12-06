@@ -101,7 +101,7 @@ def _probe_mount_service(required_version: str) -> bool:
         bus.close()
 
 
-async def check_host_components(*, shared_folders=False, seccomp_choice=False):
+async def check_host_components(*, shared_folders=False, seccomp_profiles=False):
     if not FLATPAK:
         return
     required_version = app_version()
@@ -115,15 +115,13 @@ async def check_host_components(*, shared_folders=False, seccomp_choice=False):
             "systemctl cat waydroid-mount.service >/dev/null 2>&1"
         )
     else:
-        # Some 0.3.0 host packages accept the transaction but ignore its restore
-        # field. Verify the capability before the UI relies on the user's choice.
-        choice_probe = ""
-        if seccomp_choice:
-            choice_probe = "/usr/bin/waydroid-cli --supports-seccomp-restore-choice >/dev/null 2>&1 && "
+        seccomp_probe = ""
+        if seccomp_profiles:
+            seccomp_probe = "/usr/bin/waydroid-cli --supports-seccomp-profiles >/dev/null 2>&1 && "
         probe = (
             f"grep -q 'com.jaoushingan.WaydroidHelper.cli' {policy} && "
             "test -x /usr/bin/waydroid-cli && "
-            f"{choice_probe}"
+            f"{seccomp_probe}"
             'v=$(/usr/bin/waydroid-cli --version 2>/dev/null) && '
             'printf "%s\\n" "$v"'
         )

@@ -9,7 +9,7 @@ if [ "${1:-}" = "--version" ]; then
     echo "$VERSION"
     exit 0
 fi
-if [ "${1:-}" = "--supports-seccomp-restore-choice" ]; then
+if [ "${1:-}" = "--supports-seccomp-profiles" ]; then
     exit 0
 fi
 
@@ -193,7 +193,7 @@ from pathlib import Path
 var, data = map(Path, sys.argv[1:3])
 overlay = var / "overlay"
 seccomp_profile = var / "lxc/waydroid/waydroid.seccomp"
-seccomp_requests = var / "waydroid-helper-seccomp.json"
+seccomp_template = Path("/usr/lib/waydroid/data/configs/waydroid.seccomp")
 disabled_rule = b"# Waydroid Helper seccomp_allow: "
 cli, action, *args = sys.argv[3:]
 
@@ -239,30 +239,17 @@ def run(*argv, **kwargs):
     subprocess.run(argv, stdin=subprocess.DEVNULL, check=True, **kwargs)
 
 
-def load_seccomp_requests():
-    if seccomp_requests.is_file():
-        data = json.loads(seccomp_requests.read_text())
-        return {"extensions": data.get("extensions", {}), "retained": data.get("retained", [])}
-    return {"extensions": {}, "retained": []}
-
-
-def requested_syscalls(extensions):
-    return {name for names in extensions.values() for name in names}
-
-
 def syscall_names(names):
     if not isinstance(names, list) or not all(
         isinstance(name, str) and re.fullmatch(r"[a-z_][a-z0-9_]*", name) for name in names
     ):
-        raise ValueError("seccomp_allow expects a list of syscall names")
+        raise ValueError("Expected a list of syscall names")
     return set(names)
 
 
 @contextmanager
 def seccomp_transaction_lock():
-    # Hold the same lock through regeneration, owner changes and rollback. The
-    # JSON file can disappear when the last restriction is restored, so its
-    # inode cannot serve as a stable lock shared by separate CLI processes.
+    # Serialize profile edits with LXC config regeneration and rollback.
     var.mkdir(parents=True, exist_ok=True)
     directory = os.open(var, os.O_DIRECTORY | os.O_RDONLY)
     try:
@@ -281,48 +268,14 @@ def seccomp_rules(lines):
             yield i, body.split()[0].decode("ascii")
 
 
-def apply_seccomp_allow(active_names):
-    if not seccomp_profile.is_file():
-        return
-    original = seccomp_profile.read_bytes()
+def update_seccomp_rules(original, allow, restore):
     lines = original.splitlines(keepends=True)
     for i, name in seccomp_rules(lines):
-        rule = lines[i].removeprefix(disabled_rule)
-        lines[i] = disabled_rule + rule if name in active_names else rule
-    updated = b"".join(lines)
-    if updated != original:
-        seccomp_profile.write_bytes(updated)
-
-
-def upgrade_waydroid(*options):
-    try:
-        run("waydroid", "upgrade", *options)
-    finally:
-        if seccomp_requests.exists():
-            state = load_seccomp_requests()
-            apply_seccomp_allow(requested_syscalls(state["extensions"]) | set(state["retained"]))
-
-
-def upgrade_with_session(*options):
-    if not seccomp_requests.exists():
-        return upgrade_waydroid(*options)
-
-    import dbus
-    bus = dbus.SystemBus()
-    session = {}
-    if bus.name_has_owner("id.waydro.Container"):
-        container = dbus.Interface(bus.get_object("id.waydro.Container", "/ContainerManager"),
-                                   "id.waydro.ContainerManager")
-        session = container.GetSession()
-    if session.get("state") not in ("RUNNING", "FROZEN"):
-        return upgrade_waydroid(*options)
-
-    # Apply the regenerated profile before Waydroid starts the existing session again.
-    container.Stop(False)
-    try:
-        upgrade_waydroid(*options)
-    finally:
-        container.Start(session)
+        if name in allow:
+            lines[i] = disabled_rule + lines[i].removeprefix(disabled_rule)
+        elif name in restore:
+            lines[i] = lines[i].removeprefix(disabled_rule)
+    return b"".join(lines)
 
 
 class Journal:
@@ -463,33 +416,17 @@ def apply_step(step, journal=None):
                 tmp.replace(cfg)
             finally:
                 tmp.unlink(missing_ok=True)
-    elif op == "set_seccomp_allow":
-        state = load_seccomp_requests()
-        requests = state["extensions"]
-        before = requested_syscalls(requests)
-        for extension, names in step["extensions"].items():
-            names = syscall_names(names)
-            if names:
-                requests[extension] = sorted(names)
-            else:
-                requests.pop(extension, None)
-        active = requested_syscalls(requests)
-        released = before - active
-        # Operate on the host's complete ownership state. Another extension may
-        # still need a call that appeared unowned when the UI opened its dialog.
-        # Only explicit consent can restore a newly unowned rule. Otherwise keep
-        # the allowance independently of the removed package across profile rebuilds.
-        restore = released & syscall_names(step.get("restore", []))
-        retained = (set(state["retained"]) | released) - restore
-        save(var, [seccomp_profile, seccomp_requests])
-        apply_seccomp_allow(active | retained)
-        if requests or retained:
-            state["retained"] = sorted(retained)
-            seccomp_requests.write_text(json.dumps(state, sort_keys=True) + "\n")
-        else:
-            seccomp_requests.unlink(missing_ok=True)
+    elif op == "update_seccomp":
+        allow = syscall_names(step["allow"])
+        restore = syscall_names(step["restore"])
+        for profile in (seccomp_template, seccomp_profile):
+            original = profile.read_bytes()
+            updated = update_seccomp_rules(original, allow, restore)
+            if updated != original:
+                save(profile.parent, [profile])
+                profile.write_bytes(updated)
     elif op == "upgrade_offline":
-        upgrade_waydroid("-o")
+        run("waydroid", "upgrade", "-o")
     elif op in ("rm_apk", "clear_apk_data"):
         if step["apks"]:
             command = "rm_apk" if op == "rm_apk" else "clear_package_data"
@@ -511,21 +448,21 @@ def transaction(plan_file):
     checkpoints = plan.get("checkpoints", {})
     allowed = {"rm_overlay_manifest", "extract_overlay", "rm_overlay_rw", "rm_data",
                "cp_to_data", "copy_to_var", "set_props", "upgrade_offline", "rm_apk", "clear_apk_data",
-               "set_seccomp_allow"}
-    if any(step["action"] not in allowed for step in steps):
+               "update_seccomp"}
+    actions = {step["action"] for step in steps}
+    if actions - allowed:
         raise ValueError("Unsupported transaction action")
-    changes_seccomp = any(s["action"] in ("upgrade_offline", "set_seccomp_allow") for s in steps)
-    with seccomp_transaction_lock() if changes_seccomp else nullcontext():
-        run_transaction_steps(steps, checkpoints, changes_seccomp)
+    with seccomp_transaction_lock() if actions & {"upgrade_offline", "update_seccomp"} else nullcontext():
+        run_transaction_steps(steps, checkpoints, "upgrade_offline" in actions)
 
 
-def run_transaction_steps(steps, checkpoints, changes_seccomp):
+def run_transaction_steps(steps, checkpoints, rebuilds_lxc):
     backup = Path(tempfile.mkdtemp(prefix="waydroid-tx-"))
     journal = Journal(backup)
     upgrade_attempted = False
     original_profile = None
     try:
-        if changes_seccomp and seccomp_profile.is_file():
+        if rebuilds_lxc and seccomp_profile.is_file():
             original_profile = seccomp_profile.read_bytes()
         for i, step in enumerate(steps):
             if str(i) in checkpoints:
@@ -545,7 +482,7 @@ def run_transaction_steps(steps, checkpoints, changes_seccomp):
             journal.restore()
             if upgrade_attempted:
                 try:
-                    upgrade_waydroid("-o")
+                    run("waydroid", "upgrade", "-o")
                 finally:
                     if original_profile is not None:
                         seccomp_profile.write_bytes(original_profile)
@@ -563,7 +500,7 @@ try:
         transaction(args[0])
     elif action == "upgrade":
         with seccomp_transaction_lock():
-            upgrade_with_session(*args)
+            run("waydroid", "upgrade", *args)
     elif action == "rm_overlay_manifest":
         apply_step({"action": action, "files": Path(args[0]).read_text().splitlines()})
     elif action == "rm_overlay":

@@ -24,7 +24,7 @@ from waydroid_helper.extensions.hooks import (
     ExecutionPlan,
     build_install_execution_plan,
     build_uninstall_execution_plan,
-    install_seccomp_changes,
+    install_seccomp_syscalls,
     resolve_installed_apk_data_paths,
 )
 from waydroid_helper.extensions.models import (
@@ -343,9 +343,7 @@ class ExtensionManager(GObject.Object):
         outgoing: set[str] = set()
         remaining: set[str] = set()
 
-        # Installed records describe the hooks actually applied, even when a release
-        # has disappeared from the catalog. A replacement also keeps any allowance
-        # requested by its target release throughout the transaction.
+        # Installed records retain the requested syscalls after a release leaves the catalog.
         for package in self.installed.values():
             if package.extension_id in replaced_ids:
                 outgoing.update(package.hooks.seccomp_allow)
@@ -559,10 +557,10 @@ class ExtensionManager(GObject.Object):
                 for c in plan.conflicts_to_remove
                 if c.extension_id in self.installed
             ]
-            seccomp_changes = install_seccomp_changes(
-                extension_id, release, plan.existing_installed, conflicting_pkgs
+            seccomp_syscalls = install_seccomp_syscalls(
+                release, plan.existing_installed, conflicting_pkgs
             )
-            await check_host_components(seccomp_choice=bool(seccomp_changes))
+            await check_host_components(seccomp_profiles=bool(seccomp_syscalls))
             self._active_op = (extension_id, release.id, plan.kind.value)
             self._operation_logs[extension_id] = []
             self.emit("operation-started", extension_id, release.id, plan.kind.value)
@@ -647,7 +645,6 @@ class ExtensionManager(GObject.Object):
                     archive_path=archive_path,
                     existing_installed=plan.existing_installed,
                     conflicting_installed=conflicting_pkgs,
-                    extension_id=extension_id,
                     restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp),
                 )
                 legacy_dir_name = (
@@ -706,7 +703,7 @@ class ExtensionManager(GObject.Object):
                 inst, restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp)
             )
             if exec_plan.pre_runtime_steps or exec_plan.host_steps or exec_plan.post_runtime_steps:
-                await check_host_components(seccomp_choice=bool(inst.hooks.seccomp_allow))
+                await check_host_components(seccomp_profiles=bool(inst.hooks.seccomp_allow))
 
             self._active_op = (extension_id, inst.release_id, OperationKind.UNINSTALL.value)
             self._operation_logs[extension_id] = []

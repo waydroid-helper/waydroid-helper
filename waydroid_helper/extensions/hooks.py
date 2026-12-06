@@ -117,19 +117,25 @@ def resolve_installed_apk_data_paths(
         return []
 
 
-def install_seccomp_changes(
-    extension_id: str,
+def install_seccomp_syscalls(
     target_release: Release,
     existing_installed: InstalledPackage | None,
     conflicting_installed: list[InstalledPackage],
-) -> dict[str, list[str]]:
-    """Collect requester updates for the host capability check and transaction."""
-    changes: dict[str, list[str]] = {
-        pkg.extension_id: [] for pkg in conflicting_installed if pkg.hooks.seccomp_allow
+) -> set[str]:
+    syscalls = set(target_release.hooks.seccomp_allow)
+    if existing_installed is not None:
+        syscalls.update(existing_installed.hooks.seccomp_allow)
+    for package in conflicting_installed:
+        syscalls.update(package.hooks.seccomp_allow)
+    return syscalls
+
+
+def seccomp_update_step(syscalls: set[str], restore: tuple[str, ...]) -> dict[str, Any]:
+    return {
+        "action": "update_seccomp",
+        "allow": sorted(syscalls.difference(restore)),
+        "restore": sorted(syscalls.intersection(restore)),
     }
-    if target_release.hooks.seccomp_allow or (existing_installed and existing_installed.hooks.seccomp_allow):
-        changes[extension_id] = list(target_release.hooks.seccomp_allow)
-    return changes
 
 
 def build_install_execution_plan(
@@ -139,7 +145,6 @@ def build_install_execution_plan(
     archive_path: Path,
     existing_installed: InstalledPackage | None,
     conflicting_installed: list[InstalledPackage],
-    extension_id: str,
     *,
     restore_seccomp: tuple[str, ...] = (),
 ) -> ExecutionPlan:
@@ -200,6 +205,10 @@ def build_install_execution_plan(
     # 4. Extract newly built overlay archive.
     plan.host_steps.append({"action": "extract_overlay", "archive": str(archive_path)})
 
+    syscalls = install_seccomp_syscalls(target_release, existing_installed, conflicting_installed)
+    if syscalls:
+        plan.host_steps.append(seccomp_update_step(syscalls, restore_seccomp))
+
     # 5. Apply aggregated Waydroid properties and run offline upgrade ONCE if needed.
     # Avoid removing keys that the newly installed release is immediately setting.
     effective_remove = sorted(props_to_remove - set(props_to_set.keys()))
@@ -218,13 +227,6 @@ def build_install_execution_plan(
     plan.host_steps.extend(post_host)
     plan.post_runtime_steps.extend(post_rt)
 
-    changes = install_seccomp_changes(extension_id, target_release, existing_installed, conflicting_installed)
-    if changes:
-        plan.host_steps.append({
-            "action": "set_seccomp_allow",
-            "extensions": changes,
-            "restore": list(restore_seccomp),
-        })
     return plan
 
 
@@ -246,6 +248,9 @@ def build_uninstall_execution_plan(
             {"action": "rm_overlay_manifest", "files": list(installed.installed_files)}
         )
 
+    if hooks.seccomp_allow:
+        plan.host_steps.append(seccomp_update_step(set(hooks.seccomp_allow), restore_seccomp))
+
     if installed.props:
         plan.host_steps.append(
             {
@@ -259,10 +264,4 @@ def build_uninstall_execution_plan(
 
     plan.host_steps.extend(post_host)
     plan.post_runtime_steps.extend(post_rt)
-    if hooks.seccomp_allow:
-        plan.host_steps.append({
-            "action": "set_seccomp_allow",
-            "extensions": {installed.extension_id: []},
-            "restore": list(restore_seccomp),
-        })
     return plan
