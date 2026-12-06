@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import pwd
@@ -698,7 +699,13 @@ class MountManager:
                     f"Refusing to mount over existing non-bindfs mount ({fstype}) at {target_str}"
                 )
             if mount_source == source_str:
-                return {"returncode": 0, "stdout": "", "stderr": ""}
+                try:
+                    os.stat(target_str)
+                except OSError as error:
+                    if error.errno != errno.ENOTCONN:
+                        raise MountError(f"Could not check existing shared folder: {error}") from error
+                else:
+                    return {"returncode": 0, "stdout": "", "stderr": ""}
             unmount_res = self._unmount_if_bindfs(target_str)
             if unmount_res["returncode"] != 0:
                 return unmount_res

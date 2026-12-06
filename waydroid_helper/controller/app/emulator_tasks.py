@@ -6,6 +6,7 @@ from contextlib import suppress
 from gettext import gettext as _
 from pathlib import Path
 
+from waydroid_helper.util.host import adb_environment
 from waydroid_helper.util.log import logger
 
 
@@ -59,6 +60,7 @@ class AndroidTasks:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=adb_environment(),
         )
         errors = asyncio.create_task(self._log_errors(proc.stderr))
         try:

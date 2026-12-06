@@ -92,7 +92,15 @@ Waydroid Helper - это графическое приложение, напис
    ./waydroid-helper.AppImage
    ```
 
-> **Примечание**: Для использования общих папок с AppImage необходимо вручную установить файлы служб D-Bus и systemd на хосте. Подробнее см. в разделе [Общие папки не работают](#общие-папки-не-работают).
+AppImage распаковывается перед запуском. Если в `/tmp` мало места или он смонтирован с `noexec`, выберите доступный для записи каталог на файловой системе, где разрешён запуск программ. Оставьте не менее 400 МиБ свободного места.
+
+```sh
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/waydroid-helper"
+mkdir -p "$cache_dir"
+TMPDIR="$cache_dir" ./waydroid-helper.AppImage
+```
+
+Для общих папок нужны службы D-Bus и systemd на хосте. Установите [хостовый пакет](#установка-хостового-пакета-waydroid-helper-hosttargz), если эти службы ещё не установлены пакетом дистрибутива.
 
 ### 4. Ручная сборка и установка
 
@@ -164,24 +172,7 @@ systemctl --user enable waydroid-monitor.service --now
 sudo systemctl enable waydroid-mount.service --now
 ```
 
-Пользователям AppImage необходимо вручную скопировать файлы конфигурации D-Bus и юнитов systemd в соответствующие системные папки, чтобы обеспечить надлежащую функциональность. Вот рекомендуемая файловая структура:
-
-```
-usr
-├── lib
-│   └── systemd
-│       ├── system
-│       │   └── waydroid-mount.service
-│       └── user
-│           └── waydroid-monitor.service
-└── share
-    ├── dbus-1
-    │   ├── system.d
-    │   │   └── id.waydro.Mount.conf
-    │   └── system-services
-    │       └── id.waydro.Mount.service
-
-```
+Пользователи AppImage и Flatpak могут установить службы, исполняемые файлы и политики из [хостового пакета](#установка-хостового-пакета-waydroid-helper-hosttargz).
 
 #### На хосте монтирование видно, но в Android каталог по-прежнему пуст
 

@@ -14,7 +14,7 @@ from typing import Any
 import gi
 
 from waydroid_helper.util import logger
-from waydroid_helper.util.host import FLATPAK, build_script_command
+from waydroid_helper.util.host import FLATPAK, build_script_command, host_environment
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -306,14 +306,8 @@ class TerminalWidget(Gtk.Box):
     def run_command(self, command: str):
         completion_msg = _("Script execution completed. You can close this window.")
         full_command = f"clear; {command}; echo {shlex.quote(completion_msg)}; exit"
-        shell = "/bin/bash" if FLATPAK else os.environ.get("SHELL", "/bin/bash")
-
-        env_vars = os.environ.copy()
-        env_vars["PATH"] = f"/usr/bin:/bin:{os.environ.get('PATH','')}"
-        env_vars["LD_LIBRARY_PATH"] = ""
-        env_vars["LD_PRELOAD"] = ""
-        env_vars["PYTHONPATH"] = ""
-        env_vars["PYTHONHOME"] = ""
+        env_vars = host_environment()
+        shell = "/bin/bash" if FLATPAK else env_vars.get("SHELL", "/bin/bash")
         env_vars["SHELL"] = shell
 
         env_list = [f"{k}={v}" for k, v in env_vars.items()]
@@ -330,10 +324,10 @@ class TerminalWidget(Gtk.Box):
         # Spawn a non-interactive shell to execute the command so the command itself is not echoed
         self.terminal.spawn_async(
             Vte.PtyFlags.DEFAULT,
-            os.path.expanduser("~"),
+            env_vars.get("HOME", os.path.expanduser("~")),
             [shell, "-c", full_command],
             env_list,
-            GLib.SpawnFlags.DEFAULT,
+            GLib.SpawnFlags(Vte.SPAWN_NO_PARENT_ENVV),
             None,
             None,
             -1,

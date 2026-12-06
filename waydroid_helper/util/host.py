@@ -5,11 +5,16 @@ import configparser
 import os
 import re
 import shlex
+import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 FLATPAK = Path("/.flatpak-info").is_file()
 APP_ID = "com.jaoushingan.WaydroidHelper"
+APPIMAGE_DIR = os.environ.get("WAYDROID_HELPER_APPDIR")
+_HOST_ENV_PREFIX = "WAYDROID_HELPER_HOST_"
+_SYSTEM_PATH = "/usr/bin:/bin"
+_INTERPRETER_ENV = ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH", "PYTHONHOME")
 REQUIRED_MOUNT_METHODS = frozenset(
     {
         "ListMounts",
@@ -155,6 +160,55 @@ def host_command(*argv: str, env: dict[str, str] | None = None) -> list[str]:
     return ["flatpak-spawn", "--host", "--watch-bus", *overrides, "--", *argv]
 
 
+def host_environment(
+    overrides: dict[str, str] | None = None, *, system_path: bool = False
+) -> dict[str, str]:
+    """Environment for local host commands and the flatpak-spawn client."""
+    env = os.environ.copy()
+    if APPIMAGE_DIR:
+        host_values = {
+            key.removeprefix(_HOST_ENV_PREFIX): value
+            for key, value in env.items()
+            if key.startswith(_HOST_ENV_PREFIX)
+        }
+        for key, value in list(env.items()):
+            if (
+                key.startswith((
+                    _HOST_ENV_PREFIX, "APPIMAGE_", "SHARUN_", "CROSS_LIBC_",
+                    "HOST_XDG_", "REAL_XDG_",
+                ))
+                or key in (
+                    "APPDIR", "APPIMAGE", "APPOFFSET", "ARGV0", "OWD", "URUNTIME",
+                    "URUNTIME_DIR", "HOSTPATH", "HOST_HOME", "HOST_KERNEL_VERSION",
+                    "REAL_HOME", "PATH_MAPPING",
+                )
+                or APPIMAGE_DIR in value
+            ):
+                del env[key]
+        for key, value in host_values.items():
+            if value:
+                env[key] = value[1:]
+            else:
+                env.pop(key, None)
+
+    if system_path:
+        path = f"{_SYSTEM_PATH}{os.pathsep}{env.get('PATH', '')}"
+        env["PATH"] = os.pathsep.join(dict.fromkeys(filter(None, path.split(os.pathsep))))
+        for key in _INTERPRETER_ENV:
+            env.pop(key, None)
+    env.update(overrides or {})
+    return env
+
+
+def adb_environment(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    if FLATPAK:
+        return {**os.environ, **(overrides or {})}
+    env = host_environment(overrides, system_path=True)
+    if APPIMAGE_DIR and not shutil.which("adb", path=env["PATH"]):
+        env["PATH"] += os.pathsep + str(Path(APPIMAGE_DIR) / "bin")
+    return env
+
+
 def host_app_file(path: str) -> str:
     """Locate a read-only application resource for an unprivileged host process.
 
@@ -197,6 +251,10 @@ def host_data_dir() -> Path:
     # host XDG directory in HOST_XDG_DATA_HOME while isolating its own cache.
     if FLATPAK:
         return Path(os.environ.get("HOST_XDG_DATA_HOME") or Path.home() / ".local/share")
+    if APPIMAGE_DIR:
+        env = host_environment()
+        home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+        return Path(env.get("XDG_DATA_HOME") or home / ".local/share")
     return Path(GLib.get_user_data_dir())
 
 
@@ -205,21 +263,25 @@ def host_config_dir() -> Path:
 
     if FLATPAK:
         return Path(os.environ.get("HOST_XDG_CONFIG_HOME") or Path.home() / ".config")
+    if APPIMAGE_DIR:
+        env = host_environment()
+        home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+        return Path(env.get("XDG_CONFIG_HOME") or home / ".config")
     return Path(GLib.get_user_config_dir())
 
 
-def system_command(argv: list[str]) -> list[str]:
+def system_command(argv: list[str], env: dict[str, str] | None = None) -> list[str]:
     if not FLATPAK:
         return argv
     cli = os.environ.get("WAYDROID_CLI_PATH")
     if argv[:2] == ["pkexec", cli]:
         # The authenticated executable must be the administrator-installed
         # helper, even for a user-installed or locally overridden Flatpak.
-        return host_command("pkexec", "/usr/bin/waydroid-cli", *argv[2:])
+        return host_command("pkexec", "/usr/bin/waydroid-cli", *argv[2:], env=env)
     if argv[0] in ("waydroid", "systemctl"):
-        return host_command(*argv)
+        return host_command(*argv, env=env)
     if argv[0] == cli and argv[1:2] == ["get_gpu_info"]:
-        return host_command("/bin/bash", host_app_file(argv[0]), *argv[1:])
+        return host_command("/bin/bash", host_app_file(argv[0]), *argv[1:], env=env)
     return argv
 
 

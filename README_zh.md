@@ -92,7 +92,15 @@ Flatpak 版运行在 GNOME 51 沙盒环境中，默认内置 Casilda 内嵌窗�
    ./waydroid-helper.AppImage
    ```
 
-> **注意**：AppImage 用户如需使用共享文件夹，还需手动在宿主机配置 D-Bus 与 systemd 服务文件，详见[共享文件夹不工作](#共享文件夹不工作)。
+AppImage 会先解包再启动。如果 `/tmp` 空间不足或以 `noexec` 挂载，请在可执行的文件系统上选一个可写目录，预留至少 400 MiB。
+
+```sh
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/waydroid-helper"
+mkdir -p "$cache_dir"
+TMPDIR="$cache_dir" ./waydroid-helper.AppImage
+```
+
+共享文件夹使用宿主机的 D-Bus 和 systemd 服务。若发行版软件包尚未提供这些服务，请[安装宿主包](#安装宿主包waydroid-helper-hosttargz)。
 
 ### 4. 手动构建和安装
 
@@ -162,24 +170,7 @@ systemctl --user enable waydroid-monitor.service --now
 sudo systemctl enable waydroid-mount.service --now
 ```
 
-对于 AppImage 用户，您需要手动将 D-Bus 配置文件和 systemd 单元文件复制到各自的系统位置以启用正确的功能。建议的文件结构如下：
-
-```
-usr
-├── lib
-│   └── systemd
-│       ├── system
-│       │   └── waydroid-mount.service
-│       └── user
-│           └── waydroid-monitor.service
-└── share
-    ├── dbus-1
-    │   ├── system.d
-    │   │   └── id.waydro.Mount.conf
-    │   └── system-services
-    │       └── id.waydro.Mount.service
-
-```
+AppImage 和 Flatpak 用户可通过[宿主包](#安装宿主包waydroid-helper-hosttargz)安装服务、可执行文件和策略文件。
 
 #### 宿主显示已挂载，Android 里的目录仍然是空的
 

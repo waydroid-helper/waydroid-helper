@@ -12,6 +12,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from waydroid_helper.controller.app.embedded_session import waydroid_output
 from waydroid_helper.controller.app.emulator_preferences import add_spin, add_switch
+from waydroid_helper.util.host import adb_environment
 from waydroid_helper.util.log import logger
 
 
@@ -75,6 +76,7 @@ async def device_command(serial, *args, timeout=30):
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=adb_environment(),
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)

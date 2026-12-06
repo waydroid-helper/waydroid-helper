@@ -53,7 +53,9 @@ from waydroid_helper.extensions.resolver import (
 )
 from waydroid_helper.models import SessionState as WaydroidState
 from waydroid_helper.util.arch import host as detect_host_arch
-from waydroid_helper.util.host import check_host_components, host_data_dir, system_command
+from waydroid_helper.util.host import (
+    FLATPAK, check_host_components, host_data_dir, host_environment, system_command,
+)
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.task import Task
@@ -82,16 +84,12 @@ async def default_command_runner(
     env: dict[str, str] | None = None,
     on_line: LineHandler | None = None,
 ) -> int:
-    proc_env = os.environ.copy()
-    if env:
-        proc_env.update(env)
-
     proc = await asyncio.create_subprocess_exec(
-        *system_command(argv),
+        *system_command(argv, env=env),
         stdin=asyncio.subprocess.PIPE if "run_tx" in argv else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        env=proc_env,
+        env=host_environment(env, system_path=not FLATPAK),
     )
     assert proc.stdout is not None
     try:

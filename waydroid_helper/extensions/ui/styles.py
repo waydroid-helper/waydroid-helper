@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gdk, Gtk, Pango
+from gi.repository import Adw, Gdk, Gtk, Pango
 
 _STYLE_LOADED = False
 
@@ -120,7 +120,13 @@ def create_badge(text: str, variant_class: str = "ext-pill-muted") -> Gtk.Label:
     return label
 
 
-def badge_strip(badges: list[tuple[str, str]]) -> Gtk.FlowBox:
+def badge_strip(badges: list[tuple[str, str]]) -> Gtk.Widget:
+    if hasattr(Adw, "WrapBox"):
+        strip = Adw.WrapBox(child_spacing=6, line_spacing=4, align=0.0)
+        strip.add_css_class("ext-tags")
+        for text, style in badges:
+            strip.append(create_badge(text, style))
+        return strip
     strip = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
                         max_children_per_line=max(1, len(badges)), column_spacing=6, row_spacing=4)
     strip.add_css_class("ext-tags")

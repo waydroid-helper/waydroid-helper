@@ -24,26 +24,35 @@ import sys
 import signal
 import locale
 import gettext
-import shutil
 from argparse import ArgumentParser
 
 VERSION = '@VERSION@'
 BUILD_APPIMAGE = '@build_appimage@'
 if BUILD_APPIMAGE == 'True':
-    appdir = os.environ.get('APPDIR')
-    pkgdatadir = os.path.join(appdir, '@pkgdatadir@'.lstrip('/'))
-    os.environ['XDG_DATA_DIRS']=f"{os.environ.get('XDG_DATA_DIRS','')}:{os.path.join(appdir, '@datadir@'.lstrip('/'))}"
-    os.environ['PATH']=f"{os.path.join(appdir, '@bindir@'.lstrip('/'))}:{os.environ.get('PATH','')}"
-    cli_path = os.path.join(appdir, '@bindir@'.strip('/'),'waydroid-cli')
-    dest_path = os.path.join('/tmp', 'waydroid-helper', 'waydroid-cli')
-    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-    shutil.copy(cli_path, dest_path) 
-    os.environ['WAYDROID_CLI_PATH']=dest_path
-    localedir = os.path.join(appdir, '@localedir@'.lstrip('/'))
+    # Resolve paths relative to this launcher's installation prefix so the script
+    # works both when installed under /usr during build-time tracing and inside a
+    # sharun AppDir (where AppDir itself is the prefix, with no /usr directory).
+    prefix = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    pkgdatadir = os.path.join(prefix, os.path.relpath('@pkgdatadir@', '@prefix@'))
+    datadir = os.path.join(prefix, os.path.relpath('@datadir@', '@prefix@'))
+    bindir = os.path.join(prefix, os.path.relpath('@bindir@', '@prefix@'))
+    libdir = os.path.join(prefix, os.path.relpath('@libdir@', '@prefix@'))
+    localedir = os.path.join(prefix, os.path.relpath('@localedir@', '@prefix@'))
+
+    xdg_dirs = [d for d in os.environ.get('XDG_DATA_DIRS', '').split(os.pathsep) if d]
+    if not xdg_dirs:
+        xdg_dirs = ['/usr/local/share', '/usr/share']
+    if datadir not in xdg_dirs:
+        os.environ['XDG_DATA_DIRS'] = os.pathsep.join([datadir, *xdg_dirs])
+
+    if os.path.realpath(os.environ.get('APPDIR') or '/') == prefix:
+        os.environ['WAYDROID_HELPER_APPDIR'] = prefix
+    os.environ['WAYDROID_CLI_PATH'] = os.path.join(bindir, 'waydroid-cli')
 else:
     pkgdatadir = '@pkgdatadir@'
     localedir = '@localedir@'
-    os.environ['WAYDROID_CLI_PATH']=os.path.join('@bindir@','waydroid-cli')
+    libdir = '@libdir@'
+    os.environ['WAYDROID_CLI_PATH'] = os.path.join('@bindir@', 'waydroid-cli')
 project_name = '@project_name@'
 
 sys.path.insert(1, pkgdatadir)
@@ -70,9 +79,6 @@ def start_gui(emulator=False):
             os.environ['XDG_DATA_DIRS'] = datadir + os.pathsep + dirs
     import gi
 
-    libdir = '@libdir@'
-    if BUILD_APPIMAGE == 'True':
-        libdir = os.path.join(appdir, libdir.lstrip('/'))
     if emulator:
         # GI must find the typelibs and libraries from this installation.
         repo = gi.Repository.get_default()

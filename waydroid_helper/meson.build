@@ -11,19 +11,20 @@ conf = configuration_data()
 conf.set('EMBEDDED_WINDOW', has_embedded_window ? 'True' : 'False')
 conf.set('GAMEPAD', has_gamepad ? 'True' : 'False')
 conf.set('VERSION', meson.project_version())
+conf.set('prefix', get_option('prefix'))
 conf.set('localedir', get_option('prefix') / get_option('localedir'))
 conf.set('pkgdatadir', pkgdatadir)
 conf.set('libdir', get_option('prefix') / get_option('libdir'))
 conf.set('datadir', get_option('prefix') / get_option('datadir'))
 conf.set('bindir', get_option('prefix') / get_option('bindir'))
 conf.set('project_name',  meson.project_name())
+conf.set('PYTHON', python.find_installation('python3').full_path())
 build_appimage = get_option('build_appimage')
 
 if build_appimage 
     conf.set('build_appimage', 'True')
 else
     conf.set('build_appimage', 'False')
-    conf.set('PYTHON', python.find_installation('python3').path())
 endif
 
 configure_file(input: 'build_features.py.in', output: 'build_features.py',

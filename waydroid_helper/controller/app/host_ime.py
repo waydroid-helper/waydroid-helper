@@ -8,6 +8,7 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, Graphene, Gtk
 
+from waydroid_helper.util.host import adb_environment
 from waydroid_helper.util.log import logger
 
 
@@ -50,6 +51,7 @@ async def _content_pipe(serial, user, package, command, uri):
     proc = await asyncio.create_subprocess_exec(
         "adb", "-s", serial, "shell", "-T", script, stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        env=adb_environment(),
     )
     try:
         yield proc

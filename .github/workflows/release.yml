@@ -11,60 +11,45 @@ on:
         required: true
 
 env:
-  PYTHON_VERSION: '3.x'
   CACHE_KEY_PREFIX: 'waydroid-helper'
 
 jobs:
   build-linux:
-    name: Build for Linux (${{ matrix.arch }})
+    name: Build AppImage (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
-          - arch: x64
-            runner: ubuntu-22.04
+          - arch: x86_64
+            runner: ubuntu-24.04
             artifact-name: linux-x64-dist
-          - arch: arm64
+          - arch: aarch64
             runner: ubuntu-24.04-arm
             artifact-name: linux-arm64-dist
+    container: ghcr.io/pkgforge-dev/archlinux:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag_name || github.ref }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Prepare Anylinux container
+        uses: pkgforge-dev/anylinux-setup-action@v6
 
-      - name: Install dependencies
-        run: |
-          sudo add-apt-repository ppa:ichigo666/ppa
-          sudo apt-get update
-          sudo apt-get upgrade -y
-          sudo apt-get install desktop-file-utils software-properties-common -y
-          sudo apt-get install libgtk-4-1 libgtk-4-dev libadwaita-1-dev libadwaita-1-0 libgirepository1.0-dev gcc libcairo2-dev pkg-config python3-dev gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 libvte-2.91-gtk4-dev -y
-          sudo apt-get install gettext ninja-build adb fakeroot librsvg2-bin libdbus-1-dev \
-            build-essential python3-pip python3-venv -y
+      - name: Install build and runtime dependencies
+        run: /bin/sh appimage/get-dependencies.sh
 
-      - name: Set up Python virtual environment
-        run: |
-          python3 -m venv venv
-          source venv/bin/activate
-          pip install --upgrade pip
-          pip install meson pycairo "PyGObject==3.50.0" pywayland
-
-      - name: Build package
-        run: |
-          source venv/bin/activate
-          appimage/build.sh
+      - name: Build and test AppImage
+        env:
+          UPINFO: gh-releases-zsync|${{ github.repository_owner }}|${{ github.event.repository.name }}|latest|*${{ matrix.arch }}.AppImage.zsync
+        run: /bin/sh appimage/build.sh
 
       - name: Store the distribution packages
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact-name }}
-          path: AppDir/dist/
+          path: AppDir/dist/*.AppImage*
+          if-no-files-found: error
 
   build-flatpak:
     name: Build Flatpak (${{ matrix.arch }})

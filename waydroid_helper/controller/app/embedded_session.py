@@ -7,7 +7,7 @@ from gettext import gettext as _
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from waydroid_helper.util.host import display_directory, host_command
+from waydroid_helper.util.host import display_directory, host_command, host_environment
 
 import gi
 from gi.repository import GLib
@@ -28,11 +28,12 @@ def compositor_type():
 
 
 async def waydroid_output(*arguments):
+    overrides = {"LC_ALL": "C"}
     process = await asyncio.create_subprocess_exec(
-        *host_command("waydroid", *arguments, env={"LC_ALL": "C"}),
+        *host_command("waydroid", *arguments, env=overrides),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "LC_ALL": "C"},
+        env=host_environment(overrides, system_path=True),
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(), 20)
@@ -102,7 +103,7 @@ class EmbeddedSession:
                 overrides["GRID_UNIT_PX"] = str(dpi // 20)
             self.launcher = await asyncio.create_subprocess_exec(
                 *host_command("waydroid", "show-full-ui", env=overrides),
-                env={**os.environ, **overrides},
+                env=host_environment(overrides, system_path=True),
             )
             logger.info(
                 "Starting embedded Waydroid on %s (pid %s)", self.socket, self.launcher.pid

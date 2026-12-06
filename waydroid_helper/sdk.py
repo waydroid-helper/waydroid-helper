@@ -101,7 +101,7 @@ class WaydroidSDK:
     async def restart_container(self, wait: bool = False) -> bool:
         """"""
         try:
-            command = f"pkexec {os.environ['WAYDROID_CLI_PATH']} restart_container"
+            command = shlex.join(["pkexec", os.environ["WAYDROID_CLI_PATH"], "restart_container"])
             if wait:
                 await self._subprocess.submit(command, flag=True, shell=False).get()
             else:
@@ -114,12 +114,10 @@ class WaydroidSDK:
     async def upgrade(self, offline: bool = False) -> bool:
         """Upgrade Waydroid"""
         try:
+            argv = ["pkexec", os.environ["WAYDROID_CLI_PATH"], "upgrade"]
             if offline:
-                cmd = f"pkexec {os.environ['WAYDROID_CLI_PATH']} upgrade -o"
-            else:
-                cmd = f"pkexec {os.environ['WAYDROID_CLI_PATH']} upgrade"
-            
-            await self._subprocess.submit(cmd, flag=True, shell=False).get()
+                argv.append("-o")
+            await self._subprocess.submit(shlex.join(argv), flag=True, shell=False).get()
             return True
         except SubprocessError as e:
             logger.error(f"Failed to upgrade Waydroid: {e}")

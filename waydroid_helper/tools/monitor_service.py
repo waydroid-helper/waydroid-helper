@@ -1,5 +1,6 @@
 import ctypes
 import ctypes.util
+import errno
 import logging
 import os
 import select
@@ -153,6 +154,12 @@ class Monitor:
     def sync_mounts_for_user(self, user_id: str) -> None:
         configured = set(self.get_mount_pairs_for_user(user_id))
         self.mounted_pairs &= configured
+        for pair in tuple(self.mounted_pairs):
+            try:
+                os.stat(pair[1])
+            except OSError as error:
+                if error.errno == errno.ENOTCONN:
+                    self.mounted_pairs.remove(pair)
         for stale in list(self.failed_pairs):
             if stale not in configured:
                 del self.failed_pairs[stale]

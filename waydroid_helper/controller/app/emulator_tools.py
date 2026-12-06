@@ -9,7 +9,7 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from waydroid_helper.compat_widget.file_dialog import FileDialog
-from waydroid_helper.util.host import FLATPAK, host_command, host_data_dir
+from waydroid_helper.util.host import FLATPAK, adb_environment, host_command, host_data_dir
 from waydroid_helper.controller.app.emulator_display import device_command
 from waydroid_helper.controller.app.emulator_preferences import EmulatorPreferences
 from waydroid_helper.controller.app.emulator_location import VirtualLocation
@@ -125,6 +125,7 @@ class EmulatorTools:
                 f"echo $$; exec screenrecord {remote}",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=adb_environment(),
             )
             line = await asyncio.wait_for(proc.stdout.readline(), 8)
             if not line.strip().isdigit():

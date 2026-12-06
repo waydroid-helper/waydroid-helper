@@ -2,8 +2,10 @@ import asyncio
 import os
 import re
 import secrets
+import shlex
 from collections.abc import Callable
 
+from waydroid_helper.util.host import adb_environment
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.subprocess_manager import SubprocessError, SubprocessManager
 
@@ -108,6 +110,7 @@ class AdbHelper:
         proc = await asyncio.create_subprocess_exec(
             "adb", "-s", self.serial, "shell", "dumpsys", "-t", "1", "input",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=adb_environment(),
         )
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=2)
@@ -146,7 +149,8 @@ class AdbHelper:
                 logger.error(f"scrcpy-server not found at {SCRCPY_SERVER_PATH_ON_PC}")
                 return False
             await self.sm.submit(
-                f"adb -s {self.serial} push {SCRCPY_SERVER_PATH_ON_PC} {SCRCPY_SERVER_PATH_ON_DEVICE}",
+                shlex.join(["adb", "-s", self.serial, "push",
+                            SCRCPY_SERVER_PATH_ON_PC, SCRCPY_SERVER_PATH_ON_DEVICE]),
                 shell=False
             ).get()
             return True

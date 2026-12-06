@@ -92,7 +92,15 @@ For building the Flatpak from source and details on sandbox permissions, see the
    ./waydroid-helper.AppImage
    ```
 
-> **Note**: To use shared folders with the AppImage, you need to manually set up the D-Bus and systemd service files on the host. See [Shared Folders not working](#shared-folders-not-working).
+The AppImage extracts before starting. If `/tmp` lacks space or is mounted with `noexec`, choose a writable directory on an executable filesystem with at least 400 MiB free.
+
+```sh
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/waydroid-helper"
+mkdir -p "$cache_dir"
+TMPDIR="$cache_dir" ./waydroid-helper.AppImage
+```
+
+Shared folders use the host D-Bus and systemd services. Install the [host package](#install-the-host-package-waydroid-helper-hosttargz) if your distribution package has not already installed them.
 
 ### 4. Manual Build and Installation
 
@@ -162,24 +170,7 @@ systemctl --user enable waydroid-monitor.service --now
 sudo systemctl enable waydroid-mount.service --now
 ```
 
-For AppImage users, you need to manually copy the D-Bus configuration files and systemd unit files to their respective system locations to enable proper functionality. Here's the suggested file structure:
-
-```
-usr
-├── lib
-│   └── systemd
-│       ├── system
-│       │   └── waydroid-mount.service
-│       └── user
-│           └── waydroid-monitor.service
-└── share
-    ├── dbus-1
-    │   ├── system.d
-    │   │   └── id.waydro.Mount.conf
-    │   └── system-services
-    │       └── id.waydro.Mount.service
-
-```
+AppImage and Flatpak users can install the services together with their executables and policy files from the [host package](#install-the-host-package-waydroid-helper-hosttargz).
 
 #### The host shows a mount but Android still shows an empty folder
 

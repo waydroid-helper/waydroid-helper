@@ -2,20 +2,42 @@
 import asyncio
 from dataclasses import dataclass, field
 from collections import deque
+from gettext import gettext as _
 import os
 import sys
 import shlex
 from typing import TypedDict
 
-from .host import system_command
+from .host import APPIMAGE_DIR, adb_environment, host_environment, system_command
+
+
+_APPIMAGE_PATH = os.environ.get("APPIMAGE") if APPIMAGE_DIR else None
+try:
+    _appimage_stat = os.stat(_APPIMAGE_PATH) if _APPIMAGE_PATH else None
+except OSError:
+    _appimage_stat = None
 
 
 async def launch_helper(*args: str) -> asyncio.subprocess.Process:
-    if getattr(sys, "frozen", False):
-        launcher = [os.environ.get("APPIMAGE") or sys.executable]
+    if _APPIMAGE_PATH:
+        try:
+            current = os.stat(_APPIMAGE_PATH)
+        except OSError:
+            current = None
+        if (
+            _appimage_stat is None or current is None
+            or not os.path.samestat(_appimage_stat, current)
+            or _appimage_stat.st_mtime_ns != current.st_mtime_ns
+        ):
+            raise FileNotFoundError(_("The AppImage moved or changed. Reopen Waydroid Helper."))
+        launcher = [_APPIMAGE_PATH]
+    elif APPIMAGE_DIR:
+        launcher = [os.path.join(APPIMAGE_DIR, "AppRun")]
+    elif getattr(sys, "frozen", False):
+        launcher = [sys.executable]
     else:
         launcher = [sys.executable, os.path.abspath(sys.argv[0])]
-    env = os.environ.copy()
+    env = host_environment() if APPIMAGE_DIR else os.environ.copy()
     env.pop("WAYDROID_HELPER_EMULATOR", None)
     return await asyncio.create_subprocess_exec(*launcher, *args, env=env)
 
@@ -172,16 +194,6 @@ class SubprocessManager:
     def is_running_in_flatpak(self):
         return "container" in os.environ
 
-    def _build_env(self, env: dict[str, str] | None = None) -> dict[str, str]:
-        return {
-            **os.environ.copy(),
-            **(env or {}),
-            "PATH": f"/usr/bin:/bin:{os.environ['PATH']}",
-            "LD_LIBRARY_PATH": "",
-            "PYTHONPATH": "",
-            "PYTHONHOME": "",
-        }
-
     async def _spawn_process_unlocked(
         self,
         command: str,
@@ -192,18 +204,21 @@ class SubprocessManager:
         if self._semaphore is None:
             raise RuntimeError("Semaphore is not initialized")
 
-        env_vars = self._build_env(env)
         if shell:
             return await asyncio.create_subprocess_shell(
                 command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=env_vars,
+                env=host_environment(env, system_path=True),
                 preexec_fn=os.setsid if flag else None,
             )
-        command_list = system_command(shlex.split(command))
+        argv = shlex.split(command)
+        if argv[0] == "adb":
+            env_vars = adb_environment(env)
+        else:
+            env_vars = host_environment(env, system_path=True)
         return await asyncio.create_subprocess_exec(
-            *command_list,
+            *system_command(argv, env=env),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env_vars,

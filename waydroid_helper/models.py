@@ -22,7 +22,7 @@ from gettext import gettext as _
 from gi.repository import GObject
 
 from waydroid_helper.util import logger
-from waydroid_helper.util.host import host_command
+from waydroid_helper.util.host import host_command, host_environment
 
 
 def _get_valid_images_path() -> str:
@@ -42,7 +42,7 @@ def _get_valid_images_path() -> str:
         path = subprocess.check_output(
             host_command("sh", "-c", probe, "waydroid-images",
                          "/etc/waydroid-extra/images", "/usr/share/waydroid-extra/images"),
-            text=True, timeout=5,
+            text=True, timeout=5, env=host_environment(system_path=True),
         ).strip()
         if path:
             return path
