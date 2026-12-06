@@ -163,23 +163,22 @@ class WorkspaceManager:
             widget = self.get_widget_at_position(x, y)
             if capabilities.is_selected(widget):
                 local_x, local_y = self.global_to_local_coords(widget, x, y)
-                if (
-                    isinstance(widget, capabilities.ResizableWidget)
-                    and widget.supports_resizing()
-                ):
-                    width = widget.get_allocated_width()
-                    height = widget.get_allocated_height()
-                    anchor_getter = getattr(widget, "get_resize_handle_anchor", None)
-                    anchor = anchor_getter(width, height) if anchor_getter is not None else None
-                    direction = ResizeGeometryCalculator.handle_at(
-                        local_x, local_y, width, height, anchor=anchor
-                    )
-                    cursor_name = self._RESIZE_CURSORS.get(direction)
+                direction = self._resize_handle_at(widget, local_x, local_y)
+                cursor_name = self._RESIZE_CURSORS.get(direction)
                 if cursor_name is None and capabilities.hit_test_sub_handle(
                     widget, local_x, local_y
                 ):
                     cursor_name = "grab"
         self._set_cursor_name(cursor_name)
+
+    def _resize_handle_at(self, widget, x, y):
+        if not isinstance(widget, capabilities.ResizableWidget) or not widget.supports_resizing():
+            return None
+        width = widget.get_allocated_width()
+        height = widget.get_allocated_height()
+        anchor_getter = getattr(widget, "get_resize_handle_anchor", None)
+        anchor = anchor_getter(width, height) if anchor_getter is not None else None
+        return ResizeGeometryCalculator.handle_at(x, y, width, height, anchor=anchor)
 
     def _set_cursor_name(self, name):
         if name != self._cursor_name:
@@ -233,22 +232,23 @@ class WorkspaceManager:
         self.interaction_start_x = x
         self.interaction_start_y = y
         
-        resize_direction = capabilities.check_resize_direction(widget, local_x, local_y)
+        resize_direction = self._resize_handle_at(widget, local_x, local_y) if was_selected else None
+        self.pending_sub_handle = (
+            capabilities.hit_test_sub_handle(widget, local_x, local_y)
+            if was_selected and resize_direction is None
+            else None
+        )
+        if resize_direction is None and self.pending_sub_handle is None:
+            resize_direction = capabilities.check_resize_direction(widget, local_x, local_y)
         if resize_direction:
             if capabilities.supports_editing_interaction(widget):
                 self.clear_all_selections(reset_interaction=False)
                 capabilities.set_selected(widget, True)
 
             self.pending_resize_direction = resize_direction
-            self.pending_sub_handle = None
             return
         
         self.pending_resize_direction = None
-        self.pending_sub_handle = (
-            capabilities.hit_test_sub_handle(widget, local_x, local_y)
-            if was_selected
-            else None
-        )
         
         capabilities.notify_click(widget, local_x, local_y)
 
