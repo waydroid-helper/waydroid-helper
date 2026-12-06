@@ -2,7 +2,6 @@
 import asyncio
 from dataclasses import dataclass, field
 from collections import deque
-from gettext import gettext as _
 import os
 import sys
 import shlex
@@ -12,24 +11,10 @@ from .host import APPIMAGE_DIR, adb_environment, host_environment, system_comman
 
 
 _APPIMAGE_PATH = os.environ.get("APPIMAGE") if APPIMAGE_DIR else None
-try:
-    _appimage_stat = os.stat(_APPIMAGE_PATH) if _APPIMAGE_PATH else None
-except OSError:
-    _appimage_stat = None
 
 
 async def launch_helper(*args: str) -> asyncio.subprocess.Process:
     if _APPIMAGE_PATH:
-        try:
-            current = os.stat(_APPIMAGE_PATH)
-        except OSError:
-            current = None
-        if (
-            _appimage_stat is None or current is None
-            or not os.path.samestat(_appimage_stat, current)
-            or _appimage_stat.st_mtime_ns != current.st_mtime_ns
-        ):
-            raise FileNotFoundError(_("The AppImage moved or changed. Reopen Waydroid Helper."))
         launcher = [_APPIMAGE_PATH]
     elif APPIMAGE_DIR:
         launcher = [os.path.join(APPIMAGE_DIR, "AppRun")]

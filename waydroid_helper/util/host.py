@@ -12,7 +12,6 @@ from pathlib import Path
 FLATPAK = Path("/.flatpak-info").is_file()
 APP_ID = "com.jaoushingan.WaydroidHelper"
 APPIMAGE_DIR = os.environ.get("WAYDROID_HELPER_APPDIR")
-_HOST_ENV_PREFIX = "WAYDROID_HELPER_HOST_"
 _SYSTEM_PATH = "/usr/bin:/bin"
 _INTERPRETER_ENV = ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH", "PYTHONHOME")
 REQUIRED_MOUNT_METHODS = frozenset(
@@ -166,17 +165,25 @@ def host_environment(
     """Environment for local host commands and the flatpak-spawn client."""
     env = os.environ.copy()
     if APPIMAGE_DIR:
-        host_values = {
-            key.removeprefix(_HOST_ENV_PREFIX): value
-            for key, value in env.items()
-            if key.startswith(_HOST_ENV_PREFIX)
-        }
+        if "HOSTPATH" in env:
+            env["PATH"] = env["HOSTPATH"]
+        for key in ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
+            host_key = f"HOST_{key}"
+            if host_key in env:
+                env[key] = env[host_key]
+        portable_config = env.get("REAL_HOME") or env.get("REAL_XDG_CONFIG_HOME")
+        if portable_config and env.get("GSETTINGS_BACKEND") == "keyfile":
+            env.pop("GSETTINGS_BACKEND")
+
+        app_prefix = f"{APPIMAGE_DIR}/"
         for key, value in list(env.items()):
-            if (
-                key.startswith((
-                    _HOST_ENV_PREFIX, "APPIMAGE_", "SHARUN_", "CROSS_LIBC_",
-                    "HOST_XDG_", "REAL_XDG_",
-                ))
+            if key in ("PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS"):
+                env[key] = os.pathsep.join(
+                    entry for entry in value.split(os.pathsep)
+                    if entry != APPIMAGE_DIR and not entry.startswith(app_prefix)
+                )
+            elif (
+                key.startswith(("APPIMAGE_", "SHARUN_", "CROSS_LIBC_", "HOST_XDG_", "REAL_XDG_"))
                 or key in (
                     "APPDIR", "APPIMAGE", "APPOFFSET", "ARGV0", "OWD", "URUNTIME",
                     "URUNTIME_DIR", "HOSTPATH", "HOST_HOME", "HOST_KERNEL_VERSION",
@@ -185,11 +192,6 @@ def host_environment(
                 or APPIMAGE_DIR in value
             ):
                 del env[key]
-        for key, value in host_values.items():
-            if value:
-                env[key] = value[1:]
-            else:
-                env.pop(key, None)
 
     if system_path:
         path = f"{_SYSTEM_PATH}{os.pathsep}{env.get('PATH', '')}"

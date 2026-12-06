@@ -163,70 +163,16 @@ do
 	done
 done
 
-deploy_tmp_dir="$tools_dir/deploy"
-mkdir -p "$deploy_tmp_dir"
-TMPDIR="$deploy_tmp_dir" "$QUICK_SHARUN" "$@"
-
-# Save values changed by AppRun and sharun before sourcing the bundle hooks.
-# A leading 1 preserves an explicitly empty value. An empty record means unset.
-{
-	head -n 1 "$APPDIR/AppRun.sh"
-	cat <<-'EOF'
-		for name in PATH HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME \
-		    XDG_DATA_DIRS XDG_CONFIG_DIRS LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH PYTHONHOME \
-		    GI_TYPELIB_PATH GIO_MODULE_DIR GIO_LAUNCH_DESKTOP GSETTINGS_SCHEMA_DIR \
-		    GSETTINGS_BACKEND GSK_RENDERER GTK_PATH GTK_EXE_PREFIX GTK_DATA_PREFIX GTK_IM_MODULE_FILE \
-		    VK_DRIVER_FILES __EGL_VENDOR_LIBRARY_DIRS __EGL_VENDOR_LIBRARY_FILENAMES \
-		    __GLX_VENDOR_LIBRARY_NAME MESA_LOADER_DRIVER_OVERRIDE LIBGL_KOPPER_DRI2 \
-		    VTEST_SOCKET_NAME SSL_CERT_FILE SSL_CERT_DIR XKB_CONFIG_ROOT LOCPATH
-		do
-		    eval 'value=${'"$name"'+1${'"$name"'}}'
-		    export "WAYDROID_HELPER_HOST_$name=$value"
-		done
-		export WAYDROID_HELPER_HOST_PATH="1${HOSTPATH-${PATH#"$APPDIR/bin:"}}"
-		for name in HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME; do
-		    eval 'value=${REAL_'"$name"'-}'
-		    if [ -n "$value" ]; then
-		        export "WAYDROID_HELPER_HOST_$name=1$value"
-		    fi
-		done
-		unset name value
-	EOF
-	tail -n +2 "$APPDIR/AppRun.sh"
-} > "$APPDIR/AppRun.sh.new"
-mv "$APPDIR/AppRun.sh.new" "$APPDIR/AppRun.sh"
-chmod +x "$APPDIR/AppRun.sh"
-
-# Map relocated paths inside each process. A /tmp symlink would point all
-# instances of this build at whichever AppDir started last.
-path_hook="$APPDIR/bin/01-path-mapping-hardcoded.hook"
-if [ -f "$path_hook" ]; then
-	tar -xf "$deploy_tmp_dir/sharun+helper-libs-$(uname -m).tar" \
-		-C "$APPDIR/lib/sharun-preload" path-mapping.so
-	{
-		sed -n '/^_tmp_\(bin\|lib\|share\)=/p' "$path_hook"
-		cat <<-'EOF'
-			for mapping in "${_tmp_bin:-}:bin" "${_tmp_lib:-}:lib" "${_tmp_share:-}:share"; do
-			    path=${mapping%%:*}
-			    if [ -n "$path" ]; then
-			        export PATH_MAPPING="/tmp/$path:$APPDIR/${mapping#*:}${PATH_MAPPING:+,$PATH_MAPPING}"
-			    fi
-			done
-			unset mapping path _tmp_bin _tmp_lib _tmp_share
-		EOF
-	} > "$path_hook.new"
-	mv "$path_hook.new" "$path_hook"
-fi
+"$QUICK_SHARUN" "$@"
 
 # The recipe tools share the bundle's libraries and have their own sharun
 # preload list. The loader applies it to each bundled tool for that exec.
 tools_dir="$APPDIR/bin/fakeroot-tools"
 tools_bin_dir="$tools_dir/.launchers"
 mkdir -p "$tools_bin_dir"
-ln -s ../../lib "$tools_dir/lib"
-ln -s ../../shared "$tools_dir/shared"
-ln -s ../../sharun "$tools_dir/sharun"
-ln -s ../../AppRun "$tools_dir/AppRun"
+for entry in lib shared sharun AppRun share etc .env; do
+	ln -s "../../$entry" "$tools_dir/$entry"
+done
 ln -s libfakeroot/libfakeroot-0.so "$APPDIR/lib/libfakeroot-0.so"
 printf '%s\n' libfakeroot-0.so > "$tools_dir/.preload"
 

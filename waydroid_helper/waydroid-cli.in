@@ -90,17 +90,6 @@ function call_package() (
     local pkgdir="$startdir/pkg"
     local archive="${name}-${version}.tar.gz"
     local manifest="$startdir/manifest.json"
-    local cli_bin
-    cli_bin=$(dirname -- "${BASH_SOURCE[0]}")
-    local fakeroot_cmd manifest_python=python3
-    if [[ -d "$cli_bin/fakeroot-tools" ]]; then
-        fakeroot_cmd="$cli_bin/fakeroot"
-        manifest_python="$cli_bin/python3"
-    elif ! fakeroot_cmd=$(command -v fakeroot || command -v fakeroot-sysv); then
-        echo 'fakeroot is required to build extensions.' >&2
-        return 1
-    fi
-
     rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
     rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
 
@@ -128,7 +117,21 @@ function call_package() (
     '
 
     export CARCH="${CARCH:-}" SDK="${SDK:-}" startdir srcdir pkgdir archive
-    "$fakeroot_cmd" bash -c "$build_cmd" || return $?
+    local cli_bin manifest_python=python3
+    cli_bin=$(dirname -- "${BASH_SOURCE[0]}")
+    if [[ -d "$cli_bin/fakeroot-tools" ]]; then
+        "$cli_bin/fakeroot" bash -c "$build_cmd" || return $?
+        manifest_python="$cli_bin/python3"
+    else
+        fakeroot bash -c "$build_cmd" || {
+            local status=$?
+            command -v fakeroot-sysv >/dev/null 2>&1 || return "$status"
+            echo "Using fakeroot-sysv as fallback..."
+            rm -rf "$srcdir" && mkdir -p "$srcdir" || return 1
+            rm -rf "$pkgdir" && mkdir -p "$pkgdir" || return 1
+            fakeroot-sysv bash -c "$build_cmd" || return $?
+        }
+    fi
 
     # Record exact installed file list from the generated archive (preserves files, symlinks, and whiteout devices).
     "$manifest_python" - "$startdir/$archive" "$manifest" <<'PYEOF'
