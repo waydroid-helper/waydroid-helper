@@ -1,6 +1,3 @@
-import os
-import asyncio
-import shlex
 from typing import cast
 import gi
 from gettext import gettext as _
@@ -9,7 +6,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Adw, GObject, Gio, Pango
-from waydroid_helper.util.subprocess_manager import SubprocessManager
 
 
 class OptionItem(GObject.Object):
@@ -29,7 +25,6 @@ class GpuComboRow(Adw.ComboRow):
         super().__init__(**kwargs)
 
         self.store = Gio.ListStore(item_type=OptionItem)
-        self._subprocess_manager = SubprocessManager()
 
         # 创建自定义的factory来为每个选项添加tooltip
         factory = Gtk.SignalListItemFactory()
@@ -39,7 +34,6 @@ class GpuComboRow(Adw.ComboRow):
         self.set_model(self.store)
         self.set_factory(factory)
         
-        # _ = asyncio.create_task(self.load_gpu_info())
 
     def _on_factory_setup(self, factory, list_item):
         """设置每个列表项的UI"""
@@ -56,21 +50,12 @@ class GpuComboRow(Adw.ComboRow):
         if item and label:
             label.set_text(item.label)
 
-    async def load_gpu_info(self):
+    def set_gpu_info(self, devices: list[tuple[str, str]]):
+        """Populate the widget from SDK values supplied by the page."""
+        self.clear_options()
         self.add_option(_("Default"), "")
-        waydroid_cli_path = os.environ["WAYDROID_CLI_PATH"]
-        result = await self._subprocess_manager.submit(
-            command=shlex.join([waydroid_cli_path, "get_gpu_info"]), shell=False
-        ).get()
-        # 解析 stdout，按 : 分割，加入 option
-        if result and result["stdout"]:
-            lines = result["stdout"].strip().splitlines()
-            for line in lines:
-                if ":" in line:
-                    path, label = line.split(":", 1)
-                    path = path.strip()
-                    label = label.strip()
-                    self.add_option(label=label, value=path)
+        for path, label in devices:
+            self.add_option(label=label, value=path)
 
     def add_option(self, label: str, value: str):
         item = OptionItem(label=label, value=value)

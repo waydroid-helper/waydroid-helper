@@ -10,7 +10,7 @@ import gi
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-from waydroid_helper.controller.app.embedded_session import waydroid_output
+from waydroid_helper.sdk import PropertyManager
 from waydroid_helper.controller.app.emulator_preferences import add_spin, add_switch
 from waydroid_helper.util.host import adb_environment
 from waydroid_helper.util.log import logger
@@ -106,16 +106,16 @@ async def read_mode(serial):
 NATIVE_SIZE_PROPERTIES = ("persist.waydroid.width", "persist.waydroid.height")
 
 
-async def read_native_size():
+async def read_native_size(properties: PropertyManager):
     return tuple(
         await asyncio.gather(
-            *(waydroid_output("prop", "get", name)
+            *(properties.get_property(name)
               for name in NATIVE_SIZE_PROPERTIES)
         )
     )
 
 
-async def clear_conflicting_native_size(previous, desired):
+async def clear_conflicting_native_size(properties: PropertyManager, previous, desired):
     """Remove fixed dimensions that prevent HWC from using the Wayland output."""
     if all(not old or old == str(size) for old, size in zip(previous, desired)):
         return False
@@ -127,13 +127,16 @@ async def clear_conflicting_native_size(previous, desired):
         for name, old in zip(NATIVE_SIZE_PROPERTIES, previous):
             if old:
                 changed.append((name, old))
-                await waydroid_output("prop", "set", name, "")
+                await properties.set_property(name, "")
         # Waydroid's CLI can log property errors while returning exit status 0.
-        if any(await read_native_size()):
+        if any(await read_native_size(properties)):
             raise RuntimeError(_("Could not clear the old Waydroid display size."))
     except BaseException:
         for name, old in reversed(changed):
-            await waydroid_output("prop", "set", name, old)
+            try:
+                await properties.set_property(name, old)
+            except Exception:
+                logger.exception("Could not restore Waydroid display property %s", name)
         raise
     return True
 

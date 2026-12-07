@@ -58,7 +58,7 @@ class StateWaiter:
         if new_state == self.target_state:
             self._event.set()
     
-    async def wait(self, timeout: float = 30.0) -> bool:
+    async def wait(self, timeout: float | None = 30.0) -> bool:
         try:
             await asyncio.wait_for(self._event.wait(), timeout=timeout)
             return True
@@ -66,7 +66,7 @@ class StateWaiter:
             return False
 
 async def wait_for_state(
-    gobject_instance, target_state, timeout: float = 30.0, state_property: str = "state"
+    gobject_instance, target_state, timeout: float | None = 30.0, state_property: str = "state"
 ) -> bool:
     async with StateWaiter(gobject_instance, target_state, state_property) as waiter:
         return await waiter.wait(timeout)

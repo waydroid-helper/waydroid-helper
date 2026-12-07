@@ -343,17 +343,12 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
                 seen_targets.add(canon_target)
 
         try:
-            result = await asyncio.to_thread(
+            await asyncio.to_thread(
                 _call_mount_service,
                 "SetMounts",
                 merged,
                 timeout=POLKIT_DBUS_TIMEOUT,
             )
-            if int(result.get("returncode", 0)) != 0:
-                detail = str(result.get("stderr") or "").strip() or _(
-                    "Mount service returned exit code {code}."
-                ).format(code=int(result["returncode"]))
-                raise RuntimeError(detail)
         except Exception as e:
             self._handle_service_error(
                 _("Failed to migrate legacy shared folders"),
@@ -455,18 +450,13 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         if not await require_host_components(self.get_root(), shared_folders=True):
             return
         try:
-            result = await asyncio.to_thread(
+            await asyncio.to_thread(
                 _call_mount_service,
                 "RemoveMount",
                 folder.source,
                 folder.target,
                 timeout=POLKIT_DBUS_TIMEOUT,
             )
-            if int(result.get("returncode", 0)) != 0:
-                detail = str(result.get("stderr") or "").strip() or _(
-                    "Mount service returned exit code {code}."
-                ).format(code=int(result["returncode"]))
-                raise RuntimeError(detail)
         except Exception as e:
             self._handle_service_error(
                 _("Failed to remove shared folder {target}").format(

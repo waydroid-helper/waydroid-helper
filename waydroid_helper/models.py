@@ -14,7 +14,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 import enum
-import subprocess
 from typing import Any
 from functools import partial
 from gettext import gettext as _
@@ -22,33 +21,6 @@ from gettext import gettext as _
 from gi.repository import GObject
 
 from waydroid_helper.util import logger
-from waydroid_helper.util.host import host_command, host_environment
-
-
-def _get_valid_images_path() -> str:
-    """Determine the default images_path by checking candidate directories."""
-    # Flatpak supplies its own /usr and /etc. Probe both images in the host
-    # filesystem in one call, returning the path Waydroid itself must receive.
-    probe = """
-        image_exists() { [ -f "$1" ] || [ -b "$1" ]; }
-        for dir do
-            if image_exists "$dir/system.img" && image_exists "$dir/vendor.img"; then
-                printf '%s\\n' "$dir"
-                break
-            fi
-        done
-    """
-    try:
-        path = subprocess.check_output(
-            host_command("sh", "-c", probe, "waydroid-images",
-                         "/etc/waydroid-extra/images", "/usr/share/waydroid-extra/images"),
-            text=True, timeout=5, env=host_environment(system_path=True),
-        ).strip()
-        if path:
-            return path
-    except (OSError, subprocess.SubprocessError) as error:
-        logger.warning("Could not locate host-provided Waydroid images: %s", error)
-    return "/var/lib/waydroid/images"
 
 
 class ModelState(enum.IntEnum):
@@ -114,6 +86,7 @@ class PropertyModel(GObject.Object):
     state = GObject.Property(type=object)  # For persist props
     privileged_state = GObject.Property(type=object)  # For privileged props
     waydroid_state = GObject.Property(type=object)  # For waydroid config props
+    boot_completed = GObject.Property(type=bool, default=False)
     multi_windows = categorized_property(
         type=bool,
         default=False,
@@ -206,17 +179,6 @@ class PropertyModel(GObject.Object):
         # blurb=_("Used for user to override desired resolution"),
         category=PropertyCategory.PERSIST,
     )
-    
-    # 其实不是 persist, 但是先放这里
-    boot_completed = categorized_property(
-        type=bool,
-        default=False,
-        nick="sys.boot_completed",
-        # blurb=_("Enable window integration with the desktop"),
-        category=PropertyCategory.PERSIST,
-        transform_in=_str_to_bool,
-        transform_out=partial(_bool_to_str, flag=2),
-    )
 
     qemu_hw_mainkeys = categorized_property(
         type=bool,
@@ -282,7 +244,7 @@ class PropertyModel(GObject.Object):
 
     images_path = categorized_property(
         type=str,
-        default=_get_valid_images_path(),
+        default="/var/lib/waydroid/images",
         nick="images_path",
         # blurb=_("Path to Waydroid images"),
         category=PropertyCategory.WAYDROID,
@@ -388,11 +350,6 @@ class PropertyModel(GObject.Object):
             prop_obj = getattr(PropertyModel, attr_name, None)
             if prop_obj is not None and getattr(prop_obj, "_category", None) == category:
                 self.set_property(prop.name, prop.get_default_value())
-
-    def refresh_images_path(self):
-        """Refresh images path"""
-        self.set_property("images-path", _get_valid_images_path())
-
 
 class SessionModel(GObject.Object):
     """

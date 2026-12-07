@@ -277,8 +277,9 @@ class SubprocessManager:
                         process.communicate(),
                         timeout=timeout,
                     )
-            except asyncio.TimeoutError:
-                process.kill()
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                if process.returncode is None:
+                    process.kill()
                 await process.wait()
                 raise
 

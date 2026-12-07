@@ -36,12 +36,12 @@ if (( EUID == 0 )) && [[ -n "${WAYDROID_CLI_TEST_DATA_DIR+x}${WAYDROID_CLI_TEST_
     exit 1
 fi
 USER_HOME=$(resolve_user_home)
-if [ "${EUID:-$(id -u)}" -ne 0 ] && [ -n "${WAYDROID_CLI_TEST_DATA_DIR:-}" ]; then
+if [ -n "${WAYDROID_CLI_TEST_DATA_DIR:-}" ]; then
     DATA_DIR=$(realpath -m "$WAYDROID_CLI_TEST_DATA_DIR")
 else
     DATA_DIR=$(realpath -m "$USER_HOME/.local/share/waydroid/data")
 fi
-if [ "${EUID:-$(id -u)}" -ne 0 ] && [ -n "${WAYDROID_CLI_TEST_VAR_DIR:-}" ]; then
+if [ -n "${WAYDROID_CLI_TEST_VAR_DIR:-}" ]; then
     VAR_DIR=$(realpath -m "$WAYDROID_CLI_TEST_VAR_DIR")
 else
     VAR_DIR=$(realpath -m "/var/lib/waydroid")
@@ -50,16 +50,27 @@ OVERLAY_DIR="$VAR_DIR/overlay"
 OVERLAY_RW_DIR="$VAR_DIR/overlay_rw"
 
 function get_android_id {
-    waydroid shell -- sh -c "am start -a android.settings.ADD_ACCOUNT_SETTINGS"
-
-    local output
-    output=$(waydroid shell -- sh -c "sqlite3 /data/data/*/*/gservices.db 'select * from main where name = \"android_id\";'" 2>&1)
-
-    if [[ "$output" =~ ^android_id\|([0-9]+)$ ]]; then
-        echo "$output"
-    else
-        echo "$output" >&2
+    local timeout="${1:-30}"
+    if [[ ! "$timeout" =~ ^[1-9][0-9]{0,2}$ ]]; then
+        echo "Invalid GSF timeout: $timeout" >&2
+        return 1
     fi
+    local output line deadline=$((SECONDS + timeout))
+    timeout -k 1 "$timeout" waydroid shell -- sh -c "am start -a android.settings.ADD_ACCOUNT_SETTINGS" || return $?
+    local remaining
+    while (( (remaining = deadline - SECONDS) > 0 )); do
+        if output=$(timeout -k 1 "$remaining" waydroid shell -- sh -c "sqlite3 /data/data/*/*/gservices.db 'select * from main where name = \"android_id\";'" 2>&1); then
+            while IFS= read -r line; do
+                if [[ "$line" =~ ^android_id\|[0-9]+$ ]]; then
+                    echo "$line"
+                    return 0
+                fi
+            done <<< "$output"
+        fi
+        (( SECONDS < deadline )) && sleep 1
+    done
+    echo "Timed out waiting for the GSF Android ID." >&2
+    return 1
 }
 
 function get_gpu_info {
@@ -158,15 +169,18 @@ function rm_apk() {
 }
 
 function clear_package_data() {
-    local packages=("$@")
-    for package in "${packages[@]}"; do
+    local failed=0 package output
+    for package in "$@"; do
         echo "Clearing all data for package: $package"
-        if waydroid shell -- pm clear "$package"; then
+        # Waydroid's lxc-attach wrapper discards exit codes, so check pm's output too.
+        if output=$(waydroid shell -- pm clear "$package") && [[ "$output" == "Success" ]]; then
             echo "Successfully cleared data for package: $package"
         else
-            echo "Failed to clear data for package: $package" >&2
+            echo "Failed to clear data for package: $package (${output:-no acknowledgement})" >&2
+            failed=1
         fi
     done
+    return "$failed"
 }
 
 # Keep stdin available for the desktop process to acknowledge session transitions.
@@ -424,10 +438,18 @@ def apply_step(step, journal=None):
                 profile.write_bytes(updated)
     elif op == "upgrade_offline":
         run("waydroid", "upgrade", "-o")
-    elif op in ("rm_apk", "clear_apk_data"):
+    elif op == "rm_apk":
         if step["apks"]:
-            command = "rm_apk" if op == "rm_apk" else "clear_package_data"
-            run("bash", cli, command, *step["apks"])
+            run("bash", cli, "rm_apk", *step["apks"])
+    elif op == "clear_apk_data":
+        if step["apks"]:
+            # Best-effort per-package cleanup (exit 1), while still failing on CLI/execution errors.
+            result = subprocess.run(
+                ["bash", cli, "clear_package_data", *step["apks"]],
+                stdin=subprocess.DEVNULL,
+            )
+            if result.returncode not in (0, 1):
+                raise subprocess.CalledProcessError(result.returncode, result.args)
     else:
         raise ValueError(f"Unsupported transaction action: {op}")
 
@@ -560,7 +582,7 @@ case "$action" in
         call_package "$1" "$2" "$3"
     ;;
     get_android_id)
-        get_android_id
+        get_android_id "$@"
     ;;
     get_gpu_info)
         get_gpu_info

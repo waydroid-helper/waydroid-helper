@@ -10,8 +10,6 @@ from waydroid_helper.controller.android.keycodes import AKeyCode
 from waydroid_helper.controller.app.embedded_session import (
     EmbeddedSession,
     compositor_type,
-    session_status,
-    stop_confirmed_session,
 )
 from waydroid_helper.controller.app.emulator_display import (
     apply_android_mode,
@@ -40,6 +38,7 @@ from waydroid_helper.controller.core.handler.mapping.key_mapping_event_handler i
     TextInputMappingHandler,
 )
 from waydroid_helper.extensions.repository import ExtensionRepository
+from waydroid_helper.models import SessionState
 from waydroid_helper.util.host import host_config_dir
 from waydroid_helper.util.subprocess_manager import launch_helper
 from waydroid_helper.util.log import logger
@@ -324,8 +323,8 @@ class EmulatorWindow(MappingWindow):
             finally:
                 self.viewport.disconnect(handler)
         address = await self.session.start(dpi=mode.dpi)
-        native_size = await read_native_size()
-        if await clear_conflicting_native_size(native_size, logical_size):
+        native_size = await read_native_size(self.session.properties)
+        if await clear_conflicting_native_size(self.session.properties, native_size, logical_size):
             # A previous version persisted fixed HWC dimensions in Android.
             # They can only be cleared once the guest property service is up.
             # Relaunch our own session so HWC picks up the now-unpinned output.
@@ -335,7 +334,7 @@ class EmulatorWindow(MappingWindow):
             # System-level Waydroid properties may be imported on every boot.
             # Fit that physical output if it returns. Android still receives
             # the requested logical resolution through the window manager.
-            native_size = await read_native_size()
+            native_size = await read_native_size(self.session.properties)
             if any(native_size):
                 logger.warning("Waydroid restored fixed display dimensions %s", native_size)
                 self._use_waydroid_geometry(native_size)
@@ -365,7 +364,7 @@ class EmulatorWindow(MappingWindow):
         dialog.present()
         if not await decision:
             return False
-        await stop_confirmed_session(previous.get("Wayland display"))
+        await self.session.stop_confirmed_session(previous.wayland_display)
         return True
 
     async def _wait_for_adb_authorization(self, adb):
@@ -380,10 +379,10 @@ class EmulatorWindow(MappingWindow):
     async def _start(self):
         observer = None
         try:
-            status = await session_status()
+            status = await self.session.status()
             if (
-                status.get("Session") != "STOPPED"
-                and status.get("Wayland display") != self.session.socket
+                status.state == SessionState.RUNNING
+                and status.wayland_display != self.session.socket
             ):
                 if not await self._confirm_session_switch(status):
                     self.request_shutdown()

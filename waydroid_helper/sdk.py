@@ -10,17 +10,52 @@ managing state or emitting events. It's a pure interface to Waydroid functionali
 
 import asyncio
 import configparser
-import copy
-import shlex
 import os
-from typing import Any, Dict, List, Optional, Tuple
+import re
+import shlex
+from dataclasses import dataclass
 
 from gi.repository import GLib
 from gi.repository.GObject import ParamSpec
 
-from waydroid_helper.util.host import host_command
-from waydroid_helper.util import SubprocessError, SubprocessManager, logger
+from waydroid_helper.util.host import host_app_file, host_command
+from waydroid_helper.util import SubprocessError, SubprocessJob, SubprocessManager, logger
 from waydroid_helper.models import SessionState
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    """One status snapshot shared by the desktop and embedded launchers."""
+
+    state: SessionState
+    wayland_display: str | None = None
+    ip_address: str | None = None
+
+    @classmethod
+    def from_output(cls, output: str) -> "SessionInfo":
+        # Waydroid releases have used both WayDroid and Waydroid in this
+        # message. It also exits successfully when uninitialized, so the
+        # diagnostic must be classified before parsing the status fields.
+        if "waydroid is not initialized" in output.casefold():
+            return cls(SessionState.UNINITIALIZED)
+        fields = {}
+        for line in output.splitlines():
+            name, separator, value = line.partition(":")
+            if separator:
+                fields[name.strip().casefold()] = value.strip()
+        state = {
+            "RUNNING": SessionState.RUNNING,
+            "STOPPED": SessionState.STOPPED,
+        }.get(fields.get("session", "").upper(), SessionState.LOADING)
+        if state == SessionState.LOADING:
+            logger.warning("Unrecognized Waydroid status output: %r", output)
+        ip = fields.get("ip address")
+        return cls(
+            state,
+            fields.get("wayland display") or None,
+            None if not ip or ip == "UNKNOWN" else ip,
+        )
+
 
 class WaydroidSDK:
     """
@@ -34,21 +69,18 @@ class WaydroidSDK:
     
     def __init__(self):
         self._subprocess = SubprocessManager()
+
+    async def get_session_info(self) -> SessionInfo:
+        """Read a locale-independent snapshot, propagating command failures."""
+        result = await self._subprocess.submit(
+            "waydroid status", env={"LC_ALL": "C"}, timeout=20, shell=False
+        ).get()
+        return SessionInfo.from_output(result["stdout"])
     
     async def get_session_status(self) -> SessionState:
         """Get current Waydroid session status"""
         try:
-            result = await self._subprocess.submit("waydroid status", shell=False).get()
-            output = result["stdout"]
-            
-            if "WayDroid is not initialized" in output:
-                return SessionState.UNINITIALIZED
-            elif "Session:\tRUNNING" in output:
-                return SessionState.RUNNING
-            elif "Session:\tSTOPPED" in output:
-                return SessionState.STOPPED
-            else:
-                return SessionState.LOADING
+            return (await self.get_session_info()).state
                 
         except SubprocessError as e:
             logger.error(f"Failed to get Waydroid status: {e}")
@@ -70,11 +102,14 @@ class WaydroidSDK:
         """Stop Waydroid session"""
         try:
             if wait:
-                await self._subprocess.submit("waydroid session stop", flag=True, shell=False).get()
+                await self._subprocess.submit(
+                    "waydroid session stop", flag=True, shell=False,
+                    env={"LC_ALL": "C"}, timeout=20,
+                ).get()
             else:
                 await self._subprocess.start("waydroid session stop", flag=True, shell=False)
             return True
-        except SubprocessError as e:
+        except (SubprocessError, TimeoutError) as e:
             logger.error(f"Failed to stop Waydroid session: {e}")
             return False
     
@@ -92,11 +127,58 @@ class WaydroidSDK:
     async def show_full_ui(self) -> bool:
         """Show Waydroid full UI"""
         try:
-            await self._subprocess.start("waydroid show-full-ui", flag=True, shell=False)
+            await self.launch_full_ui()
             return True
         except SubprocessError as e:
             logger.error(f"Failed to show Waydroid full UI: {e}")
             return False
+
+    async def launch_full_ui(self, env: dict[str, str] | None = None) -> SubprocessJob:
+        """Launch Waydroid full UI and return its job handle."""
+        return await self._subprocess.start(
+            "waydroid show-full-ui", flag=True, shell=False,
+            env={"LC_ALL": "C", **(env or {})},
+        )
+
+    async def get_android_id(self, timeout: int = 30) -> str:
+        """Wait for GSF inside one authenticated host operation and return its ID."""
+        command = shlex.join([
+            "pkexec", os.environ["WAYDROID_CLI_PATH"], "get_android_id", str(timeout),
+        ])
+        result = await self._subprocess.submit(
+            command, shell=False, env={"LC_ALL": "C"},
+        ).get()
+        if match := re.search(r"(?m)^android_id\|([0-9]+)$", result["stdout"]):
+            return match.group(1)
+        raise RuntimeError("Waydroid returned no valid GSF Android ID")
+
+    async def clear_package_data(self, packages: list[str]) -> None:
+        """Clear package data for all given packages in one authenticated call."""
+        if not packages:
+            return
+        await self._subprocess.submit(
+            shlex.join(["pkexec", os.environ["WAYDROID_CLI_PATH"],
+                        "clear_package_data", *packages]),
+            shell=False, env={"LC_ALL": "C"},
+        ).get()
+
+    async def get_gpu_info(self) -> list[tuple[str, str]]:
+        """Return (render node, label) pairs from the unprivileged host helper."""
+        command = host_command(
+            "/bin/bash", host_app_file(os.environ["WAYDROID_CLI_PATH"]), "get_gpu_info",
+            env={"LC_ALL": "C"},
+        )
+        result = await self._subprocess.submit(
+            shlex.join(command), shell=False, env={"LC_ALL": "C"}, timeout=20,
+        ).get()
+        devices = []
+        for line in result["stdout"].splitlines():
+            path, separator, label = line.partition(":")
+            if separator:
+                path, label = path.strip(), label.strip()
+                if path and label:
+                    devices.append((path, label))
+        return devices
     
     async def restart_container(self, wait: bool = False) -> bool:
         """"""
@@ -136,27 +218,30 @@ class PropertyManager:
     
     def __init__(self):
         self._subprocess = SubprocessManager()
-    
-    async def get_persist_property(self, property_nick: str) -> str:
-        """Get a persist property value using waydroid prop get"""
-        try:
-            result = await self._subprocess.submit(f"waydroid prop get {property_nick}", shell=False, timeout=10).get()
-            output = result["stdout"].replace(
-                "[gbinder] Service manager /dev/binder has appeared", ""
-            ).strip().split("\n")[-1]
-            return output
-        except SubprocessError as e:
-            logger.error(f"Failed to get persist property {property_nick}: {e}")
-            return ""
-    
-    async def set_persist_property(self, property_nick: str, value: str) -> bool:
-        """Set a persist property value using waydroid prop set"""
-        try:
-            await self._subprocess.submit(f'waydroid prop set {property_nick} "{value}"', shell=False).get()
-            return True
-        except SubprocessError as e:
-            logger.error(f"Failed to set persist property {property_nick}: {e}")
-            return False
+
+    async def _property_command(self, *args: str) -> str:
+        result = await self._subprocess.submit(
+            shlex.join(["waydroid", "prop", *args]),
+            shell=False, timeout=20, env={"LC_ALL": "C"},
+        ).get()
+        # Waydroid prop exits 0 even when stopped (stderr) or uninitialized (stdout).
+        output = result["stdout"].strip()
+        if "waydroid session is stopped" in result["stderr"].casefold():
+            raise RuntimeError(result["stderr"].strip())
+        if output.casefold().startswith("waydroid is not initialized,"):
+            raise RuntimeError(output)
+        return output
+
+    async def get_property(self, property_nick: str) -> str:
+        """Get a Waydroid property value using waydroid prop get."""
+        output = await self._property_command("get", property_nick)
+        return output.replace(
+            "[gbinder] Service manager /dev/binder has appeared", ""
+        ).strip().split("\n")[-1]
+
+    async def set_property(self, property_nick: str, value: str) -> None:
+        """Set a Waydroid property value using waydroid prop set."""
+        await self._property_command("set", property_nick, value)
     
     async def get_all_persist_properties(self, param_specs: list[ParamSpec]) -> dict[str, str]:
         """Get all persist properties in parallel"""
@@ -164,18 +249,9 @@ class PropertyManager:
             return {}
 
         async def get_prop(p: ParamSpec):
-            try:
-                result = await self._subprocess.submit(f"waydroid prop get {p.get_nick()}", shell=False, timeout=10).get()
-                output = result["stdout"].replace(
-                    "[gbinder] Service manager /dev/binder has appeared", ""
-                ).strip().split("\n")[-1]
-                return (p.get_name(), output)
-            except Exception as e:
-                logger.warning(f"Failed to get property {p.get_name()}: {e}")
-                return (p.get_name(), "")
+            return (p.get_name(), await self.get_property(p.get_nick()))
 
-        tasks = [get_prop(p) for p in param_specs]
-        results = await asyncio.gather(*tasks)
+        results = await asyncio.gather(*(get_prop(p) for p in param_specs))
         return dict(results)
 
 
@@ -192,6 +268,30 @@ class ConfigManager:
     def __init__(self):
         self._subprocess: SubprocessManager = SubprocessManager()
         self._config_cache: configparser.ConfigParser | None = None
+
+    async def detect_images_path(self) -> str:
+        """Probe candidate host directories for Waydroid images."""
+        probe = """
+            image_exists() { [ -f "$1" ] || [ -b "$1" ]; }
+            for dir do
+                if image_exists "$dir/system.img" && image_exists "$dir/vendor.img"; then
+                    printf '%s\\n' "$dir"
+                    break
+                fi
+            done
+        """
+        try:
+            result = await self._subprocess.submit(
+                shlex.join(host_command(
+                    "sh", "-c", probe, "waydroid-images",
+                    "/etc/waydroid-extra/images", "/usr/share/waydroid-extra/images",
+                )), shell=False, timeout=5,
+            ).get()
+            if path := result["stdout"].strip():
+                return path
+        except (OSError, SubprocessError, TimeoutError) as error:
+            logger.warning("Could not locate host-provided Waydroid images: %s", error)
+        return "/var/lib/waydroid/images"
     
     def load_config(self, config_path: str = "/var/lib/waydroid/waydroid.cfg") -> bool:
         """Load Waydroid configuration file with improved error handling"""

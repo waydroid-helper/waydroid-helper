@@ -3,15 +3,12 @@
 GSF ID Generator - 优雅极简版本
 """
 
-import os
-import shlex
 import gi
 import asyncio
 from typing import TYPE_CHECKING
 
 from waydroid_helper.util.log import logger
 from waydroid_helper.host_integration import require_host_components
-from waydroid_helper.util.subprocess_manager import SubprocessManager
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -36,7 +33,6 @@ class GSFIDRetrieverDialog(dialog.Dialog):
             modal=True,
         )
 
-        self._subprocess_manager = SubprocessManager()
         self.gsf_id = None
         self.waydroid = waydroid_instance
         self._current_task = None  # 添加任务引用
@@ -249,14 +245,16 @@ class GSFIDRetrieverDialog(dialog.Dialog):
 
     def _on_start(self, button):
         """Start the async GSF ID generation process"""
-        self._current_task = asyncio.create_task(self._async_retrieve())
+        if self._current_task is None:
+            self._current_task = asyncio.create_task(self._async_retrieve())
 
     async def _async_retrieve(self):
         try:
             if not await require_host_components(self.get_root()):
                 return
             self.stack.set_visible_child_name("progress1")
-            await self.waydroid.start_session()
+            if not await self.waydroid.start_session():
+                raise RuntimeError(_("Could not start Waydroid"))
             success = await wait_for_state(
                 self.waydroid, SessionState.RUNNING, timeout=30.0
             )
@@ -266,57 +264,14 @@ class GSFIDRetrieverDialog(dialog.Dialog):
 
             logger.debug("Waydroid started")
 
-            success = await wait_for_state(
-                self.waydroid._controller.property_model,
-                target_state=True,
-                state_property="boot-completed",
-                timeout=60,
-            )
-
-            logger.debug("Waydroid booted")
+            success = await self.waydroid.wait_for_boot(timeout=60)
 
             if not success:
                 raise Exception(_("Timeout waiting for Waydroid to boot"))
 
-            # 尝试获取 GSF ID，最多重试30秒
-            start_time = asyncio.get_event_loop().time()
-            timeout = 30.0
-            
-            while True:
-                cli_path = os.environ["WAYDROID_CLI_PATH"]
-                result = await self._subprocess_manager.submit(
-                    command=shlex.join(["pkexec", cli_path, "get_android_id"]),
-                    shell=False
-                ).get()
-                logger.info(result["stdout"])
-                logger.warning(result["stderr"])
-                
-                # 检查 stdout 是否包含 android_id| 格式的字符串
-                stdout = result["stdout"]
-                if "android_id|" in stdout:
-                    # 提取 android_id 后面的值
-                    lines = stdout.strip().split('\n')
-                    for line in lines:
-                        if line.startswith("android_id|"):
-                            self.gsf_id = line.split("|", 1)[1]
-                            logger.info(f"Successfully retrieved GSF ID: {self.gsf_id}")
-                            break
-                    else:
-                        # 如果没找到，继续重试
-                        continue
-                    
-                    # 成功获取到 GSF ID
-                    self.id_display.set_text(self.gsf_id)
-                    self.stack.set_visible_child_name("complete")
-                    return
-                
-                # 检查是否超时
-                elapsed_time = asyncio.get_event_loop().time() - start_time
-                if elapsed_time >= timeout:
-                    raise Exception(_("Timeout: Failed to retrieve GSF ID after 30 seconds"))
-                
-                # 等待1秒后重试
-                await asyncio.sleep(1.0)
+            self.gsf_id = await self.waydroid.get_android_id(timeout=30)
+            self.id_display.set_text(self.gsf_id)
+            self.stack.set_visible_child_name("complete")
 
         except asyncio.CancelledError:
             return
@@ -365,66 +320,33 @@ class GSFIDRetrieverDialog(dialog.Dialog):
 
     def _on_clear_data(self, button):
         """清理 Google Play Services 和 Google Play Store 的数据"""
-        self._current_task = asyncio.create_task(self._async_clear_data(button))
+        if self._current_task is None:
+            self._current_task = asyncio.create_task(self._async_clear_data(button))
 
     async def _async_clear_data(self, button):
         """异步清理包数据"""
+        button.set_sensitive(False)
         try:
             if not await require_host_components(self.get_root()):
                 return
-            button.set_sensitive(False)
             button.set_label(_("Clearing..."))
-            # 需要清理的包名列表
-            packages_to_clear = [
-                "com.google.android.gms",      # Google Play Services
-                "com.android.vending"          # Google Play Store
-            ]
-            
-            cli_path = os.environ["WAYDROID_CLI_PATH"]
-            
-            # 逐个清理包数据
-            for package in packages_to_clear:
-                logger.info(f"Clearing data for package: {package}")
-                result = await self._subprocess_manager.submit(
-                    command=shlex.join(["pkexec", cli_path, "clear_package_data", package]),
-                    shell=False
-                ).get()
-                logger.info(f"Clear result for {package}: {result['stdout']}")
-                if result["stderr"]:
-                    logger.warning(f"Clear stderr for {package}: {result['stderr']}")
-            
-            # 清理完成，恢复按钮状态
-            button.set_sensitive(True)
-            button.set_label(_("Clear Package Data"))
-            
-            # 显示成功消息
-            dialog = MessageDialog(
-                heading=_("Success"),
-                body=_("Package data cleared successfully! Please wait for a while before using Google services."),
-                parent=self.get_root(),
-            )
-            dialog.add_response(Gtk.ResponseType.OK, "OK")
-            dialog.set_default_response(Gtk.ResponseType.OK)
-            dialog.present()
-            
-        except Exception as e:
-            logger.error(f"Error clearing package data: {str(e)}")
-            
-            # 恢复按钮状态
-            button.set_sensitive(True)
-            button.set_label(_("Clear Package Data"))
-            
-            # 显示错误消息
-            dialog = MessageDialog(
-                heading=_("Error"),
-                body=_("Failed to clear package data: {error}").format(error=str(e)),
-                parent=self.get_root(),
-            )
-            dialog.add_response(Gtk.ResponseType.OK, "OK")
-            dialog.set_default_response(Gtk.ResponseType.OK)
-            dialog.present()
+            await self.waydroid.clear_package_data(["com.google.android.gms", "com.android.vending"])
+        except Exception as error:
+            logger.error("Error clearing package data: %s", error)
+            heading = _("Error")
+            message = _("Failed to clear package data: {error}").format(error=error)
+        else:
+            heading = _("Success")
+            message = _("Package data cleared successfully! Please wait for a while before using Google services.")
         finally:
+            button.set_sensitive(True)
+            button.set_label(_("Clear Package Data"))
             self._current_task = None
+
+        dialog = MessageDialog(heading=heading, body=message, parent=self.get_root())
+        dialog.add_response(Gtk.ResponseType.OK, "OK")
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        dialog.present()
 
     def close(self):
         if self._current_task and not self._current_task.done():

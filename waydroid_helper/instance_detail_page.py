@@ -585,8 +585,10 @@ class InstanceDetailPage(NavigationPage):
                     # 显示确认对话框
                     if not await self._show_cage_session_warning():
                         return
-                    await self.waydroid.stop_session()
-                    await wait_for_state(self.waydroid, WaydroidState.STOPPED)
+                    if not await self.waydroid.stop_session():
+                        raise RuntimeError(_("Could not stop Waydroid"))
+                    if not await wait_for_state(self.waydroid, WaydroidState.STOPPED):
+                        raise RuntimeError(_("Timed out waiting for the Waydroid session"))
                     await asyncio.sleep(1)
 
                 sm = SubprocessManager()
@@ -602,12 +604,8 @@ class InstanceDetailPage(NavigationPage):
                         _("Cage exited unexpectly.\n\n{0}").format(str(e))
                     ) from e
 
-                await wait_for_state(
-                    self.waydroid._controller.property_model,
-                    target_state=True,
-                    state_property="boot-completed",
-                    timeout=60,
-                )
+                if not await self.waydroid.wait_for_boot(timeout=60):
+                    raise RuntimeError(_("Android did not finish booting"))
 
             # 直接打开窗口
             if self._app:

@@ -6,7 +6,6 @@ import os
 import re
 import shlex
 import shutil
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 FLATPAK = Path("/.flatpak-info").is_file()
@@ -14,18 +13,6 @@ APP_ID = "com.jaoushingan.WaydroidHelper"
 APPIMAGE_DIR = os.environ.get("WAYDROID_HELPER_APPDIR")
 _SYSTEM_PATH = "/usr/bin:/bin"
 _INTERPRETER_ENV = ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH", "PYTHONHOME")
-REQUIRED_MOUNT_METHODS = frozenset(
-    {
-        "ListMounts",
-        "AddMount",
-        "RemoveMount",
-        "SetMounts",
-        "BindMount",
-        "Unmount",
-        "GetCurrentUser",
-        "GetVersion",
-    }
-)
 
 
 class MissingHostComponents(Exception):
@@ -71,28 +58,12 @@ def _version_meets(found: str, required: str) -> bool:
     return found_key >= required_key
 
 
-def _has_required_mount_methods(introspection_xml: str) -> bool:
-    try:
-        root = ET.fromstring(introspection_xml)
-    except ET.ParseError:
-        return False
-    for iface in root.findall("interface"):
-        if iface.attrib.get("name") == "id.waydro.Mount":
-            methods = {m.attrib.get("name") for m in iface.findall("method")}
-            return REQUIRED_MOUNT_METHODS.issubset(methods)
-    return False
-
-
 def _probe_mount_service(required_version: str) -> bool:
     import dbus
 
     bus = dbus.SystemBus(private=True)
     try:
-        obj = bus.get_object("id.waydro.Mount", "/org/waydro/Mount")
-        introspect = dbus.Interface(obj, "org.freedesktop.DBus.Introspectable")
-        xml_data = str(introspect.Introspect(timeout=10))
-        if not _has_required_mount_methods(xml_data):
-            return False
+        obj = bus.get_object("id.waydro.Mount", "/org/waydro/Mount", introspect=False)
         mount = dbus.Interface(obj, "id.waydro.Mount")
         return _version_meets(str(mount.GetVersion(timeout=10)), required_version)
     except dbus.DBusException:
@@ -107,20 +78,9 @@ async def check_host_components(*, shared_folders=False):
     required_version = app_version()
     policy = "/usr/share/polkit-1/actions/com.jaoushingan.WaydroidHelper.policy"
     if shared_folders:
-        probe = (
-            f"grep -q 'com.jaoushingan.WaydroidHelper.mount' {policy} && "
-            "test -r /usr/share/dbus-1/system-services/id.waydro.Mount.service && "
-            "systemctl --user cat waydroid-monitor.service >/dev/null 2>&1 && "
-            "systemctl --user is-enabled waydroid-monitor.service >/dev/null 2>&1 && "
-            "systemctl cat waydroid-mount.service >/dev/null 2>&1"
-        )
+        probe = "systemctl --user is-enabled waydroid-monitor.service >/dev/null 2>&1"
     else:
-        probe = (
-            f"grep -q 'com.jaoushingan.WaydroidHelper.cli' {policy} && "
-            "test -x /usr/bin/waydroid-cli && "
-            'v=$(/usr/bin/waydroid-cli --version 2>/dev/null) && '
-            'printf "%s\\n" "$v"'
-        )
+        probe = 'v=$(/usr/bin/waydroid-cli --version 2>/dev/null) && printf "%s\\n" "$v"'
     proc = await asyncio.create_subprocess_exec(
         *host_command("sh", "-c", f"test -r {policy} && {probe} || echo missing"),
         stdout=asyncio.subprocess.PIPE,
@@ -275,8 +235,6 @@ def system_command(argv: list[str], env: dict[str, str] | None = None) -> list[s
         return host_command("pkexec", "/usr/bin/waydroid-cli", *argv[2:], env=env)
     if argv[0] in ("waydroid", "systemctl"):
         return host_command(*argv, env=env)
-    if argv[0] == cli and argv[1:2] == ["get_gpu_info"]:
-        return host_command("/bin/bash", host_app_file(argv[0]), *argv[1:], env=env)
     return argv
 
 

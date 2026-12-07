@@ -279,6 +279,23 @@ class WaydroidCompat(GObject.Object):
         """Show Waydroid full UI"""
         return await self._controller.show_full_ui()
 
+    async def wait_for_boot(self, timeout: float = 30) -> bool:
+        """Wait for Android to finish booting."""
+        return await self._controller.wait_for_boot(timeout)
+
+    def subscribe_property(self, name: str, callback) -> None:
+        """Subscribe to property value changes."""
+        self._controller.subscribe_property(name, callback)
+
+    async def get_android_id(self, timeout: int = 30) -> str:
+        return await self._controller.get_android_id(timeout)
+
+    async def clear_package_data(self, packages: list[str]) -> None:
+        await self._controller.clear_package_data(packages)
+
+    async def get_gpu_info(self) -> list[tuple[str, str]]:
+        return await self._controller.get_gpu_info()
+
     async def upgrade(self, offline: bool = False) -> bool:
         """Upgrade Waydroid"""
         return await self._controller.upgrade(offline)

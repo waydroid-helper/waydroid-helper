@@ -7,7 +7,7 @@ from gettext import gettext as _
 
 from gi.repository import GLib
 
-from waydroid_helper.controller.app.embedded_session import waydroid_output
+from waydroid_helper.sdk import PropertyManager
 from waydroid_helper.controller.app.emulator_display import device_command
 
 
@@ -61,6 +61,7 @@ _CHECK_HAL = (
 
 class VirtualLocation:
     def __init__(self, settings):
+        self.properties = PropertyManager()
         self.settings = settings
         self.serial = None
         self._native = None
@@ -118,7 +119,7 @@ class VirtualLocation:
         return self._native
 
     async def _write_property(self, value):
-        await waydroid_output("prop", "set", _PROPERTY, value)
+        await self.properties.set_property(_PROPERTY, value)
         if (await device_command(self.serial, "shell", "getprop", _PROPERTY)).decode().strip() != value:
             raise RuntimeError(_("Android did not save the virtual location."))
 

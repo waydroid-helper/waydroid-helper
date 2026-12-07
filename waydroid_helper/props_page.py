@@ -10,7 +10,6 @@ from typing import Any, Callable
 import gi
 
 from waydroid_helper.gpu_combo_row import GpuComboRow
-from waydroid_helper.models import _get_valid_images_path
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -121,8 +120,6 @@ class PropsPage(Gtk.Box):
 
         model = Gtk.StringList.new(strings=list(self.items["index"].keys()))
         self.device_combo.set_model(model=model)
-        self._model_changed: bool = False
-        self._brand_changed: bool = False
 
         # Set up simple, permanent signal connections (no more dynamic connect/disconnect!)
         self._setup_permanent_signal_connections()
@@ -136,18 +133,18 @@ class PropsPage(Gtk.Box):
         tasks = []
         update_gpu_combo_row = False
         update_device_combo_row = False
-        model_changed = False
-        brand_changed = False
 
-        def on_gpu_property_changed(obj: GObject.Object, pspec: GObject.ParamSpec):
+        def on_gpu_property_changed(value):
             """
             model to ui
             """
             nonlocal update_gpu_combo_row
             update_gpu_combo_row = True
-            # 相同 index 的 selected-item 不会重复触发
-            self.gpu_combo_row.set_selected_value(obj.get_property(pspec.name))
-            update_gpu_combo_row = False
+            try:
+                # 相同 index 的 selected-item 不会重复触发
+                self.gpu_combo_row.set_selected_value(value)
+            finally:
+                update_gpu_combo_row = False
 
         def on_waydroid_combo_row_selected_item(
             comborow: GpuComboRow, GParamObject: GObject.ParamSpec, name: str
@@ -164,13 +161,17 @@ class PropsPage(Gtk.Box):
 
             new_value = comborow.get_selected_value()
 
-            self.waydroid._controller.property_model.set_property(name, new_value)
+            self.waydroid.waydroid_props.set_property(name, new_value)
 
             self.set_reveal(self.save_waydroid_notification_upgrade, True)
 
         async def init_gpu_combo_row():
-            nonlocal update_gpu_combo_row
-            await self.gpu_combo_row.load_gpu_info()
+            try:
+                devices = await self.waydroid.get_gpu_info()
+            except Exception as error:
+                logger.warning("Could not enumerate host GPUs: %s", error)
+                devices = []
+            self.gpu_combo_row.set_gpu_info(devices)
             self.gpu_combo_row.connect(
                 "notify::selected-item",
                 partial(
@@ -178,34 +179,14 @@ class PropsPage(Gtk.Box):
                     name=self.gpu_combo_row.get_name(),
                 ),
             )
-            update_gpu_combo_row = True
-            self.gpu_combo_row.set_selected_value(
+            on_gpu_property_changed(
                 self.waydroid.waydroid_props.get_property(self.gpu_combo_row.get_name())
             )
-            update_gpu_combo_row = False
-            self.waydroid._controller.property_model.connect(
-                "notify::gpu", on_gpu_property_changed
-            )
-
-        def check_both_properties_changed():
-            nonlocal model_changed, brand_changed
-            if model_changed and brand_changed:
-                model_changed = False
-                brand_changed = False
-                on_device_info_changed()
-
-        def __on_model_changed():
-            nonlocal model_changed
-            model_changed = True
-            check_both_properties_changed()
-
-        def __on_brand_changed():
-            nonlocal brand_changed
-            brand_changed = True
-            check_both_properties_changed()
+            self.waydroid.subscribe_property("gpu", on_gpu_property_changed)
 
         # waydroid prop to selected
-        def on_device_info_changed():
+        def on_device_info_changed(*_args):
+            nonlocal update_device_combo_row
             product_brand = self.waydroid.privileged_props.get_property(
                 "ro-product-brand"
             )
@@ -225,10 +206,14 @@ class PropsPage(Gtk.Box):
 
             if device == current:
                 return
-            if device in self.items["index"].keys():
-                self.device_combo.set_selected(self.items["index"][device])
-            else:
-                self.device_combo.set_selected(0)
+            update_device_combo_row = True
+            try:
+                if device in self.items["index"].keys():
+                    self.device_combo.set_selected(self.items["index"][device])
+                else:
+                    self.device_combo.set_selected(0)
+            finally:
+                update_device_combo_row = False
 
         def on_adw_combo_row_selected_item(
             comborow: Adw.ComboRow, GParamObject: GObject.ParamSpec
@@ -256,19 +241,12 @@ class PropsPage(Gtk.Box):
                     return
 
         async def init_device_combo_row():
-            nonlocal update_device_combo_row
             self.device_combo.connect(
                 "notify::selected-item", on_adw_combo_row_selected_item
             )
-            update_device_combo_row = True
             on_device_info_changed()
-            update_device_combo_row = False
-            self.waydroid.privileged_props.connect(
-                "notify::ro-product-brand", __on_brand_changed
-            )
-            self.waydroid.privileged_props.connect(
-                "notify::ro-product-model", __on_model_changed
-            )
+            self.waydroid.subscribe_property("ro-product-brand", on_device_info_changed)
+            self.waydroid.subscribe_property("ro-product-model", on_device_info_changed)
 
         tasks.append(init_gpu_combo_row())
         tasks.append(init_device_combo_row())
@@ -572,10 +550,6 @@ class PropsPage(Gtk.Box):
         if self.waydroid.privileged_props.get_property("state") != PropsState.READY:
             return
 
-        # new_value = a.get_active()
-
-        # self.waydroid._controller.property_model.set_property(name, new_value)
-
         self.set_reveal(self.save_privileged_notification, True)
 
     def on_waydroid_switch_clicked(
@@ -583,10 +557,6 @@ class PropsPage(Gtk.Box):
     ):
         if self.waydroid.waydroid_props.get_property("state") != PropsState.READY:
             return
-
-        # new_value = a.get_active()
-
-        # self.waydroid._controller.property_model.set_property(name, new_value)
 
         self.set_reveal(self.save_waydroid_notification, True)
 
@@ -596,20 +566,10 @@ class PropsPage(Gtk.Box):
         if self.waydroid.waydroid_props.get_property("state") != PropsState.READY:
             return
 
-        # # Update the model with the new value
-        # new_value = a.get_text()
-
-        # # Update the model
-        # self.waydroid._controller.property_model.set_property(name, new_value)
-
         # Show notification for waydroid config changes
         self.set_reveal(self.save_waydroid_notification, True)
 
     def __on_persist_text_changed(self, entry: Gtk.Entry, name: str):
-        # new_value = entry.get_text()
-
-        # self.waydroid._controller.property_model.set_property(name, new_value)
-
         _ = self._task.create_task(self.waydroid.save_persist_prop(name))
         self.timeout_id[name] = None
 
@@ -633,10 +593,6 @@ class PropsPage(Gtk.Box):
     def on_perisit_switch_clicked(self, a: Gtk.Switch, b: GObject.ParamSpec, name: str):
         if self.waydroid.persist_props.get_property("state") != PropsState.READY:
             return
-
-        # new_value = a.get_active()
-
-        # self.waydroid._controller.property_model.set_property(name, new_value)
 
         self.set_reveal(self.save_notification, True)
         self._task.create_task(self.waydroid.save_persist_prop(name))

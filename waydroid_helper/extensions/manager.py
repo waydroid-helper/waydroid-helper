@@ -409,10 +409,7 @@ class ExtensionManager(GObject.Object):
 
     async def _prepare_runtime(self) -> None:
         await self._set_session(True)
-        controller = getattr(self.waydroid, "_controller", None)
-        if controller is not None and not await wait_for_state(
-            controller.property_model, True, state_property="boot-completed", timeout=30
-        ):
+        if self.waydroid is None or not await self.waydroid.wait_for_boot(timeout=30):
             raise RuntimeError(_("Android did not finish booting"))
 
     async def _execute_plan_transactions(
@@ -627,11 +624,14 @@ class ExtensionManager(GObject.Object):
                 manifest_path = startdir / "manifest.json"
                 if not archive_path.is_file():
                     raise FileNotFoundError(f"Built package archive missing: {archive_path}")
+                if not manifest_path.is_file():
+                    raise FileNotFoundError(f"Built package manifest missing: {manifest_path}")
 
-                installed_files: list[str] = []
-                if manifest_path.is_file():
-                    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-                    installed_files = [str(f) for f in (manifest_data.get("files") or [])]
+                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                raw_files = manifest_data.get("files")
+                if not isinstance(raw_files, list):
+                    raise ValueError(f"Invalid package manifest: {manifest_path}")
+                installed_files = [str(f) for f in raw_files]
 
                 # Stage 3: Privilege-separated batched transaction (55% -> 98%).
                 exec_plan = build_install_execution_plan(
