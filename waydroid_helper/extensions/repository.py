@@ -1,4 +1,4 @@
-"""Catalog fetching/caching and local installed extension database."""
+"""Remote catalog fetching and local installed extension database."""
 
 from __future__ import annotations
 
@@ -9,21 +9,23 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import aiofiles
 import httpx
 import yaml
 from waydroid_helper.util.host import host_data_dir
 
-from waydroid_helper.extensions.models import Catalog, InstalledPackage
+from waydroid_helper.extensions.models import Catalog, HooksSpec, InstalledPackage, Release
 from waydroid_helper.util.log import logger
 
 DEFAULT_REMOTE_BASE = "https://raw.githubusercontent.com/waydroid-helper/extension-catalog/main/"
+HOOKS_FILENAME = "hooks.yaml"
+NO_CACHE_HEADERS = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
 
 
 class ExtensionRepository:
-    """Manages the v2 catalog index cache and local installed extension records."""
+    """Fetches remote v2 catalog metadata and manages local installed extension records."""
 
     def __init__(
         self,
@@ -37,7 +39,6 @@ class ExtensionRepository:
             or DEFAULT_REMOTE_BASE
         )
         self.remote_base = raw_remote if raw_remote.endswith("/") else f"{raw_remote}/"
-        self.index_cache_path = self.storage_dir / "extension-catalog.json"
         self.local_v2_dir = self.storage_dir / "local_v2"
         self.legacy_local_dir = self.storage_dir / "local"
 
@@ -48,49 +49,43 @@ class ExtensionRepository:
         url = self.resolve_remote_url("index.json")
         parsed = urlparse(url)
         if parsed.scheme == "file":
-            local_file = Path(parsed.path)
+            local_file = Path(unquote(parsed.path))
             async with aiofiles.open(local_file, "r", encoding="utf-8") as fh:
                 data = json.loads(await fh.read())
         else:
             async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
-                response = await client.get(url)
+                response = await client.get(url, headers=NO_CACHE_HEADERS)
                 response.raise_for_status()
                 data = response.json()
 
-        catalog = Catalog.from_dict(data)
-        if parsed.scheme != "file":
-            await self.save_cached_index(data)
-        return catalog
+        return Catalog.from_dict(data)
 
-    async def save_cached_index(self, raw_data: dict[str, Any]) -> None:
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.index_cache_path.with_suffix(".json.tmp")
-        async with aiofiles.open(tmp_path, "w", encoding="utf-8") as fh:
-            await fh.write(json.dumps(raw_data, ensure_ascii=False, indent=2))
-        os.replace(tmp_path, self.index_cache_path)
+    async def fetch_release_hooks(self, release: Release, timeout: float = 30.0) -> HooksSpec:
+        url = self.resolve_remote_url(f"{release.path}/{HOOKS_FILENAME}")
+        parsed = urlparse(url)
+        if parsed.scheme == "file":
+            try:
+                async with aiofiles.open(unquote(parsed.path), "r", encoding="utf-8") as fh:
+                    contents = await fh.read()
+            except FileNotFoundError:
+                if HOOKS_FILENAME in release.files:
+                    raise
+                return HooksSpec()
+        else:
+            async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
+                response = await client.get(url, headers=NO_CACHE_HEADERS)
+                if response.status_code == 404 and HOOKS_FILENAME not in release.files:
+                    return HooksSpec()
+                response.raise_for_status()
+                contents = response.text
 
-    async def load_cached_index(self) -> Catalog | None:
-        if not self.index_cache_path.is_file():
-            return None
-        try:
-            async with aiofiles.open(self.index_cache_path, "r", encoding="utf-8") as fh:
-                data = json.loads(await fh.read())
-            return Catalog.from_dict(data)
-        except Exception as exc:
-            logger.warning(f"Failed to read cached v2 index {self.index_cache_path}: {exc}")
-            return None
-
-    async def load_or_fetch_index(self) -> Catalog:
-        if urlparse(self.remote_base).scheme == "file":
-            return await self.fetch_remote_index()
-        cached = await self.load_cached_index()
-        if cached is not None:
-            return cached
-        return await self.fetch_remote_index()
+        hooks = yaml.safe_load(contents)
+        if hooks is not None and not isinstance(hooks, dict):
+            raise ValueError(f"{url} must contain a mapping of hooks")
+        return HooksSpec.from_dict(hooks)
 
     async def is_installed(self, extension_id: str) -> bool:
-        catalog = await self.load_cached_index() or Catalog.empty()
-        return extension_id in await self.load_installed(catalog)
+        return extension_id in await self.load_installed(Catalog.empty())
 
     async def load_installed(self, catalog: Catalog) -> dict[str, InstalledPackage]:
         installed: dict[str, InstalledPackage] = {}

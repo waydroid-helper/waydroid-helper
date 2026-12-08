@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
 from typing import Any
 
@@ -310,6 +310,37 @@ class Catalog:
 
     def resolve_legacy_name(self, legacy_name: str) -> tuple[Extension, str | None] | None:
         return self._legacy_lookup.get(legacy_name)
+
+    def with_release_hooks(
+        self, extension_id: str, release_id: str, hooks: HooksSpec
+    ) -> Catalog:
+        updated_extensions: list[Extension] = []
+        changed = False
+        for ext in self.extensions:
+            if ext.id != extension_id:
+                updated_extensions.append(ext)
+                continue
+            ext_changed = False
+            updated_releases: list[Release] = []
+            for rel in ext.releases:
+                if rel.id == release_id and rel.hooks != hooks:
+                    updated_releases.append(replace(rel, hooks=hooks))
+                    ext_changed = True
+                else:
+                    updated_releases.append(rel)
+            if ext_changed:
+                changed = True
+                updated_extensions.append(replace(ext, releases=tuple(updated_releases)))
+            else:
+                updated_extensions.append(ext)
+        if not changed:
+            return self
+        return Catalog(
+            schema_version=self.schema_version,
+            generated_at=self.generated_at,
+            categories=list(self.categories),
+            extensions=updated_extensions,
+        )
 
 
 @dataclass

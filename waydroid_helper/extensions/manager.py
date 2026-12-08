@@ -162,6 +162,9 @@ class ExtensionManager(GObject.Object):
         self.catalog: Catalog = Catalog.empty()
         self.installed: dict[str, InstalledPackage] = {}
 
+        # Lock ordering: always acquire _fetch_lock before _lock, never the reverse.
+        # _fetch_lock serializes remote metadata fetches so slow network I/O never blocks _lock.
+        self._fetch_lock = asyncio.Lock()
         self._lock = asyncio.Lock()
         self._task = Task()
         self._active_op: tuple[str, str, str] | None = None
@@ -199,41 +202,56 @@ class ExtensionManager(GObject.Object):
         logger.warning(f"Unknown Android version '{android_version}', falling back to SDK 30")
         return "30"
 
-    async def initialize(self) -> None:
-        self.state = ExtensionManagerState.LOADING
+    async def _commit_catalog(self, catalog: Catalog) -> None:
+        installed = await self.repository.load_installed(catalog)
+        catalog_changed = catalog != self.catalog
+        installed_changed = installed != self.installed
+        was_ready = self.state == ExtensionManagerState.READY
+
+        self.catalog, self.installed = catalog, installed
         self.error_message = ""
-        try:
-            self.catalog = await self.repository.load_or_fetch_index()
-            self.installed = await self.repository.load_installed(self.catalog)
-            self.state = ExtensionManagerState.READY
+        self.state = ExtensionManagerState.READY
+
+        if catalog_changed or not was_ready:
             self.emit("catalog-updated")
-            self.emit("installed-changed")
-        except Exception as exc:
-            logger.error(f"Failed to initialize ExtensionManager: {exc}")
-            self.error_message = str(exc)
-            # Even if offline and no cache exists, still load installed packages.
-            try:
-                self.installed = await self.repository.load_installed(self.catalog)
-            except Exception:
-                pass
-            self.state = ExtensionManagerState.ERROR
+        if installed_changed or not was_ready:
             self.emit("installed-changed")
 
+    async def initialize(self) -> None:
+        async with self._fetch_lock:
+            async with self._lock:
+                self.state = ExtensionManagerState.LOADING
+                self.error_message = ""
+            try:
+                catalog = await self.repository.fetch_remote_index()
+                async with self._lock:
+                    await self._commit_catalog(catalog)
+            except Exception as exc:
+                logger.error(f"Failed to initialize ExtensionManager: {exc}")
+                async with self._lock:
+                    self.error_message = str(exc)
+                    # Even when offline, still load installed packages so users can inspect or uninstall them.
+                    try:
+                        self.installed = await self.repository.load_installed(self.catalog)
+                    except Exception:
+                        pass
+                    self.state = ExtensionManagerState.ERROR
+                    self.emit("installed-changed")
+
     async def refresh_catalog(self) -> bool:
-        self.error_message = ""
-        try:
-            self.catalog = await self.repository.fetch_remote_index()
-            self.installed = await self.repository.load_installed(self.catalog)
-            self.state = ExtensionManagerState.READY
-            self.emit("catalog-updated")
-            self.emit("installed-changed")
-            return True
-        except Exception as exc:
-            logger.error(f"Failed to refresh v2 extension catalog: {exc}")
-            self.error_message = str(exc)
-            if not self.catalog.extensions:
-                self.state = ExtensionManagerState.ERROR
-            return False
+        async with self._fetch_lock:
+            try:
+                catalog = await self.repository.fetch_remote_index()
+                async with self._lock:
+                    await self._commit_catalog(catalog)
+                return True
+            except Exception as exc:
+                logger.error(f"Failed to refresh v2 extension catalog: {exc}")
+                async with self._lock:
+                    self.error_message = str(exc)
+                    if not self.catalog.extensions:
+                        self.state = ExtensionManagerState.ERROR
+                return False
 
     # --- Query helpers ---
 
@@ -318,16 +336,50 @@ class ExtensionManager(GObject.Object):
                 updates.append((ext, inst, newer))
         return updates
 
-    def plan_install(self, extension_id: str, release_id: str) -> OperationPlan:
-        ext = self.catalog.get_extension(extension_id)
+    @staticmethod
+    def _lookup_release(
+        catalog: Catalog, extension_id: str, release_id: str
+    ) -> tuple[Extension, Release]:
+        ext = catalog.get_extension(extension_id)
         if ext is None:
             raise KeyError(f"Unknown extension: {extension_id}")
         rel = ext.get_release(release_id)
         if rel is None:
             raise KeyError(f"Unknown release {release_id} for extension {extension_id}")
+        return ext, rel
+
+    def plan_install(self, extension_id: str, release_id: str) -> OperationPlan:
+        ext, rel = self._lookup_release(self.catalog, extension_id, release_id)
         return plan_install(
             ext, rel, self.installed, self.catalog, self.arch, self.current_android_version
         )
+
+    async def prepare_install(self, extension_id: str, release_id: str) -> OperationPlan:
+        async with self._fetch_lock:
+            try:
+                catalog = await self.repository.fetch_remote_index()
+            except Exception as exc:
+                logger.error(f"Failed to refresh v2 extension catalog: {exc}")
+                async with self._lock:
+                    self.error_message = str(exc)
+                    if not self.catalog.extensions:
+                        self.state = ExtensionManagerState.ERROR
+                message = _("Could not refresh the extension catalog.")
+                raise RuntimeError(f"{message}\n{exc}") from exc
+
+            try:
+                _ext, rel = self._lookup_release(catalog, extension_id, release_id)
+            except KeyError:
+                async with self._lock:
+                    await self._commit_catalog(catalog)
+                raise
+
+            hooks = await self.repository.fetch_release_hooks(rel)
+            fresh_catalog = catalog.with_release_hooks(extension_id, release_id, hooks)
+
+            async with self._lock:
+                await self._commit_catalog(fresh_catalog)
+                return self.plan_install(extension_id, release_id)
 
     def plan_uninstall(self, extension_id: str) -> OperationPlan:
         inst = self.installed.get(extension_id)
@@ -538,9 +590,15 @@ class ExtensionManager(GObject.Object):
         *,
         remove_conflicts: bool = True,
         restore_seccomp: tuple[str, ...] = (),
+        confirmed_plan: OperationPlan | None = None,
     ) -> OperationPlan:
+        if confirmed_plan is None:
+            confirmed_plan = await self.prepare_install(extension_id, release_id)
+
         async with self._lock:
             plan = self.plan_install(extension_id, release_id)
+            if plan != confirmed_plan:
+                raise RuntimeError(_("The installation plan changed. Select the release again."))
             assert plan.target_release is not None
             release = plan.target_release
 
@@ -558,6 +616,7 @@ class ExtensionManager(GObject.Object):
             self._operation_logs[extension_id] = []
             self.emit("operation-started", extension_id, release.id, plan.kind.value)
 
+            work_dir = None
             try:
                 # Stage 1: Streaming download & checksum verification (0% -> 35%).
                 self._emit_progress(
@@ -587,8 +646,11 @@ class ExtensionManager(GObject.Object):
                         frac = 0.20
                     self._emit_progress(extension_id, release.id, "downloading", msg, frac)
 
-                startdir = await self.downloader.download_release(
-                    extension_id, release, self.arch, on_progress=on_dl_progress
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                work_dir = tempfile.TemporaryDirectory(prefix="extension-build-", dir=self.cache_dir)
+                startdir = Path(work_dir.name)
+                await self.downloader.download_release(
+                    extension_id, release, self.arch, startdir, on_progress=on_dl_progress
                 )
                 self._emit_log(extension_id, f"Downloaded release assets to {startdir}")
 
@@ -687,6 +749,8 @@ class ExtensionManager(GObject.Object):
                 raise
             finally:
                 self._active_op = None
+                if work_dir is not None:
+                    work_dir.cleanup()
 
     async def uninstall_extension(
         self, extension_id: str, *, restore_seccomp: tuple[str, ...] = ()

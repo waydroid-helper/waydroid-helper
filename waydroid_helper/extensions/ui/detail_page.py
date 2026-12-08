@@ -25,6 +25,7 @@ from waydroid_helper.extensions.models import (
     ExtensionManagerState,
     HOOK_PHASES,
     OperationKind,
+    OperationPlan,
     Release,
     Variant,
 )
@@ -86,6 +87,7 @@ class ExtensionDetailPage(NavigationPage):
         self._task = Task()
         self._signal_ids: list[int] = []
         self._notice_messages: list[str] = []
+        self._install_pending = False
 
         # Determine initial variant & release selection.
         self._selected_variant_id: str | None = None
@@ -542,6 +544,7 @@ class ExtensionDetailPage(NavigationPage):
         version_list.add_css_class("boxed-list")
         selected = self._selected_release()
         inst = self._manager.get_installed(ext.id)
+        busy = self._manager.is_busy() or self._install_pending
         for i, rel in enumerate(releases):
             row = Gtk.ListBoxRow(activatable=True)
             content = Gtk.Box(spacing=10, margin_start=12, margin_end=12, margin_top=8, margin_bottom=8)
@@ -574,24 +577,25 @@ class ExtensionDetailPage(NavigationPage):
                 info.append(badge_strip(badges))
             content.append(info)
 
-            if is_installed:
-                button = Gtk.Button(label=_("Uninstall"))
-                button.add_css_class("destructive-action")
-                connect_weakly(button, "clicked", self._on_uninstall)
-            else:
-                plan = self._manager.plan_install(ext.id, rel.id)
-                labels = {
-                    OperationKind.INSTALL: _("Install"), OperationKind.UPGRADE: _("Update"),
-                    OperationKind.DOWNGRADE: _("Downgrade"), OperationKind.SWITCH_VARIANT: _("Switch"),
-                    OperationKind.REINSTALL: _("Reinstall"),
-                }
-                button = Gtk.Button(label=labels[plan.kind])
-                if i == 0 and compatible:
-                    button.add_css_class("suggested-action")
-                connect_weakly(button, "clicked", self._on_install_clicked, rel.id)
-            button.set_sensitive(not self._manager.is_busy())
+            plan = self._manager.plan_install(ext.id, rel.id)
+            labels = {
+                OperationKind.INSTALL: _("Install"), OperationKind.UPGRADE: _("Update"),
+                OperationKind.DOWNGRADE: _("Downgrade"), OperationKind.SWITCH_VARIANT: _("Switch"),
+                OperationKind.REINSTALL: _("Reinstall"),
+            }
+            button = Gtk.Button(label=labels[plan.kind])
+            if i == 0 and compatible and not is_installed:
+                button.add_css_class("suggested-action")
+            connect_weakly(button, "clicked", self._on_install_clicked, rel.id)
+            button.set_sensitive(not busy)
             button.set_valign(Gtk.Align.CENTER)
             content.append(button)
+            if is_installed:
+                uninstall = Gtk.Button(label=_("Uninstall"), valign=Gtk.Align.CENTER)
+                uninstall.add_css_class("destructive-action")
+                uninstall.set_sensitive(not busy)
+                connect_weakly(uninstall, "clicked", self._on_uninstall)
+                content.append(uninstall)
             row.set_child(content)
             version_list.append(row)
         connect_weakly(version_list, "row-activated", self._on_release_row_activated,
@@ -710,10 +714,34 @@ class ExtensionDetailPage(NavigationPage):
     # --- Dialogs & Actions ---
 
     async def _confirm_and_install(self, release_id: str) -> None:
-        if self._manager.is_busy():
+        if self._install_pending or self._manager.is_busy():
             return
-        self._selected_release_id = release_id
-        plan = self._manager.plan_install(self._extension_id, release_id)
+        self._install_pending = True
+        self._rebuild_versions_group()
+        try:
+            plan = await self._manager.prepare_install(self._extension_id, release_id)
+            if not self.get_mapped():
+                return
+            restore = await self._confirm_install(plan)
+            if restore is not None:
+                await self._manager.install_release(
+                    self._extension_id,
+                    release_id,
+                    restore_seccomp=restore,
+                    confirmed_plan=plan,
+                )
+        except MissingHostComponents:
+            if self.get_mapped():
+                show_host_install_dialog(self.get_root())
+        except Exception as exc:
+            logger.error(f"Install failed: {exc}")
+            if self.get_mapped():
+                show_error(self.get_root(), _("Installation Failed"), str(exc))
+        finally:
+            self._install_pending = False
+            self._rebuild_versions_group()
+
+    async def _confirm_install(self, plan: OperationPlan) -> tuple[str, ...] | None:
         assert plan.target_release is not None
         rel = plan.target_release
 
@@ -783,7 +811,7 @@ class ExtensionDetailPage(NavigationPage):
                 + f"\n{syscalls}"
             )
 
-        restore = await confirm_operation(
+        return await confirm_operation(
             self.get_root(),
             heading,
             "\n\n".join(body_parts),
@@ -791,18 +819,3 @@ class ExtensionDetailPage(NavigationPage):
             destructive=bool(plan.conflicts_to_remove),
             release_candidates=self._manager.seccomp_release_candidates(plan),
         )
-        if restore is None:
-            return
-
-        try:
-            await self._manager.install_release(
-                self._extension_id,
-                release_id,
-                remove_conflicts=True,
-                restore_seccomp=restore,
-            )
-        except MissingHostComponents:
-            show_host_install_dialog(self.get_root())
-        except Exception as exc:
-            logger.error(f"Install failed: {exc}")
-            show_error(self.get_root(), _("Installation Failed"), str(exc))
