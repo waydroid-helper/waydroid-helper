@@ -1,4 +1,4 @@
-"""Remote catalog fetching and local installed extension database."""
+"""Catalog fetching/caching and local installed extension database."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from urllib.parse import unquote, urlparse
 import aiofiles
 import httpx
 import yaml
-from waydroid_helper.util.host import host_data_dir
 
 from waydroid_helper.extensions.models import Catalog, HooksSpec, InstalledPackage, Release
+from waydroid_helper.util.host import host_data_dir
 from waydroid_helper.util.log import logger
 
 DEFAULT_REMOTE_BASE = "https://raw.githubusercontent.com/waydroid-helper/extension-catalog/main/"
@@ -25,7 +25,7 @@ NO_CACHE_HEADERS = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
 
 
 class ExtensionRepository:
-    """Fetches remote v2 catalog metadata and manages local installed extension records."""
+    """Manages the v2 catalog index cache and local installed extension records."""
 
     def __init__(
         self,
@@ -39,11 +39,21 @@ class ExtensionRepository:
             or DEFAULT_REMOTE_BASE
         )
         self.remote_base = raw_remote if raw_remote.endswith("/") else f"{raw_remote}/"
+        self.index_cache_path = self.storage_dir / "extension-catalog.json"
         self.local_v2_dir = self.storage_dir / "local_v2"
         self.legacy_local_dir = self.storage_dir / "local"
 
     def resolve_remote_url(self, rel_path: str) -> str:
         return f"{self.remote_base}{rel_path.lstrip('/')}"
+
+    async def load_or_fetch_index(self) -> Catalog:
+        # Browsing can use the last readable snapshot, even if it lists no releases.
+        # Refresh and install preparation call fetch_remote_index directly: a release
+        # can change its hooks without changing its version.
+        cached = await self.load_cached_index()
+        if cached is not None:
+            return cached
+        return await self.fetch_remote_index()
 
     async def fetch_remote_index(self, timeout: float = 30.0) -> Catalog:
         url = self.resolve_remote_url("index.json")
@@ -58,7 +68,36 @@ class ExtensionRepository:
                 response.raise_for_status()
                 data = response.json()
 
-        return Catalog.from_dict(data)
+        catalog = Catalog.from_dict(data)
+        if parsed.scheme != "file":
+            try:
+                await self.save_cached_index(data)
+            except Exception as exc:
+                logger.warning(f"Failed to cache v2 index {self.index_cache_path}: {exc}")
+        return catalog
+
+    async def save_cached_index(self, raw_data: dict[str, Any]) -> None:
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        # Different helper instances can refresh concurrently. Give each writer
+        # its own staging file on the same filesystem, then publish it atomically.
+        with tempfile.TemporaryDirectory(dir=self.storage_dir, prefix=".catalog-") as tmp:
+            tmp_path = Path(tmp) / self.index_cache_path.name
+            async with aiofiles.open(tmp_path, "w", encoding="utf-8") as fh:
+                await fh.write(json.dumps(raw_data, ensure_ascii=False, indent=2))
+            tmp_path.replace(self.index_cache_path)
+
+    async def load_cached_index(self) -> Catalog | None:
+        if urlparse(self.remote_base).scheme == "file":
+            return None
+        try:
+            async with aiofiles.open(self.index_cache_path, "r", encoding="utf-8") as fh:
+                data = json.loads(await fh.read())
+            return Catalog.from_dict(data)
+        except FileNotFoundError:
+            return None
+        except Exception as exc:
+            logger.warning(f"Failed to read cached v2 index {self.index_cache_path}: {exc}")
+            return None
 
     async def fetch_release_hooks(self, release: Release, timeout: float = 30.0) -> HooksSpec:
         url = self.resolve_remote_url(f"{release.path}/{HOOKS_FILENAME}")
@@ -85,7 +124,8 @@ class ExtensionRepository:
         return HooksSpec.from_dict(hooks)
 
     async def is_installed(self, extension_id: str) -> bool:
-        return extension_id in await self.load_installed(Catalog.empty())
+        catalog = await self.load_cached_index() or Catalog.empty()
+        return extension_id in await self.load_installed(catalog)
 
     async def load_installed(self, catalog: Catalog) -> dict[str, InstalledPackage]:
         installed: dict[str, InstalledPackage] = {}
