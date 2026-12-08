@@ -223,18 +223,19 @@ class ExtensionManager(GObject.Object):
                 self.state = ExtensionManagerState.LOADING
                 self.error_message = ""
             try:
-                catalog = await self.repository.fetch_remote_index()
+                catalog = await self.repository.load_or_fetch_index()
                 async with self._lock:
                     await self._commit_catalog(catalog)
             except Exception as exc:
                 logger.error(f"Failed to initialize ExtensionManager: {exc}")
                 async with self._lock:
                     self.error_message = str(exc)
-                    # Even when offline, still load installed packages so users can inspect or uninstall them.
+                    # Installed records carry their own removal hooks and file lists.
+                    # Keep uninstall available even on the first launch without an index.
                     try:
                         self.installed = await self.repository.load_installed(self.catalog)
-                    except Exception:
-                        pass
+                    except Exception as records_error:
+                        logger.error(f"Failed to load installed extensions: {records_error}")
                     self.state = ExtensionManagerState.ERROR
                     self.emit("installed-changed")
 
@@ -249,7 +250,7 @@ class ExtensionManager(GObject.Object):
                 logger.error(f"Failed to refresh v2 extension catalog: {exc}")
                 async with self._lock:
                     self.error_message = str(exc)
-                    if not self.catalog.extensions:
+                    if self.state != ExtensionManagerState.READY:
                         self.state = ExtensionManagerState.ERROR
                 return False
 
@@ -362,7 +363,7 @@ class ExtensionManager(GObject.Object):
                 logger.error(f"Failed to refresh v2 extension catalog: {exc}")
                 async with self._lock:
                     self.error_message = str(exc)
-                    if not self.catalog.extensions:
+                    if self.state != ExtensionManagerState.READY:
                         self.state = ExtensionManagerState.ERROR
                 message = _("Could not refresh the extension catalog.")
                 raise RuntimeError(f"{message}\n{exc}") from exc
