@@ -80,6 +80,7 @@ config_sources = [
 ]
 util_sources = [
     'util/__init__.py',
+    'util/android_image.py',
     'util/subprocess_manager.py',
     'util/host.py',
     'util/task.py',

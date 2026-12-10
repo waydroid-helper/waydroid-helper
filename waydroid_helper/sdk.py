@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from gi.repository import GLib
 from gi.repository.GObject import ParamSpec
 
+from waydroid_helper.util.android_image import get_image_android_version
 from waydroid_helper.util.host import host_app_file, host_command
 from waydroid_helper.util import SubprocessError, SubprocessJob, SubprocessManager, logger
 from waydroid_helper.models import SessionState
@@ -489,14 +490,7 @@ class ConfigManager:
             system_image_path = os.path.join(
                 self._config_cache.get("waydroid", "images_path"), "system.img"
             )
-            # Filter before buffering stdout: system images may contain more
-            # properties than the subprocess manager's bounded line history.
-            reader = shlex.join(host_command("debugfs", "-R", "cat /system/build.prop", system_image_path))
-            result = await self._subprocess.submit(
-                reader + " | sed -n 's/^ro\\.build\\.version\\.release=//p'",
-                shell=True,
-            ).get()
-            return result["stdout"].strip()
+            return await get_image_android_version(system_image_path, self._subprocess)
         except Exception as e:
             logger.error(f"Failed to get Android version: {e}")
             return ""
