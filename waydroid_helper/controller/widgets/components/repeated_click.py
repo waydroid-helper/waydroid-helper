@@ -174,37 +174,12 @@ class RepeatedClick(TouchControl):
         return True
 
     async def _long_press_combo_click(self, clicks_per_second: int):
-        """长按连击模式的异步点击任务"""
-        interval = 1.0 / clicks_per_second
-
-        pointer_id = self._allocate_pointer()
-        if pointer_id is None:
-            return
-
-        root_dimensions = self._get_root_dimensions()
-        if root_dimensions is None:
-            return
-        w, h = root_dimensions
-
-        try:
-            while self._is_clicking:
-                await self._send_click_sequence(w, h, pointer_id)
-
-                await asyncio.sleep(interval - 0.001)  # 剩余时间等待
-
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("RepeatedClick long-press task failed")
-        finally:
-            if self._is_clicking:  # Only send UP if not cancelled
-                await self._send_click_sequence(w, h, pointer_id)
-            self.pointer_id_manager.release(self)
+        await self._repeat_click(1.0 / clicks_per_second)
 
     async def _click_after_button_click(self, click_count: int):
-        """按键后连击模式的异步点击任务"""
-        interval = 1.0 / 20.0  # 每秒20次
+        await self._repeat_click(1.0 / 20.0, click_count)
 
+    async def _repeat_click(self, interval: float, remaining: int | None = None):
         root_dimensions = self._get_root_dimensions()
         if root_dimensions is None:
             return
@@ -214,24 +189,33 @@ class RepeatedClick(TouchControl):
         if pointer_id is None:
             return
 
+        loop = asyncio.get_running_loop()
+        deadline = loop.time()
         try:
-            for i in range(click_count):
-                if not self._is_clicking:  # 检查是否应该停止
-                    break
-
+            while self._is_clicking:
+                now = loop.time()
+                if now - deadline >= interval:
+                    deadline = now
                 await self._send_click_sequence(w, h, pointer_id)
-
-                if i < click_count - 1:  # 最后一次点击后不需要等待
-                    await asyncio.sleep(interval - 0.001)
-
-        except asyncio.CancelledError:
-            raise
+                if remaining is not None:
+                    remaining -= 1
+                    if remaining == 0:
+                        break
+                deadline += interval
+                now = loop.time()
+                earliest = now + 0.001
+                if deadline < earliest:
+                    if remaining is None:
+                        deadline += (int((earliest - deadline) / interval) + 1) * interval
+                    else:
+                        deadline = now + interval
+                await asyncio.sleep(deadline - now)
         except Exception:
-            logger.exception("RepeatedClick click-after-button task failed")
+            logger.exception("Repeated click failed")
         finally:
-            if self._is_clicking:  # Only send UP if not cancelled
-                await self._send_click_sequence(w, h, pointer_id)
             self.pointer_id_manager.release(self)
+            if self._click_task is asyncio.current_task():
+                self._is_clicking = False
 
     async def _send_touch_event(
         self,

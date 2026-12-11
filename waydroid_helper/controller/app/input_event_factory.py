@@ -131,8 +131,10 @@ class GtkInputEventFactory:
 
         action_button = self._android_button_from_source_button(button)
         buttons = self._android_buttons_from_gdk_state(event.get_modifier_state())
-        if action_button:
-            buttons ^= action_button
+        if event_type == Gdk.EventType.BUTTON_PRESS:
+            buttons |= action_button
+        else:
+            buttons &= ~action_button
 
         return InputEvent(
             event_type=(

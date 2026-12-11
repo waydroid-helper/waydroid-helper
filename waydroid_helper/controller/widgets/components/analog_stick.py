@@ -489,7 +489,7 @@ class AnalogStick(TouchControl):
         return GLib.SOURCE_REMOVE
 
     def _schedule_reset_after_up_flush(self, generation):
-        scheduler = self.runtime_context.schedule_after_control_flush
+        scheduler = self.runtime_context.schedule_after_control_barrier
         if scheduler is None:
             return False
 

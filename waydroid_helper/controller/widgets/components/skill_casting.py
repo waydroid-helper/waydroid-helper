@@ -12,6 +12,7 @@ from enum import Enum
 from gettext import pgettext
 from typing import TYPE_CHECKING, cast
 
+from waydroid_helper.controller.core.utils import timed_steps
 from waydroid_helper.controller.widgets.base import control_art as art
 
 from waydroid_helper.controller.widgets.components.cancel_casting import \
@@ -446,28 +447,20 @@ class SkillCasting(BaseWidget):
             await self._release_skill()
 
     async def _smooth_move_to_target(self, target: tuple[float, float]):
-        """异步平滑移动到目标位置"""
-        start_pos = self._current_position
-        steps = self._move_steps_total
-
-        for step in range(1, steps + 1):
-            # 计算当前位置
-            progress = step / steps
-            current_x = start_pos[0] + (target[0] - start_pos[0]) * progress
-            current_y = start_pos[1] + (target[1] - start_pos[1]) * progress
-
-            self._current_position = (current_x, current_y)
-            self._emit_touch_event(AMotionEventAction.MOVE)
-
-            # 等待间隔
-            await asyncio.sleep(self._move_interval)
-
-            # 检查是否被取消
+        start_x, start_y = self._current_position
+        target_x, target_y = target
+        async for progress in timed_steps(self._move_steps_total, self._move_interval):
             if self._skill_state == SkillState.INACTIVE:
                 return
+            self._current_position = (
+                start_x + (target_x - start_x) * progress,
+                start_y + (target_y - start_y) * progress,
+            )
+            self._emit_touch_event(AMotionEventAction.MOVE)
 
-        # 移动完成
-        self._current_position = target
+        # Give the final aim sample its full dwell before an immediate release.
+        await self.runtime_context.wait_for_control()
+        await asyncio.sleep(self._move_interval)
 
     async def _instant_move_to_target(self, target: tuple[float, float]):
         """瞬间移动到目标位置"""

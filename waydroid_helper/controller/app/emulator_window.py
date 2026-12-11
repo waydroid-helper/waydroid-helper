@@ -123,6 +123,9 @@ class EmulatorWindow(MappingWindow):
         self.retry = Gtk.Button(label=_("Retry"), halign=Gtk.Align.CENTER)
         self.retry.connect("clicked", lambda *_: self.start_android())
         self.status_box.append(self.retry)
+        self.event_bus.subscribe(
+            EventType.CONTROL_CONNECTED, self._on_control_connected, subscriber=self
+        )
         frame = Gtk.Overlay()
         frame.set_child(self.viewport)
         frame.add_overlay(self.status_box)
@@ -218,8 +221,6 @@ class EmulatorWindow(MappingWindow):
         self._placed_controls.connect(
             "items-changed", lambda *_: self.queue_editor_refresh()
         )
-        self.resolution_refresh = None
-        self.viewport.connect("output-resized", self._queue_resolution_refresh)
         self.startup = None
         self.connect("map", self._on_map)
         self.switch_mode(self.MAPPING_MODE)
@@ -231,7 +232,6 @@ class EmulatorWindow(MappingWindow):
 
     def _on_map(self, _window):
         self.disconnect_by_func(self._on_map)
-        self.get_surface().connect("notify::scale", self._queue_resolution_refresh)
         self.start_android()
 
     def _sync_mapping_geometry(self):
@@ -253,26 +253,6 @@ class EmulatorWindow(MappingWindow):
             self.profiles.restore(working)
         else:
             self.profiles.load_initial()
-
-    def _queue_resolution_refresh(self, *_):
-        if not self.server.connected_event.is_set() or self._is_closing:
-            return
-        if self.resolution_refresh:
-            self.resolution_refresh.cancel()
-        self.resolution_refresh = asyncio.create_task(self._refresh_device_resolution())
-
-    async def _refresh_device_resolution(self):
-        # The Android input geometry can lag behind a native output or scale
-        # change. Read the effective dimensions after the display settles.
-        scale = self.get_surface().get_scale()
-        expected = tuple(int(n * scale) for n in self.viewport.output_size)
-        for delay in (0.12, 0.3, 0.7):
-            await asyncio.sleep(delay)
-            resolution = await self.scrcpy_lifecycle.adb_helper.get_screen_resolution()
-            if resolution:
-                self.screen_geometry.set_resolution(*resolution)
-                if resolution == expected:
-                    break
 
     def _use_waydroid_geometry(self, native_size):
         # Waydroid opts out of maximized xdg configure events when either
@@ -297,11 +277,13 @@ class EmulatorWindow(MappingWindow):
         self._set_width(self.windowed_width)
 
     def start_android(self):
-        if self.startup is None or self.startup.done():
-            self.status_box.set_visible(False)
-            self.retry.set_label(_("Retry"))
-            self.viewport.set_mapping_input(False)
-            self.startup = asyncio.create_task(self._start())
+        self.status_box.set_visible(False)
+        self.retry.set_label(_("Retry"))
+        if self.startup and not self.startup.done():
+            self.scrcpy_lifecycle.start()
+            return
+        self.viewport.set_mapping_input(False)
+        self.startup = asyncio.create_task(self._start())
 
     async def _start_with_display_mode(self, mode):
         # Advertise the configured Wayland output before Android's HWC
@@ -368,13 +350,10 @@ class EmulatorWindow(MappingWindow):
         return True
 
     async def _wait_for_adb_authorization(self, adb):
-        message = _("Tap “Allow” in Android’s USB debugging prompt.")
         try:
-            await adb.wait_for_authorization(
-                on_unauthorized=lambda: self.show_notification(message, duration_ms=8000)
-            )
+            await adb.wait_for_authorization(on_unauthorized=self._show_adb_authorization)
         finally:
-            self.dismiss_notification(message)
+            self._dismiss_adb_authorization()
 
     async def _start(self):
         observer = None
@@ -393,15 +372,8 @@ class EmulatorWindow(MappingWindow):
             service.adb_helper.serial = f"{address}:5555"
             await self._wait_for_adb_authorization(service.adb_helper)
             await apply_android_mode(service.adb_helper.serial, mode)
-            if not await service.setup():
-                raise RuntimeError(
-                    _("Could not connect the Android input controls over ADB.")
-                )
-            await asyncio.wait_for(self.server.connected_event.wait(), 20)
-            # The socket can close while the handshake waiter is being resumed.
-            self.fixed.set_visible(self.server.connected_event.is_set())
-            self.viewport.set_mapping_input(self.server.connected_event.is_set())
             self._set_active_display_mode(mode)
+            service.start()
             self.android_tasks = AndroidTasks(
                 service.adb_helper.serial,
                 self._tasks_changed,
@@ -415,15 +387,8 @@ class EmulatorWindow(MappingWindow):
                 logger.exception("Could not restore virtual GPS on %s", self.session.socket)
                 self.show_notification(str(error))
             self.ime_setup.attach(service.adb_helper.serial)
-            self._queue_resolution_refresh()
-            self.canvas.grab_focus()
-            logger.info(
-                "Emulator ready on %s with Android output %s",
-                self.session.socket,
-                self.screen_geometry.get_resolution(),
-            )
-            await self.server.disconnected_event.wait()
-            raise ConnectionError(_("Android input disconnected."))
+            await asyncio.shield(self.session.launcher.task())
+            raise ConnectionError(_("Waydroid session ended."))
         except Exception as error:
             logger.exception("Embedded display on %s: %s", self.session.socket, error)
             self.status.set_label(str(error) or _("Timed out waiting for Waydroid."))
@@ -434,6 +399,7 @@ class EmulatorWindow(MappingWindow):
             self._set_active_display_mode(None, connected=False)
             self._release_mapping_input()
             self.key_mapping_handler.forget_presses()
+            await self.cleanup_scrcpy()
             await self.tools.location.detach()
             await self.ime_setup.detach()
             if observer:
@@ -442,11 +408,41 @@ class EmulatorWindow(MappingWindow):
                 self.android_tasks = None
                 self.toolbar.tabs.update_tasks([], 0)
 
+    def _on_control_connected(self, _event):
+        if self._is_closing:
+            return
+        self.status_box.set_visible(False)
+        self._sync_control_input()
+
+    def _sync_control_input(self):
+        available = self.server.input_available()
+        self.fixed.set_visible(available)
+        if self.canvas.get_can_target() != available:
+            self.viewport.set_mapping_input(available)
+        self._sync_display_settings()
+
+    def _on_control_display_changed(self, event):
+        super()._on_control_display_changed(event)
+        self.key_mapping_handler.forget_presses()
+        self._sync_control_input()
+
+    def _on_control_disconnected(self, event):
+        super()._on_control_disconnected(event)
+        self.key_mapping_handler.forget_presses()
+        self._sync_control_input()
+
+    def _on_control_unavailable(self, message):
+        self.status.set_label(message)
+        self.retry.set_label(_("Reconnect Android input"))
+        self.status_box.set_visible(True)
+
     def _on_input_focus_changed(self, *_):
         if not self.is_active() or (
             hasattr(self, "get_visible_dialog") and self.get_visible_dialog()
         ):
             self.key_mapping_handler.forget_presses()
+            if hasattr(self, "input_router") and not self.is_active():
+                self.input_router.forget_input()
             self._release_mapping_input()
 
     def _ime_changed(self, visible):
@@ -455,19 +451,14 @@ class EmulatorWindow(MappingWindow):
         self.key_mapping_handler.set_ime_visible(visible)
         logger.debug("Embedded Android IME visible=%s", visible)
         if visible and self.current_mode == self.MAPPING_MODE:
-            self._release_mapping_input()
+            self._release_mapping_input(reset_device=False)
 
-    def _release_mapping_input(self):
-        self.default_handler.mouse_handler.finish_zoom(cancel=True)
+    def _release_mapping_input(self, *, reset_device=True):
         if self.gamepad:
             self.gamepad.reset()
-        self.key_mapping_manager.release_pressed()
-        if self.recorder.player:
+        if self.recorder.player or (reset_device and self.recorder.started is not None):
             self.recorder.stop()
-        for control in self.workspace_manager.iter_widgets():
-            if hasattr(control, "stop_gesture"):
-                control.stop_gesture()
-        self.event_bus.emit(Event(EventType.EXIT_STARING, self, None))
+        super()._release_mapping_input(reset_device=reset_device)
 
     def _tasks_changed(self, apps, active):
         self.toolbar.tabs.update_tasks(apps, active)
@@ -581,7 +572,7 @@ class EmulatorWindow(MappingWindow):
     def send_key(self, keycode):
         if self.profiles.edit:
             return
-        if not self.server.connected_event.is_set():
+        if not self.server.input_available():
             self.show_notification(_("Android input is not connected."))
             return
         for action in (AKeyEventAction.DOWN, AKeyEventAction.UP):
@@ -601,7 +592,6 @@ class EmulatorWindow(MappingWindow):
             self.host_ime.clicked(x, y)
 
     def _on_mode_changed(self, widget, pspec):
-        self._release_mapping_input()
         self.key_mapping_handler.forget_presses()
         if self.current_mode == self.EDIT_MODE:
             self.recorder.stop()
@@ -811,7 +801,7 @@ class EmulatorWindow(MappingWindow):
 
     def _sync_display_settings(self):
         if self.device_settings:
-            connected = self._display_connected and self.server.connected_event.is_set() and not self.restarting
+            connected = self._display_connected and self.server.input_available() and not self.restarting
             self.device_settings.display.set_runtime_mode(self.active_display_mode, connected)
 
     def _set_active_display_mode(self, mode, *, connected=True):
@@ -829,7 +819,7 @@ class EmulatorWindow(MappingWindow):
         return False
 
     def run_device_action(self, callback):
-        if not self.server.connected_event.is_set() or self.restarting:
+        if not self.server.input_available() or self.restarting:
             self.show_notification(_("Android input is not connected."))
             return
 
@@ -878,8 +868,6 @@ class EmulatorWindow(MappingWindow):
             await self.tools.finish()
             await self.cleanup_scrcpy()
             await self.session.close()
-            if self.server.connected_event.is_set():
-                await asyncio.wait_for(self.server.disconnected_event.wait(), 10)
             if not self._is_closing:
                 self.startup = None
                 self.start_android()
@@ -971,8 +959,6 @@ class EmulatorWindow(MappingWindow):
         if self.restarting:
             self.start_restart.cancel()
             await asyncio.gather(self.start_restart, return_exceptions=True)
-        if self.resolution_refresh:
-            self.resolution_refresh.cancel()
         if self.startup:
             self.startup.cancel()
             await asyncio.gather(self.startup, return_exceptions=True)
@@ -981,7 +967,6 @@ class EmulatorWindow(MappingWindow):
             self.recorder.stop()
             await self.tools.finish()
             await self.cleanup_scrcpy()
-            await self.close_server()
         finally:
             try:
                 await self.session.close()

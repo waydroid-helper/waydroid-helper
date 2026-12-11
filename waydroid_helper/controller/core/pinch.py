@@ -10,6 +10,7 @@ from waydroid_helper.controller.core.control_msg import (
 )
 
 PINCH_POINTERS = (PointerId.GENERIC_FINGER, PointerId.VIRTUAL_FINGER)
+PINCH_LOOKUP_TIMEOUT = 0.15
 _RECT = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 _SKIP = {"NOT_VISIBLE", "NOT_TOUCHABLE", "NO_INPUT_CHANNEL", "SPY"}
 _DISPLAY = re.compile(r"^  Display: 0[ \t]*\n(.*?)(?=^    Windows:)", re.M | re.S)
@@ -142,8 +143,7 @@ class PinchContacts:
         return messages
 
     def up(self):
-        # Upstream scrcpy frees an individual pointer slot on UP. A CANCEL
-        # would cancel unrelated mapped contacts and leave this slot allocated.
+        # Release just these contacts in reverse order.
         return [self._message(i, Motion.UP) for i in (1, 0)]
 
 

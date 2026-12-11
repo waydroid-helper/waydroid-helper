@@ -6,6 +6,7 @@ import math
 import time
 from dataclasses import asdict, replace
 from gettext import gettext as _
+from itertools import groupby
 
 from gi.repository import Gio
 
@@ -15,8 +16,10 @@ from waydroid_helper.controller.core.control_msg import (
     InjectScrollEventMsg,
     InjectTextMsg,
     InjectTouchEventMsg,
+    TouchDownGroup,
+    TouchMoveFrame,
 )
-from waydroid_helper.controller.core.pinch import PinchContacts, RecordedPinch
+from waydroid_helper.controller.core.pinch import PINCH_LOOKUP_TIMEOUT, PinchContacts, RecordedPinch
 from waydroid_helper.util.log import logger
 from waydroid_helper.controller.core.event_bus import Event, EventType
 
@@ -64,7 +67,7 @@ class InputRecording:
         if self.started is not None:
             self.stop()
             self.window.show_notification(_("Input recording stopped"))
-        elif self.player is None and self.window.server.connected_event.is_set():
+        elif self.player is None and self.window.server.input_available():
             self.events = []
             self.started = time.monotonic()
             self.window.event_bus.subscribe(
@@ -73,8 +76,12 @@ class InputRecording:
             self.window.show_notification(_("Recording Android input"))
 
     def _capture(self, event):
-        if type(event.data) in self.TYPES.values():
-            self.events.append((time.monotonic() - self.started, event.data))
+        timestamp = time.monotonic() - self.started
+        message = event.data
+        if isinstance(message, (TouchDownGroup, TouchMoveFrame)):
+            self.events.extend((timestamp, touch) for touch in message.touches)
+        elif type(message) in self.TYPES.values():
+            self.events.append((timestamp, message))
 
     def stop(self):
         self.window.event_bus.unsubscribe(EventType.CONTROL_MSG, self._capture)
@@ -151,43 +158,9 @@ class InputRecording:
         owners = set()
         try:
             async for msg in self._playback_messages(events):
-                # Recorded IDs belong to the source workspace. Reserve fresh
-                # IDs so replay can overlap a live stick or a two-finger zoom.
-                if (
-                    isinstance(msg, InjectTouchEventMsg)
-                    and msg.pointer_id != PointerId.MOUSE
-                    and msg.action in (0, 1, 2, 3)
-                ):
-                    owner = (self, msg.pointer_id)
-                    pool = self.window.pointer_id_manager
-                    pointer = (
-                        pool.allocate(owner)
-                        if msg.action == 0
-                        else pool.get_allocated_id(owner)
-                    )
-                    if pointer is None:
-                        continue
-                    owners.add(owner)
-                    msg = replace(msg, pointer_id=pointer)
-                    if msg.action in (1, 3):
-                        pool.release(owner)
-                        owners.discard(owner)
-                # Balance held buttons and multitouch contacts on cancellation,
-                # disconnect or a recording that ended mid-gesture.
-                if isinstance(msg, (InjectKeycodeMsg, InjectTouchEventMsg)):
-                    touch = isinstance(msg, InjectTouchEventMsg)
-                    key = ("touch", msg.pointer_id) if touch else ("key", msg.keycode)
-                    if msg.action == 0:
-                        held[key] = (
-                            replace(msg, action=1, pressure=0, buttons=0)
-                            if touch
-                            else replace(msg, action=1)
-                        )
-                    elif touch and msg.action == 2 and key in held:
-                        held[key] = replace(msg, action=1, pressure=0, buttons=0)
-                    elif msg.action in (1, 3):
-                        held.pop(key, None)
-                self._send(msg)
+                message = self._prepare_action(msg, held, owners)
+                if message is not None:
+                    self._send(message)
         finally:
             for release in reversed(held.values()):
                 self._send(release)
@@ -195,42 +168,132 @@ class InputRecording:
                 self.window.pointer_id_manager.release(owner)
             self.player = None
 
+    def _prepare_action(self, message, held, owners):
+        group = isinstance(message, (TouchDownGroup, TouchMoveFrame))
+        actions = message.touches if group else (message,)
+        prepared = []
+        pool = self.window.pointer_id_manager
+        if isinstance(message, TouchDownGroup) and any(
+            pool.get_allocated_id((self, action.pointer_id)) is not None for action in actions
+        ):
+            return None
+        for action in actions:
+            if isinstance(action, InjectTouchEventMsg) and action.pointer_id != PointerId.MOUSE:
+                if action.action == 3:
+                    # ACTION_CANCEL ends the entire touchscreen stream.
+                    for owner in owners:
+                        pool.release(owner)
+                    owners.clear()
+                    for key in tuple(held):
+                        if key[0] == "touch":
+                            del held[key]
+                    return action
+                owner = (self, action.pointer_id)
+                pointer = pool.allocate(owner) if action.action == 0 else pool.get_allocated_id(owner)
+                if pointer is None:
+                    if isinstance(message, TouchDownGroup):
+                        for before, mapped in zip(actions, prepared):
+                            previous_owner = (self, before.pointer_id)
+                            pool.release(previous_owner)
+                            owners.discard(previous_owner)
+                            held.pop(("touch", mapped.pointer_id), None)
+                    return None
+                if action.action == 0:
+                    owners.add(owner)
+                elif action.action == 1:
+                    pool.release(owner)
+                    owners.discard(owner)
+                action = replace(action, pointer_id=pointer)
+
+            if isinstance(action, (InjectKeycodeMsg, InjectTouchEventMsg)):
+                touch = isinstance(action, InjectTouchEventMsg)
+                if touch and action.pointer_id == PointerId.MOUSE:
+                    key = ("mouse", action.action_button)
+                else:
+                    key = ("touch", action.pointer_id) if touch else ("key", action.keycode)
+                if action.action == 0 or (touch and action.action == 2 and key in held):
+                    held[key] = (
+                        replace(action, action=1, pressure=0, buttons=0)
+                        if touch else replace(action, action=1)
+                    )
+                elif action.action in (1, 3):
+                    held.pop(key, None)
+            prepared.append(action)
+        return replace(message, touches=tuple(prepared)) if group else prepared[0]
+
+    @staticmethod
+    def _recorded_actions(events):
+        # Paired samples use ordinary v1 actions sharing a time.
+        # Preserve the timing of older recordings with separate timestamps.
+        for timestamp, group in groupby(events, key=lambda item: item[0]):
+            actions = tuple(message for _, message in group)
+            if len(actions) == 2 and all(isinstance(msg, InjectTouchEventMsg) for msg in actions):
+                first, second = actions
+                if (
+                    first.pointer_id != second.pointer_id
+                    and PointerId.MOUSE not in (first.pointer_id, second.pointer_id)
+                    and first.action == second.action
+                ):
+                    if first.action == 0:
+                        yield timestamp, TouchDownGroup((first, second))
+                        continue
+                    if first.action == 2:
+                        yield timestamp, TouchMoveFrame(actions)
+                        continue
+            for message in actions:
+                yield timestamp, message
+
     async def _playback_messages(self, events):
         # Older recording files stored the cursor and relative scale together.
         # Expand that format at playback so it uses the current window bounds
         # and the same stock touch messages as a live gesture.
         contacts = None
         started = time.monotonic()
-        for timestamp, msg in events:
-            await asyncio.sleep(max(0, started + timestamp - time.monotonic()))
-            if not self.window.server.connected_event.is_set():
+        previous_time = 0.0
+        for timestamp, msg in self._recorded_actions(events):
+            deadline = started + timestamp
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
+            late = time.monotonic() - deadline
+            if timestamp > previous_time and late > 0.05:
+                started += late
+            previous_time = timestamp
+            if not self.window.server.input_available():
                 break
             if isinstance(msg, RecordedPinch):
                 if msg.action == 0:
                     if contacts is not None:
                         for release in contacts.up():
                             yield release
+                    lookup_started = time.monotonic()
                     try:
-                        contacts = await PinchContacts.at(
-                            msg.position, self.window.screen_geometry.get_resolution(),
-                            self.window.scrcpy_lifecycle.adb_helper.read_input_windows,
-                        )
+                        async with asyncio.timeout(PINCH_LOOKUP_TIMEOUT):
+                            contacts = await PinchContacts.at(
+                                msg.position, self.window.screen_geometry.get_resolution(),
+                                self.window.scrcpy_lifecycle.adb_helper.read_input_windows,
+                            )
                     except (OSError, RuntimeError, TimeoutError) as error:
                         logger.warning("Cannot locate recorded pinch target: %s", error)
                         contacts = None
-                    if not self.window.server.connected_event.is_set():
+                    started += time.monotonic() - lookup_started
+                    if not self.window.server.input_available():
                         break
                     if contacts is not None:
-                        for touch in contacts.down():
-                            yield touch
+                        first, second = contacts.down()
+                        yield TouchDownGroup((first, second))
                 elif contacts is not None:
                     if msg.action == 2:
-                        for touch in contacts.move(msg.scale):
-                            yield touch
+                        moves = contacts.move(msg.scale)
+                        if moves:
+                            yield TouchMoveFrame(tuple(moves))
                     else:
                         for touch in contacts.up():
                             yield touch
                         contacts = None
+            elif isinstance(msg, (TouchDownGroup, TouchMoveFrame)):
+                resolution = self.window.screen_geometry.get_resolution()
+                yield replace(msg, touches=tuple(
+                    replace(touch, device_resolution=resolution) for touch in msg.touches
+                ))
             elif isinstance(msg, (InjectScrollEventMsg, InjectTouchEventMsg)):
                 yield replace(msg, device_resolution=self.window.screen_geometry.get_resolution())
             else:

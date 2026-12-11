@@ -663,7 +663,7 @@ class Aim(BaseWidget):
             self._cancel_idle_timer()
 
     def _schedule_reset_after_up_flush(self, generation: int) -> bool:
-        scheduler = self.runtime_context.schedule_after_control_flush
+        scheduler = self.runtime_context.schedule_after_control_barrier
         if scheduler is None:
             return False
 

@@ -379,6 +379,7 @@ class ClickCommand(Command):
 
         # An interrupted macro still owes Android the UP for this click.
         try:
+            await context.runtime_context.wait_for_control()
             await asyncio.sleep(0.05)
         finally:
             await self.release_command.execute(context)
@@ -392,6 +393,7 @@ class SleepCommand(Command):
 
     async def execute(self, context: "Macro") -> None:
         if self.sleep_time > 0:
+            await context.runtime_context.wait_for_control()
             await asyncio.sleep(self.sleep_time)
 
 class ReleaseAllCommand(Command):

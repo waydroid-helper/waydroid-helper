@@ -69,34 +69,51 @@ class TimedGesture(TouchControl):
         self.wheel_direction = event.key.name if wheel else None
         reverse = self.reverse_binding(key_combination, event)
         self.tracks = []
-        for finger, track in enumerate(self.paths(reverse)):
+        for track in self.paths(reverse):
             points = [
                 (self.x + x * self.width, self.y + y * self.height) for x, y in track
             ]
-            if not self.touch(finger, Motion.DOWN, *points[0]):
-                self.stop_gesture()
-                return False
             # Parameterize by distance so densely sampled corners in a drawn
             # stroke do not slow down compared to a long straight segment.
             lengths = [0.0]
             for start, end in zip(points, points[1:]):
                 lengths.append(lengths[-1] + math.dist(start, end))
             self.tracks.append((points, lengths))
+        origins = [points[0] for points, _ in self.tracks]
+        if len(origins) == 2:
+            started = self.touch_pair(Motion.DOWN, *origins)
+        else:
+            started = all(self.touch(finger, Motion.DOWN, *origin) for finger, origin in enumerate(origins))
+        if not started:
+            self.stop_gesture()
+            return False
         self.next_vertices = [1] * len(self.tracks)
-        self.started = time.monotonic() + (self.get_config_value("pause") or 0) / 1000
-        self.timer = GLib.timeout_add(16, self._advance)
+        pause_ms = self.get_config_value("pause") or 0
+        self.duration_ms = self.get_config_value("duration")
+        self.started = time.monotonic() + pause_ms / 1000
+        self.last_update = self.started
+        source = GLib.timeout_source_new(16)
+        source.set_callback(self._advance)
+        source.set_ready_time(GLib.get_monotonic_time() + round((pause_ms + 16) * 1000))
+        self.timer = source.attach(None)
         return True
 
-    def _advance(self):
+    def _advance(self, *_):
+        now = time.monotonic()
+        # Keep the remaining path paced after a busy frame. Crossed vertices
+        # still reach Android before the interpolated sample.
+        self.started += max(0, now - self.last_update - 0.05)
+        self.last_update = now
         fraction = min(
             1,
             max(
                 0,
-                (time.monotonic() - self.started)
+                (now - self.started)
                 * 1000
-                / self.get_config_value("duration"),
+                / self.duration_ms,
             ),
         )
+        positions = []
         for finger, (points, lengths) in enumerate(self.tracks):
             distance = fraction * lengths[-1]
             i = min(len(points) - 2, bisect_right(lengths, distance) - 1)
@@ -113,9 +130,12 @@ class TimedGesture(TouchControl):
             )
             x, y = points[i]
             nx, ny = points[i + 1]
-            self.touch(
-                finger, Motion.MOVE, x + (nx - x) * portion, y + (ny - y) * portion
-            )
+            positions.append((x + (nx - x) * portion, y + (ny - y) * portion))
+        if len(positions) == 2:
+            self.touch_pair(Motion.MOVE, *positions)
+        else:
+            for finger, position in enumerate(positions):
+                self.touch(finger, Motion.MOVE, *position)
         if fraction == 1:
             self.timer = 0
             pending = self.next_gesture()

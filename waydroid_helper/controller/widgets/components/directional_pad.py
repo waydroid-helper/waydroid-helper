@@ -22,6 +22,7 @@ from waydroid_helper.controller.core import (
 )
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.event_bus import Event, EventType
+from waydroid_helper.controller.core.utils import timed_steps
 from waydroid_helper.controller.widgets import BaseWidget
 from waydroid_helper.controller.widgets.config import (
     create_dropdown_config,
@@ -35,12 +36,6 @@ class MovementMode(Enum):
     SMOOTH = "smooth"
     INSTANT = "instant"
     PAN = "pan"
-
-class MovementState(Enum):
-    """方向盘移动状态"""
-    IDLE = "idle"           # 空闲状态
-    MOVING = "moving"       # 正在移动
-    STOPPING = "stopping"   # 正在停止
 
 class DirectionalPadEditableRegion(TypedDict):
     """可编辑区域信息"""
@@ -128,14 +123,11 @@ class DirectionalPad(BaseWidget):
         self._current_position: tuple[float, float] = (x + width / 2, y + height / 2)
 
         # region 异步移动系统
-        self._movement_state: MovementState = MovementState.IDLE
-        self._state_lock = asyncio.Lock()
         self._movement_task: asyncio.Task[None] | None = None
 
         # 移动参数
         self._move_interval: float = 0.02  # 20ms in seconds
         self._move_steps_total: int = 6
-        self._target_position: tuple[float, float] = self._current_position
 
         self._target_points_map: dict[
             tuple[bool, bool, bool, bool], Callable[[], tuple[float, float]]
@@ -212,11 +204,15 @@ class DirectionalPad(BaseWidget):
         # A keyboard direction represents velocity. Integrate elapsed time so
         # a delayed UI frame cannot turn a held key into a large camera jump.
         loop = asyncio.get_running_loop()
+        period = 0.016
         last = loop.time()
+        deadline = last + period
         cx, cy = self.center
         while self._joystick_active and target != self.center:
-            await asyncio.sleep(0.016)
+            await asyncio.sleep(max(0, deadline - loop.time()))
             now = loop.time()
+            missed = int(max(0, now - deadline) / period)
+            deadline += (missed + 1) * period
             step = min(now - last, 0.05) * self.get_config_value("pan_speed") / 50
             last = now
             x = self._current_position[0] + (target[0] - cx) * step
@@ -241,16 +237,6 @@ class DirectionalPad(BaseWidget):
             self._movement_task.cancel()
             self._movement_task = None
 
-    async def _get_movement_state(self) -> MovementState:
-        """获取当前移动状态"""
-        async with self._state_lock:
-            return self._movement_state
-
-    async def _set_movement_state(self, state: MovementState) -> None:
-        """设置移动状态"""
-        async with self._state_lock:
-            self._movement_state = state
-
     def _get_target_position(self) -> tuple[float, float]:
         """根据当前按键状态获取目标位置"""
         key_state = tuple(
@@ -260,87 +246,41 @@ class DirectionalPad(BaseWidget):
         return self._target_points_map.get(key_state, lambda: self.center)()
 
     def _move_to(self, target: tuple[float, float], smooth: bool = False):
-        """统一的移动入口点 - 创建异步任务"""
-        self._target_position = target
-
-        # 取消现有的移动任务
         self._cancel_movement_task()
-
-        # 根据移动模式决定是否使用平滑移动
-        use_smooth = smooth and self.get_config_value("movement_mode") == MovementMode.SMOOTH.value
-
-        if self.get_config_value("movement_mode") == MovementMode.PAN.value:
+        mode = self.get_config_value("movement_mode")
+        if mode == MovementMode.PAN.value:
             if self._joystick_active:
                 self._movement_task = asyncio.create_task(self._pan_camera(target))
-            return
-
-        if use_smooth:
-            # 创建平滑移动任务
-            self._movement_task = asyncio.create_task(
-                self._smooth_move_to(target)
-            )
+        elif smooth and mode == MovementMode.SMOOTH.value:
+            self._movement_task = asyncio.create_task(self._smooth_move_to(target))
         else:
-            # 创建瞬间移动任务
-            self._movement_task = asyncio.create_task(
-                self._instant_move_to(target)
-            )
-
-    async def _instant_move_to(self, target: tuple[float, float]) -> None:
-        """瞬间移动到目标位置"""
-        try:
-            await self._set_movement_state(MovementState.MOVING)
             self._current_position = target
             if self._joystick_active:
                 self._emit_touch_event(AMotionEventAction.MOVE)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("DirectionalPad instant movement failed")
-        finally:
-            await self._set_movement_state(MovementState.IDLE)
 
     async def _smooth_move_to(self, target: tuple[float, float]) -> None:
-        """平滑移动到目标位置"""
+        start_x, start_y = self._current_position
+        target_x, target_y = target
         try:
-            await self._set_movement_state(MovementState.MOVING)
-
-            start_position = self._current_position
-            move_steps_count = 0
-
-            while move_steps_count < self._move_steps_total:
-                # 检查是否被取消
-                current_state = await self._get_movement_state()
-                if current_state == MovementState.STOPPING:
-                    break
-
-                # 计算当前步骤的位置
-                progress = (move_steps_count + 1) / self._move_steps_total
-                dx = target[0] - start_position[0]
-                dy = target[1] - start_position[1]
-
+            async for progress in timed_steps(self._move_steps_total, self._move_interval):
                 self._current_position = (
-                    start_position[0] + dx * progress,
-                    start_position[1] + dy * progress,
+                    start_x + (target_x - start_x) * progress,
+                    start_y + (target_y - start_y) * progress,
                 )
-
                 if self._joystick_active:
                     self._emit_touch_event(AMotionEventAction.MOVE)
-
-                move_steps_count += 1
-
-                # 等待下一帧
-                if move_steps_count < self._move_steps_total:
-                    await asyncio.sleep(self._move_interval)
-
-            # 确保到达最终位置
-            self._current_position = target
-
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("DirectionalPad smooth movement failed")
-        finally:
-            await self._set_movement_state(MovementState.IDLE)
+
+    def stop_gesture(self) -> None:
+        self._cancel_movement_task()
+        if self._joystick_active:
+            self._emit_touch_event(AMotionEventAction.UP)
+            self.pointer_id_manager.release(self)
+        self._joystick_active = False
+        self._current_position = self.center
+        for direction in self.pressed_directions:
+            self.pressed_directions[direction] = False
 
     def _set_default_keys(self):
         """为未设置的方向设置默认按键"""
@@ -569,12 +509,7 @@ class DirectionalPad(BaseWidget):
             self.pressed_directions[direction] = False
 
             if not any(self.pressed_directions.values()):
-                # 所有键释放: 停用摇杆，瞬移回中心
-                self._joystick_active = False
-                self._cancel_movement_task()
-                self._emit_touch_event(AMotionEventAction.UP)
-                self.pointer_id_manager.release(self)
-                self._move_to(self.center, smooth=False)
+                self.stop_gesture()
             else:
                 # 还有其他键按下: 更新目标位置并瞬移
                 self._move_to(self._get_target_position(), smooth=False)

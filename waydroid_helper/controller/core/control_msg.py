@@ -6,6 +6,7 @@ import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import ClassVar
 
 from waydroid_helper.controller.android import (AKeyCode, AKeyEventAction,
                                                 AMetaState, AMotionEventAction,
@@ -75,9 +76,11 @@ def to_fixed_point_i16(f: float) -> int:
 
 @dataclass
 class ControlMsg(ABC):
+    wire_size: ClassVar[int | None] = None
+
     @property
     @abstractmethod
-    def msg_type(self) -> ControlMsgType:
+    def msg_type(self) -> int:
         raise NotImplementedError
 
     @abstractmethod
@@ -87,6 +90,8 @@ class ControlMsg(ABC):
 
 @dataclass
 class InjectKeycodeMsg(ControlMsg):
+    wire_size = struct.calcsize(">BBIII")
+
     action: AKeyEventAction
     keycode: AKeyCode
     repeat: int
@@ -124,6 +129,8 @@ class InjectTextMsg(ControlMsg):
 
 @dataclass
 class InjectTouchEventMsg(ControlMsg):
+    wire_size = struct.calcsize(">BBQiiHHHII")
+
     action: AMotionEventAction
     pointer_id: int
     position: tuple[int, int, int, int] # x, y, screen_width, screen_height
@@ -131,6 +138,16 @@ class InjectTouchEventMsg(ControlMsg):
     pressure: float
     action_button: AMotionEventButtons | int
     buttons: AMotionEventButtons | int
+
+    def sample_key(self) -> tuple | None:
+        if self.action not in (
+            AMotionEventAction.MOVE, AMotionEventAction.HOVER_MOVE
+        ):
+            return None
+        return (
+            self.pointer_id, self.action, self.buttons, self.action_button,
+            self.position[2:], self.device_resolution,
+        )
 
     @property
     def msg_type(self) -> ControlMsgType:
@@ -167,6 +184,8 @@ class InjectTouchEventMsg(ControlMsg):
 
 @dataclass
 class InjectScrollEventMsg(ControlMsg):
+    wire_size = struct.calcsize(">BIIHHhhI")
+
     position: tuple[int, int, int, int] # x, y, screen_width, screen_height
     device_resolution: tuple[int, int]
     hscroll: float
@@ -202,3 +221,38 @@ class InjectScrollEventMsg(ControlMsg):
             vscroll_fixed,
             self.buttons,
         )
+
+
+@dataclass
+class TouchMoveFrame(ControlMsg):
+    touches: tuple[InjectTouchEventMsg, ...]
+
+    @property
+    def msg_type(self) -> int:
+        return 0x82
+
+    def pack(self, epoch: bytes = b"") -> bytes:
+        payload = bytearray((self.msg_type,))
+        payload.extend(epoch)
+        payload.append(len(self.touches))
+        for touch in self.touches:
+            x, y, _, _ = scale_coordinates(*touch.position, touch.device_resolution)
+            payload.extend(struct.pack(
+                ">QiiH", touch.pointer_id, x, y, to_fixed_point_u16(touch.pressure)
+            ))
+        return bytes(payload)
+
+
+@dataclass
+class TouchDownGroup(ControlMsg):
+    """Reserve and send the two downs of a single pinch together."""
+
+    touches: tuple[InjectTouchEventMsg, InjectTouchEventMsg]
+    wire_size = 2 * InjectTouchEventMsg.wire_size
+
+    @property
+    def msg_type(self) -> ControlMsgType:
+        return ControlMsgType.INJECT_TOUCH_EVENT
+
+    def pack(self, epoch: bytes = b"") -> bytes:
+        return b"".join(touch.pack() + epoch for touch in self.touches)

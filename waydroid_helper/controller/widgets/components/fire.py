@@ -801,11 +801,17 @@ class Fire(BaseWidget):
         self._clear_motion_queue()
         self._force_release_touch_and_pointer_lock()
 
+    def stop_gesture(self) -> None:
+        if self._drag_task and not self._drag_task.done():
+            self._drag_task.cancel()
+        self._clear_motion_queue()
+        self._force_release_touch_and_pointer_lock(resume_aim=False)
+
     def on_delete(self):
         self.cleanup()
         super().on_delete()
 
-    def _force_release_touch_and_pointer_lock(self) -> None:
+    def _force_release_touch_and_pointer_lock(self, *, resume_aim=True) -> None:
         pointer_id = self.pointer_id_manager.get_allocated_id(self)
         if pointer_id is not None:
             w, h = self.screen_geometry.get_host_resolution()
@@ -840,8 +846,7 @@ class Fire(BaseWidget):
                 )
 
         if self._drag_state != FireDragState.IDLE:
-            resume_aim = self.aim_triggered and self._active_aim_source is not None
-            if resume_aim and self.platform is not None:
+            if resume_aim and self.aim_triggered and self._active_aim_source is not None and self.platform is not None:
                 self.platform.set_relative_pointer_callback(None)
                 self.platform.set_pointer_unlocked_callback(None)
                 if not self._request_aim_resume_without_wait():
