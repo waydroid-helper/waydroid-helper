@@ -1,0 +1,1011 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+index 0eb96ad..e82cae9 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+@@ -1,5 +1,6 @@
+ package com.genymobile.scrcpy.control;
+ 
++import com.genymobile.scrcpy.device.Point;
+ import com.genymobile.scrcpy.device.Position;
+ 
+ /**
+@@ -25,6 +26,21 @@ public final class ControlMessage {
+     public static final int TYPE_OPEN_HARD_KEYBOARD_SETTINGS = 15;
+     public static final int TYPE_START_APP = 16;
+     public static final int TYPE_RESET_VIDEO = 17;
++    public static final int TYPE_RESET_INPUT = 0x80;
++    public static final int TYPE_BARRIER = 0x81;
++    public static final int TYPE_TOUCH_MOVE_FRAME = 0x82;
++
++    static final class TouchSample {
++        final long id;
++        final Point point;
++        final float pressure;
++
++        TouchSample(long id, Point point, float pressure) {
++            this.id = id;
++            this.point = point;
++            this.pressure = pressure;
++        }
++    }
+ 
+     public static final long SEQUENCE_INVALID = 0;
+ 
+@@ -53,6 +69,33 @@ public final class ControlMessage {
+     private boolean on;
+     private int vendorId;
+     private int productId;
++    private int epoch;
++    private TouchSample[] samples;
++
++    ControlMessage withEpoch(int value) {
++        epoch = value;
++        return this;
++    }
++
++    int getEpoch() {
++        return epoch;
++    }
++
++    TouchSample[] getSamples() {
++        return samples;
++    }
++
++    static ControlMessage createMoveFrame(int epoch, TouchSample[] samples) {
++        ControlMessage msg = createEmpty(TYPE_TOUCH_MOVE_FRAME).withEpoch(epoch);
++        msg.samples = samples;
++        return msg;
++    }
++
++    static ControlMessage createMarker(int type, long sequence) {
++        ControlMessage msg = createEmpty(type);
++        msg.sequence = sequence;
++        return msg;
++    }
+ 
+     private ControlMessage() {
+     }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+index 830a7ec..08ef0e6 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -1,5 +1,6 @@
+ package com.genymobile.scrcpy.control;
+ 
++import com.genymobile.scrcpy.device.Point;
+ import com.genymobile.scrcpy.device.Position;
+ import com.genymobile.scrcpy.util.Binary;
+ 
+@@ -33,6 +34,11 @@ public class ControlMessageReader {
+                 return parseInjectTouchEvent();
+             case ControlMessage.TYPE_INJECT_SCROLL_EVENT:
+                 return parseInjectScrollEvent();
++            case ControlMessage.TYPE_RESET_INPUT:
++            case ControlMessage.TYPE_BARRIER:
++                return ControlMessage.createMarker(type, dis.readLong());
++            case ControlMessage.TYPE_TOUCH_MOVE_FRAME:
++                return parseMoveFrame();
+             case ControlMessage.TYPE_BACK_OR_SCREEN_ON:
+                 return parseBackOrScreenOnEvent();
+             case ControlMessage.TYPE_GET_CLIPBOARD:
+@@ -107,7 +113,7 @@ public class ControlMessageReader {
+         float pressure = Binary.u16FixedPointToFloat(dis.readShort());
+         int actionButton = dis.readInt();
+         int buttons = dis.readInt();
+-        return ControlMessage.createInjectTouchEvent(action, pointerId, position, pressure, actionButton, buttons);
++        return ControlMessage.createInjectTouchEvent(action, pointerId, position, pressure, actionButton, buttons).withEpoch(dis.readInt());
+     }
+ 
+     private ControlMessage parseInjectScrollEvent() throws IOException {
+@@ -116,7 +122,23 @@ public class ControlMessageReader {
+         float hScroll = Binary.i16FixedPointToFloat(dis.readShort()) * 16;
+         float vScroll = Binary.i16FixedPointToFloat(dis.readShort()) * 16;
+         int buttons = dis.readInt();
+-        return ControlMessage.createInjectScrollEvent(position, hScroll, vScroll, buttons);
++        return ControlMessage.createInjectScrollEvent(position, hScroll, vScroll, buttons).withEpoch(dis.readInt());
++    }
++
++    private ControlMessage parseMoveFrame() throws IOException {
++        int epoch = dis.readInt();
++        int count = dis.readUnsignedByte();
++        if (count < 1 || count > PointersState.MAX_POINTERS) {
++            throw new ControlProtocolException("Invalid touch frame size: " + count);
++        }
++        ControlMessage.TouchSample[] samples = new ControlMessage.TouchSample[count];
++        for (int i = 0; i < count; ++i) {
++            long id = dis.readLong();
++            Point point = new Point(dis.readInt(), dis.readInt());
++            float pressure = Binary.u16FixedPointToFloat(dis.readShort());
++            samples[i] = new ControlMessage.TouchSample(id, point, pressure);
++        }
++        return ControlMessage.createMoveFrame(epoch, samples);
+     }
+ 
+     private ControlMessage parseBackOrScreenOnEvent() throws IOException {
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+index b4a8e3c..b2ef1d0 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -15,17 +15,17 @@ import com.genymobile.scrcpy.util.LogUtils;
+ import com.genymobile.scrcpy.video.SurfaceCapture;
+ import com.genymobile.scrcpy.video.VirtualDisplayListener;
+ import com.genymobile.scrcpy.wrappers.ClipboardManager;
+-import com.genymobile.scrcpy.wrappers.InputManager;
++import com.genymobile.scrcpy.wrappers.DisplayManager;
+ import com.genymobile.scrcpy.wrappers.ServiceManager;
+ 
+ import android.content.Intent;
+ import android.os.Build;
+ import android.os.SystemClock;
++import android.os.Handler;
++import android.os.HandlerThread;
+ import android.util.Pair;
+-import android.view.InputDevice;
+ import android.view.KeyCharacterMap;
+ import android.view.KeyEvent;
+-import android.view.MotionEvent;
+ 
+ import java.io.IOException;
+ import java.util.List;
+@@ -63,11 +63,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         }
+     }
+ 
+-    private static final int DEFAULT_DEVICE_ID = 0;
+-
+-    // control_msg.h values of the pointerId field in inject_touch_event message
+-    private static final int POINTER_ID_MOUSE = -1;
+-
+     private static final ScheduledExecutorService EXECUTOR = Executors.newSingleThreadScheduledExecutor();
+     private ExecutorService startAppExecutor;
+ 
+@@ -90,10 +85,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+     private final AtomicReference<DisplayData> displayData = new AtomicReference<>();
+     private final Object displayDataAvailable = new Object(); // condition variable
+ 
+-    private long lastTouchDown;
+-    private final PointersState pointersState = new PointersState();
+-    private final MotionEvent.PointerProperties[] pointerProperties = new MotionEvent.PointerProperties[PointersState.MAX_POINTERS];
+-    private final MotionEvent.PointerCoords[] pointerCoords = new MotionEvent.PointerCoords[PointersState.MAX_POINTERS];
++    private final MappingInput input = new MappingInput();
++    private final Object inputLock = new Object();
++    private final int scid;
++    private DisplayInfo geometry;
++    private int epoch;
++    private boolean ready;
++    private boolean displayClosed;
++    private boolean injectionFailed;
+ 
+     private boolean keepDisplayPowerOff;
+ 
+@@ -106,7 +105,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         this.cleanUp = cleanUp;
+         this.clipboardAutosync = options.getClipboardAutosync();
+         this.powerOn = options.getPowerOn();
+-        initPointers();
++        this.scid = options.getScid();
+         sender = new DeviceMessageSender(controlChannel);
+ 
+         supportsInputEvents = Device.supportsInputEvents(displayId);
+@@ -185,20 +184,33 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         return uhidManager;
+     }
+ 
+-    private void initPointers() {
+-        for (int i = 0; i < PointersState.MAX_POINTERS; ++i) {
+-            MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+-            props.toolType = MotionEvent.TOOL_TYPE_FINGER;
+-
+-            MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+-            coords.orientation = 0;
+-            coords.size = 0;
+-
+-            pointerProperties[i] = props;
+-            pointerCoords[i] = coords;
++    private void refreshDisplay(DisplayManager displays) {
++        synchronized (inputLock) {
++            if (displayClosed) {
++                return;
++            }
++            DisplayInfo next = displays.getDisplayInfo(displayId);
++            if (geometry == null ? next == null : next != null
++                    && geometry.getSize().equals(next.getSize()) && geometry.getRotation() == next.getRotation()) {
++                return;
++            }
++            if (ready) {
++                if (!input.reset(displayId)) {
++                    Ln.w("Could not cancel all input on previous display");
++                }
++                input.discard();
++                injectionFailed = false;
++            }
++            geometry = next;
++            sender.send(DeviceMessage.createDisplayState(!ready, scid, ++epoch, displayId, geometry));
++            ready = true;
+         }
+     }
+ 
++    private boolean hasGeometry(ControlMessage msg) {
++        return geometry != null && msg.getEpoch() == epoch;
++    }
++
+     private void control() throws IOException {
+         // on start, power on the device
+         if (powerOn && displayId == 0 && !Device.isScreenOn(displayId)) {
+@@ -214,9 +226,33 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             SystemClock.sleep(500);
+         }
+ 
+-        boolean alive = true;
+-        while (!Thread.currentThread().isInterrupted() && alive) {
+-            alive = handleEvent();
++        DisplayManager displays = ServiceManager.getDisplayManager();
++        HandlerThread displayThread = new HandlerThread("mapping-display");
++        displayThread.start();
++        DisplayManager.DisplayListenerHandle monitor = displays.registerDisplayListener(id -> {
++            if (id == displayId) {
++                refreshDisplay(displays);
++            }
++        }, new Handler(displayThread.getLooper()));
++        try {
++            if (monitor == null) {
++                throw new IOException("Could not observe mapping display");
++            }
++            refreshDisplay(displays);
++            boolean alive = true;
++            while (!Thread.currentThread().isInterrupted() && alive) {
++                alive = handleEvent();
++            }
++        } finally {
++            if (monitor != null) {
++                displays.unregisterDisplayListener(monitor);
++            }
++            displayThread.quitSafely();
++            synchronized (inputLock) {
++                displayClosed = true;
++                input.reset(displayId);
++                Ln.i("Mapping input closed, ignored touch samples: " + input.getIgnoredContacts());
++            }
+         }
+     }
+ 
+@@ -264,10 +300,17 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             return false;
+         }
+ 
++        synchronized (inputLock) {
++            dispatch(msg);
++        }
++        return true;
++    }
++
++    private void dispatch(ControlMessage msg) throws IOException {
+         switch (msg.getType()) {
+             case ControlMessage.TYPE_INJECT_KEYCODE:
+                 if (supportsInputEvents) {
+-                    injectKeycode(msg.getAction(), msg.getKeycode(), msg.getRepeat(), msg.getMetaState());
++                    injectionFailed |= !injectKeycode(msg.getAction(), msg.getKeycode(), msg.getRepeat(), msg.getMetaState());
+                 }
+                 break;
+             case ControlMessage.TYPE_INJECT_TEXT:
+@@ -276,15 +319,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+                 }
+                 break;
+             case ControlMessage.TYPE_INJECT_TOUCH_EVENT:
+-                if (supportsInputEvents) {
+-                    injectTouch(msg.getAction(), msg.getPointerId(), msg.getPosition(), msg.getPressure(), msg.getActionButton(), msg.getButtons());
++                if (supportsInputEvents && hasGeometry(msg)) {
++                    Pair<Point, Integer> target = getEventPointAndDisplayId(msg.getPosition());
++                    if (target != null) {
++                        injectionFailed |= !input.touch(msg.getAction(), msg.getPointerId(), target.first,
++                                msg.getPressure(), msg.getActionButton(), msg.getButtons(), target.second);
++                    }
+                 }
+                 break;
+             case ControlMessage.TYPE_INJECT_SCROLL_EVENT:
+-                if (supportsInputEvents) {
+-                    injectScroll(msg.getPosition(), msg.getHScroll(), msg.getVScroll(), msg.getButtons());
++                if (supportsInputEvents && hasGeometry(msg)) {
++                    Pair<Point, Integer> target = getEventPointAndDisplayId(msg.getPosition());
++                    if (target != null) {
++                        injectionFailed |= !input.scroll(target.first, msg.getHScroll(), msg.getVScroll(), msg.getButtons(), target.second);
++                    }
++                }
++                break;
++            case ControlMessage.TYPE_TOUCH_MOVE_FRAME:
++                if (supportsInputEvents && hasGeometry(msg)) {
++                    injectionFailed |= !input.moveFrame(msg.getSamples(), displayId);
+                 }
+                 break;
++            case ControlMessage.TYPE_RESET_INPUT:
++                sender.send(DeviceMessage.createControlResult(msg.getSequence(), input.reset(displayId)));
++                injectionFailed = false;
++                break;
++            case ControlMessage.TYPE_BARRIER:
++                sender.send(DeviceMessage.createControlResult(msg.getSequence(), !injectionFailed));
++                injectionFailed = false;
++                break;
+             case ControlMessage.TYPE_BACK_OR_SCREEN_ON:
+                 if (supportsInputEvents) {
+                     pressBackOrTurnScreenOn(msg.getAction());
+@@ -334,8 +397,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             default:
+                 // do nothing
+         }
+-
+-        return true;
+     }
+ 
+     private boolean injectKeycode(int action, int keycode, int repeat, int metaState) {
+@@ -343,7 +404,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             assert displayId != Device.DISPLAY_ID_NONE;
+             scheduleDisplayPowerOff(displayId);
+         }
+-        return injectKeyEvent(action, keycode, repeat, metaState, Device.INJECT_MODE_ASYNC);
++        return input.key(action, keycode, repeat, metaState, getActionDisplayId());
+     }
+ 
+     private boolean injectChar(char c) {
+@@ -356,7 +417,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+ 
+         int actionDisplayId = getActionDisplayId();
+         for (KeyEvent event : events) {
+-            if (!Device.injectEvent(event, actionDisplayId, Device.INJECT_MODE_ASYNC)) {
++            if (!input.key(event, actionDisplayId)) {
+                 return false;
+             }
+         }
+@@ -405,142 +466,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         return Pair.create(point, targetDisplayId);
+     }
+ 
+-    private boolean injectTouch(int action, long pointerId, Position position, float pressure, int actionButton, int buttons) {
+-        long now = SystemClock.uptimeMillis();
+-
+-        Pair<Point, Integer> pair = getEventPointAndDisplayId(position);
+-        if (pair == null) {
+-            return false;
+-        }
+-
+-        Point point = pair.first;
+-        int targetDisplayId = pair.second;
+-
+-        int pointerIndex = pointersState.getPointerIndex(pointerId);
+-        if (pointerIndex == -1) {
+-            Ln.w("Too many pointers for touch event");
+-            return false;
+-        }
+-        Pointer pointer = pointersState.get(pointerIndex);
+-        pointer.setPoint(point);
+-        pointer.setPressure(pressure);
+-
+-        int source;
+-        boolean activeSecondaryButtons = ((actionButton | buttons) & ~MotionEvent.BUTTON_PRIMARY) != 0;
+-        if (pointerId == POINTER_ID_MOUSE && (action == MotionEvent.ACTION_HOVER_MOVE || activeSecondaryButtons)) {
+-            // real mouse event, or event incompatible with a finger
+-            pointerProperties[pointerIndex].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+-            source = InputDevice.SOURCE_MOUSE;
+-            pointer.setUp(buttons == 0);
+-        } else {
+-            // POINTER_ID_GENERIC_FINGER, POINTER_ID_VIRTUAL_FINGER or real touch from device
+-            pointerProperties[pointerIndex].toolType = MotionEvent.TOOL_TYPE_FINGER;
+-            source = InputDevice.SOURCE_TOUCHSCREEN;
+-            // Buttons must not be set for touch events
+-            buttons = 0;
+-            pointer.setUp(action == MotionEvent.ACTION_UP);
+-        }
+-
+-        int pointerCount = pointersState.update(pointerProperties, pointerCoords);
+-        if (pointerCount == 1) {
+-            if (action == MotionEvent.ACTION_DOWN) {
+-                lastTouchDown = now;
+-            }
+-        } else {
+-            // secondary pointers must use ACTION_POINTER_* ORed with the pointerIndex
+-            if (action == MotionEvent.ACTION_UP) {
+-                action = MotionEvent.ACTION_POINTER_UP | (pointerIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+-            } else if (action == MotionEvent.ACTION_DOWN) {
+-                action = MotionEvent.ACTION_POINTER_DOWN | (pointerIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+-            }
+-        }
+-
+-        /* If the input device is a mouse (on API >= 23):
+-         *   - the first button pressed must first generate ACTION_DOWN;
+-         *   - all button pressed (including the first one) must generate ACTION_BUTTON_PRESS;
+-         *   - all button released (including the last one) must generate ACTION_BUTTON_RELEASE;
+-         *   - the last button released must in addition generate ACTION_UP.
+-         *
+-         * Otherwise, Chrome does not work properly: <https://github.com/Genymobile/scrcpy/issues/3635>
+-         */
+-        if (Build.VERSION.SDK_INT >= AndroidVersions.API_23_ANDROID_6_0 && source == InputDevice.SOURCE_MOUSE) {
+-            if (action == MotionEvent.ACTION_DOWN) {
+-                if (actionButton == buttons) {
+-                    // First button pressed: ACTION_DOWN
+-                    MotionEvent downEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_DOWN, pointerCount, pointerProperties,
+-                            pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
+-                    if (!Device.injectEvent(downEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+-                        return false;
+-                    }
+-                }
+-
+-                // Any button pressed: ACTION_BUTTON_PRESS
+-                MotionEvent pressEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_BUTTON_PRESS, pointerCount, pointerProperties,
+-                        pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
+-                if (!InputManager.setActionButton(pressEvent, actionButton)) {
+-                    return false;
+-                }
+-                if (!Device.injectEvent(pressEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+-                    return false;
+-                }
+-
+-                return true;
+-            }
+-
+-            if (action == MotionEvent.ACTION_UP) {
+-                // Any button released: ACTION_BUTTON_RELEASE
+-                MotionEvent releaseEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_BUTTON_RELEASE, pointerCount, pointerProperties,
+-                        pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
+-                if (!InputManager.setActionButton(releaseEvent, actionButton)) {
+-                    return false;
+-                }
+-                if (!Device.injectEvent(releaseEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+-                    return false;
+-                }
+-
+-                if (buttons == 0) {
+-                    // Last button released: ACTION_UP
+-                    MotionEvent upEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_UP, pointerCount, pointerProperties,
+-                            pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
+-                    if (!Device.injectEvent(upEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+-                        return false;
+-                    }
+-                }
+-
+-                return true;
+-            }
+-        }
+-
+-        MotionEvent event = MotionEvent.obtain(lastTouchDown, now, action, pointerCount, pointerProperties, pointerCoords, 0, buttons, 1f, 1f,
+-                DEFAULT_DEVICE_ID, 0, source, 0);
+-        return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+-    }
+-
+-    private boolean injectScroll(Position position, float hScroll, float vScroll, int buttons) {
+-        long now = SystemClock.uptimeMillis();
+-
+-        Pair<Point, Integer> pair = getEventPointAndDisplayId(position);
+-        if (pair == null) {
+-            return false;
+-        }
+-
+-        Point point = pair.first;
+-        int targetDisplayId = pair.second;
+-
+-        MotionEvent.PointerProperties props = pointerProperties[0];
+-        props.id = 0;
+-
+-        MotionEvent.PointerCoords coords = pointerCoords[0];
+-        coords.x = point.getX();
+-        coords.y = point.getY();
+-        coords.setAxisValue(MotionEvent.AXIS_HSCROLL, hScroll);
+-        coords.setAxisValue(MotionEvent.AXIS_VSCROLL, vScroll);
+-
+-        MotionEvent event = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_SCROLL, 1, pointerProperties, pointerCoords, 0, buttons, 1f, 1f,
+-                DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
+-        return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+-    }
+-
+     /**
+      * Schedule a call to set display power to off after a small delay.
+      */
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
+index 079a7a0..4c31c25 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
+@@ -1,10 +1,18 @@
+ package com.genymobile.scrcpy.control;
+ 
++import com.genymobile.scrcpy.device.DisplayInfo;
++
++import java.nio.ByteBuffer;
++
+ public final class DeviceMessage {
+ 
+     public static final int TYPE_CLIPBOARD = 0;
+     public static final int TYPE_ACK_CLIPBOARD = 1;
+     public static final int TYPE_UHID_OUTPUT = 2;
++    public static final int TYPE_READY = 0x80;
++    public static final int TYPE_DISPLAY_STATE = 0x81;
++    public static final int TYPE_CONTROL_RESULT = 0x82;
++    private static final short MAPPING_PROTOCOL_VERSION = 1;
+ 
+     private int type;
+     private String text;
+@@ -37,6 +45,28 @@ public final class DeviceMessage {
+         return event;
+     }
+ 
++    static DeviceMessage createDisplayState(boolean first, int scid, int epoch, int id, DisplayInfo info) {
++        DeviceMessage msg = new DeviceMessage();
++        msg.type = first ? TYPE_READY : TYPE_DISPLAY_STATE;
++        ByteBuffer payload = ByteBuffer.allocate(first ? 23 : 17);
++        if (first) {
++            payload.putShort(MAPPING_PROTOCOL_VERSION).putInt(scid);
++        }
++        payload.putInt(epoch).putInt(id);
++        payload.putInt(info != null ? info.getSize().getWidth() : 0);
++        payload.putInt(info != null ? info.getSize().getHeight() : 0);
++        payload.put((byte) (info != null ? info.getRotation() : 0));
++        msg.data = payload.array();
++        return msg;
++    }
++
++    static DeviceMessage createControlResult(long sequence, boolean success) {
++        DeviceMessage msg = new DeviceMessage();
++        msg.type = TYPE_CONTROL_RESULT;
++        msg.data = ByteBuffer.allocate(9).putLong(sequence).put((byte) (success ? 0 : 1)).array();
++        return msg;
++    }
++
+     public int getType() {
+         return type;
+     }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
+index a18a2e5..2a3ea2f 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
+@@ -39,6 +39,11 @@ public class DeviceMessageWriter {
+                 dos.writeShort(data.length);
+                 dos.write(data);
+                 break;
++            case DeviceMessage.TYPE_READY:
++            case DeviceMessage.TYPE_DISPLAY_STATE:
++            case DeviceMessage.TYPE_CONTROL_RESULT:
++                dos.write(msg.getData());
++                break;
+             default:
+                 throw new ControlProtocolException("Unknown event type: " + type);
+         }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java b/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java
+new file mode 100644
+index 0000000..f076a9c
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java
+@@ -0,0 +1,333 @@
++package com.genymobile.scrcpy.control;
++
++import com.genymobile.scrcpy.device.Device;
++import com.genymobile.scrcpy.device.Point;
++import com.genymobile.scrcpy.wrappers.InputManager;
++
++import android.os.SystemClock;
++import android.view.InputDevice;
++import android.view.KeyCharacterMap;
++import android.view.KeyEvent;
++import android.view.MotionEvent;
++
++import java.util.Iterator;
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++/** Android input state submitted by this control connection. */
++final class MappingInput {
++    private static final long MOUSE = -1;
++
++    private final Map<Integer, KeyEvent> keys = new LinkedHashMap<>();
++    private final PointersState fingers = new PointersState();
++    private final MotionEvent.PointerProperties[] fingerProperties = properties(PointersState.MAX_POINTERS, MotionEvent.TOOL_TYPE_FINGER);
++    private final MotionEvent.PointerCoords[] fingerCoords = coordinates(PointersState.MAX_POINTERS);
++    private final MotionEvent.PointerProperties[] mouseProperties = properties(1, MotionEvent.TOOL_TYPE_MOUSE);
++    private final MotionEvent.PointerCoords[] mouseCoords = coordinates(1);
++    private final MotionEvent.PointerCoords[] scrollCoords = coordinates(1);
++    private long fingerDownTime;
++    private long mouseDownTime;
++    private int mouseButtons;
++    private boolean mouseSuppressed;
++    private Point mousePoint = new Point(0, 0);
++    private int ignoredContacts;
++
++    private static MotionEvent.PointerProperties[] properties(int size, int toolType) {
++        MotionEvent.PointerProperties[] result = new MotionEvent.PointerProperties[size];
++        for (int i = 0; i < size; ++i) {
++            result[i] = new MotionEvent.PointerProperties();
++            result[i].id = i;
++            result[i].toolType = toolType;
++        }
++        return result;
++    }
++
++    private static MotionEvent.PointerCoords[] coordinates(int size) {
++        MotionEvent.PointerCoords[] result = new MotionEvent.PointerCoords[size];
++        for (int i = 0; i < size; ++i) {
++            result[i] = new MotionEvent.PointerCoords();
++        }
++        return result;
++    }
++
++    boolean key(int action, int keyCode, int repeat, int meta, int display) {
++        long now = SystemClock.uptimeMillis();
++        KeyEvent previous = keys.get(keyCode);
++        KeyEvent event = new KeyEvent(previous != null ? previous.getDownTime() : now, now, action, keyCode, repeat,
++                meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
++        return key(event, display);
++    }
++
++    boolean key(KeyEvent event, int display) {
++        int code = event.getKeyCode();
++        int action = event.getAction();
++        if (action == KeyEvent.ACTION_UP && !keys.containsKey(code)) {
++            return true;
++        }
++        if (!Device.injectEvent(event, display, Device.INJECT_MODE_ASYNC)) {
++            return false;
++        }
++        if (action == KeyEvent.ACTION_DOWN) {
++            keys.put(event.getKeyCode(), event);
++        } else if (action == KeyEvent.ACTION_UP) {
++            keys.remove(code);
++        }
++        return true;
++    }
++
++    boolean touch(int action, long id, Point point, float pressure, int button, int buttons, int display) {
++        if (id != MOUSE) {
++            if (action == MotionEvent.ACTION_DOWN && mouseDownTime != 0) {
++                if (!cancelMouse(display, SystemClock.uptimeMillis())) {
++                    return false;
++                }
++                mouseSuppressed = true;
++            }
++            return finger(action, id, point, pressure, display);
++        }
++        if (fingers.indexOf(MOUSE) >= 0) {
++            // A primary-button contact stays a finger until the last button is released.
++            if ((action == MotionEvent.ACTION_UP && buttons != 0) || action == MotionEvent.ACTION_DOWN) {
++                return true;
++            }
++            return finger(action, id, point, pressure, display);
++        }
++        if (mouseSuppressed) {
++            mouseSuppressed = buttons != 0;
++            return true;
++        }
++        if (mouseDownTime == 0 && action == MotionEvent.ACTION_DOWN && buttons == MotionEvent.BUTTON_PRIMARY) {
++            return finger(action, id, point, pressure, display);
++        }
++        // InputDispatcher routes SDK-injected pointer sources through one
++        // virtual device. Keep an active touchscreen gesture on that device.
++        if (fingers.size() != 0) {
++            if (action == MotionEvent.ACTION_DOWN) {
++                mouseSuppressed = true;
++            }
++            return true;
++        }
++        return mouse(action, point, button, display);
++    }
++
++    private boolean finger(int action, long id, Point point, float pressure, int display) {
++        long now = SystemClock.uptimeMillis();
++        int index = fingers.indexOf(id);
++        if (action == MotionEvent.ACTION_CANCEL) {
++            return cancelFingers(display, now);
++        }
++        boolean down = action == MotionEvent.ACTION_DOWN;
++        if (down && index < 0) {
++            index = fingers.getPointerIndex(id);
++        } else if (down || index < 0) {
++            ++ignoredContacts;
++            return true;
++        }
++        if (index < 0) {
++            ++ignoredContacts;
++            return false;
++        }
++        Pointer pointer = fingers.get(index);
++        Point previousPoint = pointer.getPoint();
++        float previousPressure = pointer.getPressure();
++        pointer.setPoint(point);
++        pointer.setPressure(pressure);
++        int count = fingers.size();
++        if (down && count == 1) {
++            fingerDownTime = now;
++        }
++        int motionAction = action;
++        if (count > 1 && (down || action == MotionEvent.ACTION_UP)) {
++            motionAction = (down ? MotionEvent.ACTION_POINTER_DOWN : MotionEvent.ACTION_POINTER_UP)
++                    | (index << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
++        }
++        boolean accepted = sendFingers(motionAction, now, display);
++        if ((accepted && action == MotionEvent.ACTION_UP) || (!accepted && down)) {
++            fingers.remove(index);
++        } else if (!accepted) {
++            pointer.setPoint(previousPoint);
++            pointer.setPressure(previousPressure);
++        }
++        return accepted;
++    }
++
++    boolean moveFrame(ControlMessage.TouchSample[] samples, int display) {
++        Pointer[] pointers = new Pointer[samples.length];
++        Point[] previousPoints = new Point[samples.length];
++        float[] previousPressures = new float[samples.length];
++        for (int i = 0; i < samples.length; ++i) {
++            int index = fingers.indexOf(samples[i].id);
++            if (index < 0) {
++                ++ignoredContacts;
++                return true;
++            }
++            pointers[i] = fingers.get(index);
++            for (int j = 0; j < i; ++j) {
++                if (pointers[j] == pointers[i]) {
++                    return false;
++                }
++            }
++        }
++        for (int i = 0; i < samples.length; ++i) {
++            previousPoints[i] = pointers[i].getPoint();
++            previousPressures[i] = pointers[i].getPressure();
++            pointers[i].setPoint(samples[i].point);
++            pointers[i].setPressure(samples[i].pressure);
++        }
++        if (sendFingers(MotionEvent.ACTION_MOVE, SystemClock.uptimeMillis(), display)) {
++            return true;
++        }
++        for (int i = 0; i < samples.length; ++i) {
++            pointers[i].setPoint(previousPoints[i]);
++            pointers[i].setPressure(previousPressures[i]);
++        }
++        return false;
++    }
++
++    private boolean sendFingers(int action, long now, int display) {
++        int count = fingers.update(fingerProperties, fingerCoords);
++        return sendMotion(fingerDownTime, now, action, count, fingerProperties, fingerCoords,
++                0, 0, InputDevice.SOURCE_TOUCHSCREEN, display);
++    }
++
++    private boolean mouse(int action, Point point, int button, int display) {
++        long now = SystemClock.uptimeMillis();
++        position(mouseCoords[0], point, 1f);
++        switch (action) {
++            case MotionEvent.ACTION_HOVER_MOVE:
++                return mouseDownTime != 0 || sendMouse(now, now, action, 0, 0, display);
++            case MotionEvent.ACTION_DOWN:
++                int pressed = mouseButtons | button;
++                if (mouseDownTime == 0) {
++                    if (!sendMouse(now, now, MotionEvent.ACTION_DOWN, 0, pressed, display)) {
++                        return false;
++                    }
++                    mouseDownTime = now;
++                    mousePoint = point;
++                }
++                if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_PRESS, button, pressed, display)) {
++                    return false;
++                }
++                mouseButtons = pressed;
++                break;
++            case MotionEvent.ACTION_UP:
++                if ((mouseButtons & button) == 0) {
++                    return true;
++                }
++                int remaining = mouseButtons & ~button;
++                if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_RELEASE, button, remaining, display)) {
++                    return false;
++                }
++                mouseButtons = remaining;
++                mousePoint = point;
++                if (remaining == 0) {
++                    if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_UP, 0, 0, display)) {
++                        return false;
++                    }
++                    mouseDownTime = 0;
++                }
++                break;
++            case MotionEvent.ACTION_MOVE:
++                if (mouseDownTime == 0) {
++                    return true;
++                }
++                if (!sendMouse(mouseDownTime, now, action, 0, mouseButtons, display)) {
++                    return false;
++                }
++                break;
++            case MotionEvent.ACTION_CANCEL:
++                return cancelMouse(display, now);
++            default:
++                return false;
++        }
++        mousePoint = point;
++        return true;
++    }
++
++    boolean scroll(Point point, float horizontal, float vertical, int buttons, int display) {
++        long now = SystemClock.uptimeMillis();
++        position(scrollCoords[0], point, 0);
++        scrollCoords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, horizontal);
++        scrollCoords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vertical);
++        return sendMotion(mouseDownTime != 0 ? mouseDownTime : now, now, MotionEvent.ACTION_SCROLL,
++                1, mouseProperties, scrollCoords, 0, buttons, InputDevice.SOURCE_MOUSE, display);
++    }
++
++    private static void position(MotionEvent.PointerCoords coords, Point point, float pressure) {
++        coords.x = point.getX();
++        coords.y = point.getY();
++        coords.pressure = pressure;
++    }
++
++    private boolean sendMouse(long downTime, long now, int action, int button, int buttons, int display) {
++        return sendMotion(downTime, now, action, 1, mouseProperties, mouseCoords, button, buttons, InputDevice.SOURCE_MOUSE, display);
++    }
++
++    private static boolean sendMotion(long down, long now, int action, int count, MotionEvent.PointerProperties[] props,
++            MotionEvent.PointerCoords[] coords, int button, int buttons, int source, int display) {
++        MotionEvent event = MotionEvent.obtain(down, now, action, count, props, coords, 0, buttons, 1f, 1f, 0, 0, source, 0);
++        try {
++            return (button == 0 || InputManager.setActionButton(event, button))
++                    && Device.injectEvent(event, display, Device.INJECT_MODE_ASYNC);
++        } finally {
++            event.recycle();
++        }
++    }
++
++    private boolean cancelFingers(int display, long now) {
++        if (fingers.size() == 0) {
++            return true;
++        }
++        boolean accepted = sendFingers(MotionEvent.ACTION_CANCEL, now, display);
++        if (accepted) {
++            fingers.clear();
++        }
++        return accepted;
++    }
++
++    private boolean cancelMouse(int display, long now) {
++        if (mouseDownTime == 0) {
++            return true;
++        }
++        position(mouseCoords[0], mousePoint, 0);
++        boolean accepted = sendMouse(mouseDownTime, now, MotionEvent.ACTION_CANCEL, 0, 0, display);
++        if (accepted) {
++            mouseDownTime = 0;
++            mouseButtons = 0;
++        }
++        return accepted;
++    }
++
++    boolean reset(int display) {
++        long now = SystemClock.uptimeMillis();
++        boolean ok = cancelFingers(display, now);
++        ok &= cancelMouse(display, now);
++        Iterator<KeyEvent> iterator = keys.values().iterator();
++        while (iterator.hasNext()) {
++            KeyEvent held = iterator.next();
++            KeyEvent release = new KeyEvent(held.getDownTime(), now, KeyEvent.ACTION_UP, held.getKeyCode(), 0, 0,
++                    held.getDeviceId(), held.getScanCode(), KeyEvent.FLAG_CANCELED, held.getSource());
++            boolean accepted = Device.injectEvent(release, display, Device.INJECT_MODE_ASYNC);
++            if (accepted) {
++                iterator.remove();
++            }
++            ok &= accepted;
++        }
++        if (ok) {
++            mouseSuppressed = false;
++        }
++        return ok;
++    }
++
++    void discard() {
++        keys.clear();
++        fingers.clear();
++        mouseDownTime = 0;
++        mouseButtons = 0;
++        mouseSuppressed = false;
++    }
++
++    int getIgnoredContacts() {
++        return ignoredContacts;
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java b/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
+index 02e33e1..ece1dbf 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
+@@ -16,7 +16,6 @@ public class Pointer {
+ 
+     private Point point;
+     private float pressure;
+-    private boolean up;
+ 
+     public Pointer(long id, int localId) {
+         this.id = id;
+@@ -47,11 +46,4 @@ public class Pointer {
+         this.pressure = pressure;
+     }
+ 
+-    public boolean isUp() {
+-        return up;
+-    }
+-
+-    public void setUp(boolean up) {
+-        this.up = up;
+-    }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java b/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
+index a12da71..9cb5b1d 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
+@@ -13,7 +13,7 @@ public class PointersState {
+ 
+     private final List<Pointer> pointers = new ArrayList<>();
+ 
+-    private int indexOf(long id) {
++    int indexOf(long id) {
+         for (int i = 0; i < pointers.size(); ++i) {
+             Pointer pointer = pointers.get(i);
+             if (pointer.getId() == id) {
+@@ -87,19 +87,18 @@ public class PointersState {
+             coords[i].y = point.getY();
+             coords[i].pressure = pointer.getPressure();
+         }
+-        cleanUp();
+         return count;
+     }
+ 
+-    /**
+-     * Remove all pointers which are UP.
+-     */
+-    private void cleanUp() {
+-        for (int i = pointers.size() - 1; i >= 0; --i) {
+-            Pointer pointer = pointers.get(i);
+-            if (pointer.isUp()) {
+-                pointers.remove(i);
+-            }
+-        }
++    int size() {
++        return pointers.size();
++    }
++
++    void remove(int index) {
++        pointers.remove(index);
++    }
++
++    void clear() {
++        pointers.clear();
+     }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
+index a12470a..1dc4f38 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
++++ b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
+@@ -27,6 +27,7 @@ public final class DisplayManager {
+ 
+     // android.hardware.display.DisplayManager.EVENT_FLAG_DISPLAY_CHANGED
+     public static final long EVENT_FLAG_DISPLAY_CHANGED = 1L << 2;
++    private static final long DISPLAY_EVENTS = EVENT_FLAG_DISPLAY_CHANGED | 1L | (1L << 1);
+ 
+     public interface DisplayListener {
+         /**
+@@ -200,7 +201,8 @@ public final class DisplayManager {
+                     ClassLoader.getSystemClassLoader(),
+                     new Class[] {displayListenerClass},
+                     (proxy, method, args) -> {
+-                        if ("onDisplayChanged".equals(method.getName())) {
++                        String name = method.getName();
++                        if ("onDisplayChanged".equals(name) || "onDisplayAdded".equals(name) || "onDisplayRemoved".equals(name)) {
+                             listener.onDisplayChanged((int) args[0]);
+                         }
+                         if ("toString".equals(method.getName())) {
+@@ -211,12 +213,12 @@ public final class DisplayManager {
+             try {
+                 manager.getClass()
+                         .getMethod("registerDisplayListener", displayListenerClass, Handler.class, long.class, String.class)
+-                        .invoke(manager, displayListenerProxy, handler, EVENT_FLAG_DISPLAY_CHANGED, FakeContext.PACKAGE_NAME);
++                        .invoke(manager, displayListenerProxy, handler, DISPLAY_EVENTS, FakeContext.PACKAGE_NAME);
+             } catch (NoSuchMethodException e) {
+                 try {
+                     manager.getClass()
+                             .getMethod("registerDisplayListener", displayListenerClass, Handler.class, long.class)
+-                            .invoke(manager, displayListenerProxy, handler, EVENT_FLAG_DISPLAY_CHANGED);
++                            .invoke(manager, displayListenerProxy, handler, DISPLAY_EVENTS);
+                 } catch (NoSuchMethodException e2) {
+                     manager.getClass()
+                             .getMethod("registerDisplayListener", displayListenerClass, Handler.class)

@@ -8,6 +8,7 @@ that mutable state explicit and injectable.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
@@ -173,6 +174,7 @@ class ScreenGeometry:
     height: int = 0
     host_width: int = 0
     host_height: int = 0
+    epoch: int = 0
     _missing_device_resolution_logged: bool = field(default=False, init=False, repr=False)
 
     def set_resolution(self, width: int, height: int) -> None:
@@ -238,4 +240,12 @@ class ControllerRuntimeContext:
     default_handler_config: DefaultHandlerRuntimeConfig = field(
         default_factory=DefaultHandlerRuntimeConfig
     )
-    schedule_after_control_flush: Callable[[Callable[[], None]], bool] | None = None
+    schedule_after_control_barrier: Callable[[Callable[[], None]], bool] | None = None
+
+    async def wait_for_control(self) -> None:
+        """Wait until Android has processed the preceding control actions."""
+        scheduler = self.schedule_after_control_barrier
+        if scheduler is not None:
+            reached = asyncio.Event()
+            if scheduler(reached.set):
+                await reached.wait()

@@ -98,6 +98,7 @@ class RightClickToWalk(BaseWidget):
         self._timer_interval: int = 20  # ms
         self._move_steps_total: int = 6
         self._move_steps_count: int = 0
+        self._move_started: float = 0
         self._move_timer: int | None = None
 
         # 点按/长按检测
@@ -147,36 +148,30 @@ class RightClickToWalk(BaseWidget):
         
         self._joystick_state = JoystickState.MOVING
         self._move_steps_count = 0
+        self._move_started = time.monotonic()
         self._move_timer = GLib.timeout_add(
             self._timer_interval, self._update_smooth_move
         )
 
     def _update_smooth_move(self) -> bool:
         """平滑移动的定时器回调"""
-        if self._move_steps_count < self._move_steps_total:
-            dx = self._target_position[0] - self._current_position[0]
-            dy = self._target_position[1] - self._current_position[1]
-            remaining_steps = self._move_steps_total - self._move_steps_count
-
-            self._current_position = (
-                self._current_position[0] + dx / remaining_steps,
-                self._current_position[1] + dy / remaining_steps,
-            )
-            self._move_steps_count += 1
-            
-            if self._joystick_state == JoystickState.MOVING:
-                self._emit_touch_event(AMotionEventAction.MOVE)
-            
-            return True  # Continue timer
-
-        # 移动完成，到达边界
-        self._current_position = self._target_position
+        elapsed_ms = (time.monotonic() - self._move_started) * 1000
+        step = min(self._move_steps_total, max(
+            self._move_steps_count + 1, int(elapsed_ms / self._timer_interval)
+        ))
+        progress = (step - self._move_steps_count) / (
+            self._move_steps_total - self._move_steps_count
+        )
+        x, y = self._current_position
+        target_x, target_y = self._target_position
+        self._current_position = (x + (target_x - x) * progress, y + (target_y - y) * progress)
+        self._move_steps_count = step
+        self._emit_touch_event(AMotionEventAction.MOVE)
+        if step < self._move_steps_total:
+            return GLib.SOURCE_CONTINUE
         self._move_timer = None
-        
-        if self._joystick_state == JoystickState.MOVING:
-            self._on_reached_boundary()
-        
-        return False  # Stop timer
+        self._on_reached_boundary()
+        return GLib.SOURCE_REMOVE
 
     def _on_reached_boundary(self):
         """到达边界时的处理"""
@@ -322,7 +317,7 @@ class RightClickToWalk(BaseWidget):
         if not event or event.position is None:
             return False
 
-        current_time = time.time()
+        current_time = time.monotonic()
         
         # 获取鼠标位置和窗口信息
         mouse_x, mouse_y = event.position
@@ -353,15 +348,13 @@ class RightClickToWalk(BaseWidget):
         if self._joystick_state == JoystickState.INACTIVE:
             # 首次激活 - 只有点击事件才能激活
             if is_click_event:
+                pointer_id = self.pointer_id_manager.allocate(self)
+                if pointer_id is None:
+                    return False
                 self._key_press_start_time = current_time
                 self._is_long_press = False
                 self._key_is_currently_pressed = True
                 self._joystick_state = JoystickState.MOVING
-                
-                # 分配指针ID并发送DOWN事件
-                pointer_id = self.pointer_id_manager.allocate(self)
-                if pointer_id is None:
-                    return False
                 
                 self._current_position = (self.center_x, self.center_y)
                 self._emit_touch_event(AMotionEventAction.DOWN, position=self._current_position)
@@ -378,6 +371,7 @@ class RightClickToWalk(BaseWidget):
                 # 移动中收到新点击，重置触发时间和长按状态
                 self._key_press_start_time = current_time
                 self._is_long_press = False
+                self._key_is_currently_pressed = True
             elif is_motion_event:
                 # 移动事件只更新目标位置，不重置计时
                 pass
@@ -403,7 +397,7 @@ class RightClickToWalk(BaseWidget):
         if self._joystick_state == JoystickState.INACTIVE:
             return True
 
-        current_time = time.time()
+        current_time = time.monotonic()
         press_duration = current_time - self._key_press_start_time
         self._key_is_currently_pressed = False
         

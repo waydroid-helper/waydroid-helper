@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from hashlib import sha256
+from math import hypot
 
 import gi
 from gi.repository import Gio
@@ -36,6 +37,8 @@ class ConnectedGamepad:
     analog_triggers: set = field(default_factory=set)
     travel: dict = field(default_factory=dict)
     wait_for_release: set = field(default_factory=set)
+    stick_positions: dict = field(default_factory=dict)
+    wait_for_center: set = field(default_factory=set)
 
     @property
     def name(self):
@@ -222,6 +225,9 @@ class GamepadInput:
             if pad.right_stick:
                 pad.right_stick.reset()
             self._release_triggers(device)
+            pad.wait_for_center.update(
+                name for name, vector in pad.stick_positions.items() if hypot(*vector) > .12
+            )
         for device, _stick in list(self.sticks):
             self._release_sticks(device)
         for device, name in tuple(self.held):
@@ -275,7 +281,7 @@ class GamepadInput:
                 pad.wait_for_release.remove(name)
             return
         if (self.window.current_mode != self.window.MAPPING_MODE or not self._accept_input()
-                or not self.window.server.connected_event.is_set()):
+                or not self.window.server.input_available()):
             if travel > .005:
                 pad.wait_for_release.add(name)
             return
@@ -312,16 +318,24 @@ class GamepadInput:
 
     def _update_stick(self, device, code, value):
         window = self.window
+        pad = self.devices[device]
+        stick = "left" if code < 3 else "right"
+        vector = pad.stick_positions.setdefault(stick, [0.0, 0.0])
+        vector[0 if code in (0, 3) else 1] = value
+        if stick in pad.wait_for_center:
+            if hypot(*vector) <= .12:
+                pad.wait_for_center.discard(stick)
+            return True
         if (
             not self._accept_input()
             or window.current_mode != window.MAPPING_MODE
-            or not window.server.connected_event.is_set()
+            or not window.server.input_available()
         ):
+            if window.current_mode == window.MAPPING_MODE and hypot(*vector) > .12:
+                pad.wait_for_center.add(stick)
             return
-        stick = "left" if code < 3 else "right"
-        vector = self.sticks.setdefault((device, stick), [0.0, 0.0])
-        vector[0 if code in (0, 3) else 1] = value
-        if stick == "right" and self.devices[device].right_stick.update(*vector):
+        self.sticks[(device, stick)] = vector
+        if stick == "right" and pad.right_stick.update(*vector):
             return True
         window.event_bus.emit(
             Event(EventType.GAMEPAD_STICK, self, (device, stick, *vector))
@@ -367,7 +381,7 @@ class GamepadInput:
                     if editor.capture_external_key(key, pressed):
                         self.window.queue_editor_refresh()
             return
-        if self.window.server.connected_event.is_set():
+        if self.window.server.input_available():
             manager = self.window.key_mapping_manager
             if pressed:
                 previous_owner = route.owner if route else None

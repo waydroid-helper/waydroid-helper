@@ -28,7 +28,9 @@ class EventType(str, Enum):
 
     # ControlMsg
     CONTROL_MSG = "control-msg"  # 控制消息
+    CONTROL_CONNECTED = "control-connected"
     CONTROL_DISCONNECTED = "control-disconnected"  # 控制连接断开
+    CONTROL_DISPLAY_CHANGED = "control-display-changed"
 
     # 宏命令事件
     MACRO_KEY_PRESSED = "macro-key-pressed"  # 宏命令按键按下
@@ -81,6 +83,7 @@ class Event(Generic[T]):
     source: Any  # 事件源
     data: T  # 事件数据
     timestamp: float = field(default_factory=lambda: __import__("time").time())
+    replaceable: bool = field(default=False, kw_only=True)
 
 
 class EventBus:
@@ -122,11 +125,9 @@ class EventBus:
 
         self._reorder_handlers(event_type)
 
-    def _dispatch_event(self, event_type: EventType, source: Any, data: Any) -> None:
-        """Dispatch a normalized Event to a stable snapshot of subscribers."""
-        event = Event(event_type, source, data)
-
-        for handler_info in list(self._handler_info.get(event_type, [])):
+    def emit(self, event: Event[Any]) -> None:
+        """Dispatch to a stable snapshot of subscribers in priority order."""
+        for handler_info in list(self._handler_info.get(event.type, [])):
             try:
                 if handler_info.filter_func and not handler_info.filter_func(event):
                     continue
@@ -134,7 +135,7 @@ class EventBus:
             except Exception:
                 logger.exception(
                     "Failed to handle event %s with handler #%s",
-                    event_type.value,
+                    event.type.value,
                     handler_info.handler_id,
                 )
 
@@ -196,13 +197,6 @@ class EventBus:
             return
 
         self._handler_info.pop(event_type, None)
-
-    def emit(self, event: Event[Any]) -> None:
-        """
-        发送事件
-        事件会按优先级顺序传递给所有订阅者
-        """
-        self._dispatch_event(event.type, event.source, event.data)
 
     def clear(self) -> None:
         """清空所有订阅"""

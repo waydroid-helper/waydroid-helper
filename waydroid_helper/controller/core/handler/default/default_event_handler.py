@@ -85,6 +85,8 @@ class DefaultEventHandler(InputEventHandler):
                 event.event_type in self._MOUSE_EVENT_TYPES
                 and self.pointer_input_ownership.blocks_default_mouse_input()
             ):
+                if event.event_type == InputEventType.MOUSE_RELEASE:
+                    self.mouse_handler.click_processor(event)
                 logger.debug(
                     "Default mouse input %s suppressed while pointer is owned by %s",
                     event.event_type,

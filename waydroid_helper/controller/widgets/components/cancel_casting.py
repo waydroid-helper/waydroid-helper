@@ -19,11 +19,6 @@ class CancelCasting(CastCancelButton):
     ):
         """触发取消施法"""
 
-        # 分配 pointer_id
-        pointer_id = self.pointer_id_manager.allocate(self)
-        if pointer_id is None:
-            return False
-
         x, y = self.center_x, self.center_y
 
         # 发送取消施法事件而不是实际的触摸事件

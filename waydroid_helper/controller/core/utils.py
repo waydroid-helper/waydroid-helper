@@ -5,11 +5,33 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, TypedDict
 
 if TYPE_CHECKING:
     pass
+
+
+async def timed_steps(count: int, interval: float) -> AsyncIterator[float]:
+    """Sample a straight segment at absolute deadlines, including its endpoint."""
+    if count <= 0:
+        return
+    if interval <= 0:
+        yield 1.0
+        return
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    step = 1
+    while step <= count:
+        if step > 1:
+            await asyncio.sleep(max(0, started + (step - 1) * interval - loop.time()))
+            due = 1 + int((loop.time() - started) / interval)
+            step = min(count, max(step, due))
+        yield step / count
+        step += 1
 
 
 def generate_random_position(
