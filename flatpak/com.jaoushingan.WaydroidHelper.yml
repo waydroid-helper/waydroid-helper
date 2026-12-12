@@ -20,6 +20,7 @@ finish-args:
   - --filesystem=xdg-data/waydroid
   - --filesystem=xdg-data/applications:ro
   - --filesystem=xdg-data/waydroid-helper:create
+  - --filesystem=xdg-config/user-dirs.dirs:ro
   - --filesystem=xdg-config/waydroid-helper:create
   - --filesystem=xdg-config/systemd/user/waydroid-monitor.service.d:create
   - --talk-name=org.freedesktop.Flatpak
