@@ -2113,8 +2113,8 @@ msgid "Choose a shared folder"
 msgstr "选择共享文件夹"
 
 #: waydroid_helper/controller/app/emulator_tools.py:206
-msgid "This folder is outside Android shared storage."
-msgstr "所选文件夹位于 Android 共享存储空间之外。"
+msgid "This folder is outside the current Android user's shared storage."
+msgstr "所选文件夹不在当前 Android 用户的共享存储空间内。"
 
 #: waydroid_helper/controller/app/emulator_tools.py:236
 msgid "No shared folder configured."

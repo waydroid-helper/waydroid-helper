@@ -210,8 +210,32 @@ class EmulatorTools:
         )
         self.window._queue_resolution_refresh()
 
-    def shared_folders(self, side):
+    async def _open_android_folder(self, panel, selected):
         from urllib.parse import quote
+
+        user = await panel.get_current_user()
+        if not user:
+            raise RuntimeError(_("Could not identify the current Android user."))
+        media = host_data_dir() / "waydroid/data/media" / user
+        if not selected.is_relative_to(media):
+            raise RuntimeError(_("This folder is outside the current Android user's shared storage."))
+        document = quote("primary:" + str(selected.relative_to(media)), safe="")
+        await device_command(
+            self.serial,
+            "shell",
+            "am",
+            "start",
+            "--user",
+            user,
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            "content://com.android.externalstorage.documents/document/" + document,
+            "-t",
+            "vnd.android.document/directory",
+        )
+
+    def shared_folders(self, side):
         from waydroid_helper.shared_folder import SharedFoldersWidget
 
         dialog = EmulatorPreferences(self.window, _("Shared folders"))
@@ -247,32 +271,8 @@ class EmulatorTools:
                             else:
                                 Gtk.show_uri(self.window, uri, 0)
                         else:
-                            media = host_data_dir() / "waydroid/data/media/0"
-                            if not selected.is_relative_to(media):
-                                self.window.show_notification(
-                                    _("This folder is outside Android shared storage.")
-                                )
-                                return
-                            uri = (
-                                "content://com.android.externalstorage.documents/document/"
-                                + quote(
-                                    "primary:" + str(selected.relative_to(media)),
-                                    safe="",
-                                )
-                            )
                             self.window.run_device_action(
-                                lambda: device_command(
-                                    self.serial,
-                                    "shell",
-                                    "am",
-                                    "start",
-                                    "-a",
-                                    "android.intent.action.VIEW",
-                                    "-d",
-                                    uri,
-                                    "-t",
-                                    "vnd.android.document/directory",
-                                )
+                                lambda: self._open_android_folder(panel, selected)
                             )
                         dialog.close()
 

@@ -208,7 +208,9 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
     async def _add_folder(self):
         if not await require_host_components(self.get_root(), shared_folders=True):
             return
-        self.dialog: SharedFolderDialog = SharedFolderDialog(parent=self.get_root())
+        # Keep the owner default when configuring folders with Waydroid stopped.
+        user = await self.get_current_user()
+        self.dialog = SharedFolderDialog(parent=self.get_root(), android_user=user or "0")
         self.dialog.connect("saved", self._on_dialog_saved)  # pyright: ignore[reportUnknownMemberType]
         self.dialog.present()
 
@@ -216,16 +218,17 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         asyncio.create_task(self._save_folder(source, target))
         return True
 
+    async def get_current_user(self) -> str:
+        try:
+            return str(await asyncio.to_thread(_call_mount_service, "GetCurrentUser")).strip()
+        except Exception as e:
+            logger.debug(f"Could not query current Waydroid user: {e}")
+            return ""
+
     async def _mount_if_active_user(self, pairs: list[tuple[str, str]]) -> None:
         if not pairs:
             return
-        try:
-            current_user = str(
-                await asyncio.to_thread(_call_mount_service, "GetCurrentUser")
-            ).strip()
-        except Exception as e:
-            logger.debug(f"Could not query current Waydroid user: {e}")
-            return
+        current_user = await self.get_current_user()
         if not current_user:
             return
         uid = dbus.UInt32(os.getuid())
