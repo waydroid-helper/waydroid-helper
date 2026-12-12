@@ -79,13 +79,16 @@ class CircleOverlay(Gtk.DrawingArea):
     """Circular overlay for drawing skill release range indicators."""
 
     def __init__(self):
-        super().__init__()
+        # A mapped DrawingArea creates a full-size Cairo node even when empty.
+        super().__init__(visible=False)
         self.circle_data: dict | None = None
         self.set_draw_func(self._draw_circle, None)
 
     def set_circle_data(self, data):
         self.circle_data = data
-        self.queue_draw()
+        self.set_visible(bool(data))
+        if data:
+            self.queue_draw()
 
     def _draw_circle(self, widget, cr, width, height, user_data):
         if not self.circle_data:
