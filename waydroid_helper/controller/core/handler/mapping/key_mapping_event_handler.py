@@ -4,9 +4,14 @@
 """
 
 from waydroid_helper.controller.core.handler.event_handlers import (
-    EventHandlerPriority, InputEvent, InputEventHandler, InputEventType)
+    RELEASE_EVENTS, EventHandlerPriority, InputEvent, InputEventHandler, InputEventType,
+)
 
 from .key_mapping_manager import KeyMappingManager
+
+
+_PRESS_EVENTS = (InputEventType.KEY_PRESS, InputEventType.MOUSE_PRESS)
+_MAPPING_EVENTS = frozenset((*_PRESS_EVENTS, *RELEASE_EVENTS, InputEventType.MOUSE_SCROLL))
 
 
 class KeyMappingEventHandler(InputEventHandler):
@@ -22,35 +27,14 @@ class KeyMappingEventHandler(InputEventHandler):
         self.key_mapping_manager = key_mapping_manager
 
     def can_handle(self, event: InputEvent) -> bool:
-        """此处理器只处理按键和鼠标事件"""
-        return self.enabled and event.event_type in {
-            InputEventType.KEY_PRESS,
-            InputEventType.KEY_RELEASE,
-            InputEventType.MOUSE_PRESS,
-            InputEventType.MOUSE_SCROLL,
-            InputEventType.MOUSE_RELEASE,
-        }
+        return event.event_type in _MAPPING_EVENTS
 
     def handle_event(self, event: InputEvent) -> bool:
-        """
-        处理事件，将其传递给 key_mapping_manager，并返回是否被消费。
-        """
-        if not self.can_handle(event):
-            return False
-
-        if event.event_type == InputEventType.MOUSE_SCROLL:
-            return self.key_mapping_manager.pulse_key(event)
-
-        # 对于按键事件，我们只关心主键（Key对象），组合逻辑由manager处理
-        if event.event_type in {InputEventType.KEY_PRESS, InputEventType.MOUSE_PRESS}:
+        if event.event_type in _PRESS_EVENTS:
             return self.key_mapping_manager.handle_key_press(event)
-        elif event.event_type in {
-            InputEventType.KEY_RELEASE,
-            InputEventType.MOUSE_RELEASE,
-        }:
+        if event.event_type in RELEASE_EVENTS:
             return self.key_mapping_manager.handle_key_release(event)
-        # 如果事件没有被按键处理器消费，则返回False
-        return False
+        return self.key_mapping_manager.pulse_key(event)
 
 
 class TextInputMappingHandler(KeyMappingEventHandler):
@@ -78,21 +62,19 @@ class TextInputMappingHandler(KeyMappingEventHandler):
         self._until_release.clear()
 
     def handle_event(self, event):
-        if not self.can_handle(event):
-            return False
         if event.event_type == InputEventType.MOUSE_SCROLL:
-            return not self.ime_visible and super().handle_event(event)
+            return not self.ime_visible and self.key_mapping_manager.pulse_key(event)
 
         # GTK keyvals can change while Shift is held; the hardware keycode
         # identifies both halves of the press independently of the symbol.
         token = (
             ("mouse", event.button) if event.button else ("key", event.keycode or event.key)
         )
-        if event.event_type in (InputEventType.KEY_RELEASE, InputEventType.MOUSE_RELEASE):
+        if event.event_type in RELEASE_EVENTS:
             self._pressed.pop(token, None)
             if token in self._until_release:
                 return self._until_release.pop(token)
-            return not self.ime_visible and super().handle_event(event)
+            return not self.ime_visible and self.key_mapping_manager.handle_key_release(event)
         if token in self._until_release:
             return self._until_release[token]
         if self.ime_visible:
@@ -103,6 +85,6 @@ class TextInputMappingHandler(KeyMappingEventHandler):
             if dismiss:
                 self.dismiss_ime()
             return dismiss
-        consumed = super().handle_event(event)
+        consumed = self.key_mapping_manager.handle_key_press(event)
         self._pressed.setdefault(token, consumed)
         return consumed

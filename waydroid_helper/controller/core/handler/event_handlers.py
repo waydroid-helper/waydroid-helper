@@ -36,6 +36,9 @@ class InputEventType(str, Enum):
     MOUSE_ZOOM = "mouse_zoom"
 
 
+RELEASE_EVENTS = (InputEventType.KEY_RELEASE, InputEventType.MOUSE_RELEASE)
+
+
 class InputEventSource(str, Enum):
     """Normalized input source names.
 
@@ -119,11 +122,11 @@ class InputEventHandler(ABC):
 
     @abstractmethod
     def can_handle(self, event: InputEvent) -> bool:
-        """判断是否可以处理此事件"""
+        """判断是否支持该事件。处理器链负责检查启用状态。"""
 
     @abstractmethod
     def handle_event(self, event: InputEvent) -> bool:
-        """返回是否消费了事件。释放事件还会传给持有按下状态的后续处理器。"""
+        """处理已通过 can_handle 的事件，返回是否消费了事件。"""
 
     def get_priority(self) -> int:
         """获取处理器优先级"""
@@ -163,25 +166,21 @@ class InputEventHandlerChain:
 
         consumed = False
         for handler in self.handlers:
-            if not handler.enabled:
+            if not handler.enabled or not handler.can_handle(event):
                 continue
 
-            if handler.can_handle(event):
-                try:
-                    if handler.handle_event(event):
-                        # A modifier can reach Android before a chord forms.
-                        # Both handlers must release their own presses, even
-                        # when the modifier is the first key lifted.
-                        if event.event_type not in (
-                            InputEventType.KEY_RELEASE, InputEventType.MOUSE_RELEASE,
-                        ):
-                            return True
-                        consumed = True
-                except Exception as e:
-                    logger.error(
-                        f"Handler {handler.__class__.__name__} failed to process event: {e}"
-                    )
-                    continue
+            try:
+                if handler.handle_event(event):
+                    # A modifier can reach Android before a chord forms.
+                    # Both handlers must release their own presses, even
+                    # when the modifier is the first key lifted.
+                    if event.event_type not in RELEASE_EVENTS:
+                        return True
+                    consumed = True
+            except Exception as e:
+                logger.error(
+                    f"Handler {handler.__class__.__name__} failed to process event: {e}"
+                )
 
         if not consumed:
             logger.debug("Event not consumed by any handler")

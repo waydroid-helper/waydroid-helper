@@ -72,7 +72,7 @@ class DefaultEventHandler(InputEventHandler):
 
     def can_handle(self, event: InputEvent) -> bool:
         """默认处理器可以处理所有事件"""
-        return self.enabled
+        return True
 
     def handle_event(self, event: InputEvent) -> bool:
         """处理默认事件"""
