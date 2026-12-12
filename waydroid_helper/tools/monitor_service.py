@@ -86,22 +86,9 @@ class Monitor:
             self.mount_interface = dbus.Interface(self.mount_object, "id.waydro.Mount")
 
     def get_configured_mounts(self) -> list[tuple[str, str]]:
-        try:
-            with self._dbus_lock:
-                raw_mounts = self.mount_interface.ListMounts()
-            return [(str(source), str(target)) for source, target in raw_mounts]
-        except Exception as e:
-            logging.error(f"Failed to list configured mounts via dbus: {e}")
-            return []
-
-    def get_mount_pairs_for_user(self, user_id: str) -> list[tuple[str, str]]:
-        if not user_id:
-            return []
-        pairs: list[tuple[str, str]] = []
-        for source, target in self.get_configured_mounts():
-            if source and target and extract_android_user_id(target) == user_id:
-                pairs.append((source, target))
-        return pairs
+        with self._dbus_lock:
+            raw_mounts = self.mount_interface.ListMounts()
+        return [(str(source), str(target)) for source, target in raw_mounts]
 
     def _mount_pair(self, source: str, target: str, user_id: str) -> bool:
         uid = os.getuid()
@@ -125,8 +112,9 @@ class Monitor:
 
     def unmount_for_user(self, user_id: str) -> None:
         try:
-            pairs = self.get_mount_pairs_for_user(user_id)
-            for source, target in pairs:
+            for source, target in self.get_configured_mounts():
+                if extract_android_user_id(target) != user_id:
+                    continue
                 logging.info(f"Unmounting {target} for user {user_id}")
                 try:
                     with self._dbus_lock:
@@ -143,16 +131,14 @@ class Monitor:
         except Exception as e:
             logging.error(f"Unmount error: {e}")
 
-    def mount_for_user(self, user_id: str) -> None:
-        try:
-            pairs = self.get_mount_pairs_for_user(user_id)
-            for source, target in pairs:
-                self._mount_pair(source, target, user_id)
-        except Exception as e:
-            logging.error(f"Mount error: {e}")
-
-    def sync_mounts_for_user(self, user_id: str) -> None:
-        configured = set(self.get_mount_pairs_for_user(user_id))
+    def sync_mounts_for_user(
+        self, user_id: str, mounts: list[tuple[str, str]]
+    ) -> None:
+        configured = {
+            (source, target)
+            for source, target in mounts
+            if extract_android_user_id(target) == user_id
+        }
         self.mounted_pairs &= configured
         for pair in tuple(self.mounted_pairs):
             try:
@@ -182,24 +168,33 @@ class Monitor:
             logging.error(f"Failed to get current user via dbus: {e}")
             return None
 
+    def sync_current_user(self) -> None:
+        mounts = self.get_configured_mounts()
+        if not mounts:
+            self.mounted_pairs.clear()
+            self.failed_pairs.clear()
+            self.current_user_id = ""
+            return
+
+        user_id = self.get_current_user_via_dbus()
+        if not user_id:
+            return
+        if user_id != self.current_user_id:
+            logging.info(f"User ID changed from '{self.current_user_id}' to '{user_id}'")
+            if self.current_user_id:
+                self.unmount_for_user(self.current_user_id)
+            self.current_user_id = user_id
+            self.mounted_pairs.clear()
+            self.failed_pairs.clear()
+
+        # BindMount keeps healthy mounts already created by the UI or a previous monitor.
+        self.sync_mounts_for_user(user_id, mounts)
+
     def user_monitor_thread(self) -> None:
         logging.info("User monitor thread started")
         while not self.stop_thread_event.is_set():
             try:
-                user_id = self.get_current_user_via_dbus()
-                if user_id and user_id != self.current_user_id:
-                    logging.info(
-                        f"User ID changed from '{self.current_user_id}' to '{user_id}'"
-                    )
-                    if self.current_user_id:
-                        self.unmount_for_user(self.current_user_id)
-                    self.current_user_id = user_id
-                    self.mounted_pairs.clear()
-                    self.failed_pairs.clear()
-                    self.unmount_for_user(user_id)
-                    self.mount_for_user(user_id)
-                elif user_id and user_id == self.current_user_id:
-                    self.sync_mounts_for_user(user_id)
+                self.sync_current_user()
             except Exception as e:
                 logging.error(f"Error in user monitor thread: {e}")
             self.stop_thread_event.wait(1)
@@ -306,7 +301,14 @@ class Monitor:
 
         logging.info(f"Start monitoring file: {self.filename}")
 
-        if self.get_current_user_via_dbus():
+        try:
+            container = dbus.SystemBus().get_object(
+                "id.waydro.Container", "/ContainerManager", introspect=False
+            )
+            session = container.GetSession(dbus_interface="id.waydro.ContainerManager")
+        except dbus.DBusException:
+            session = {}
+        if session.get("state") in ("RUNNING", "FROZEN"):
             logging.info("Waydroid session already running; starting user monitor thread")
             self.current_state = "RUNNING"
             self.start_monitor_thread()
