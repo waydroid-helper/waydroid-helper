@@ -11,7 +11,7 @@ and SDK layer, providing a clean interface for the view layer.
 import asyncio
 from typing import Any, Callable
 
-from gi.repository import GLib, GObject
+from gi.repository import Gio, GLib, GObject
 
 from waydroid_helper.util import SubprocessError, Task, logger
 from waydroid_helper.util.state_waiter import wait_for_state
@@ -51,28 +51,37 @@ class ModelController(GObject.Object):
         # Task management
         self._task = Task()
         self._status_update_lock = asyncio.Lock()
-        self._monitoring_started = False
+        self._session_owned: bool | None = None
+        self._status_retry = 0
 
         # Defer async initialization until event loop is available
         GLib.idle_add(self._start_status_monitoring)
 
     def _start_status_monitoring(self):
-        """Start periodic monitoring of Waydroid status"""
-        if self._monitoring_started:
-            return False
-
-        self._monitoring_started = True
-
-        # Initial status check
-        self._task.create_task(self._initial_status_check())
-
-        # Schedule periodic updates every 2 seconds
-        GLib.timeout_add_seconds(2, self._schedule_status_update)
-
-        # Schedule periodic ERROR state recovery checks every 10 seconds
+        # Gio also reports the initial owner, including an already running session.
+        Gio.bus_watch_name(
+            Gio.BusType.SESSION,
+            "id.waydro.Session",
+            Gio.BusNameWatcherFlags.NONE,
+            self._session_owner_changed,
+            self._session_owner_changed,
+        )
         GLib.timeout_add_seconds(10, self._schedule_error_recovery)
+        return GLib.SOURCE_REMOVE
 
-        return False  # Don't repeat this idle callback
+    def _session_owner_changed(self, connection, name, owner=None):
+        initial = self._session_owned is None
+        self._session_owned = bool(owner)
+        if not owner:
+            self.property_model.set_property("boot-completed", False)
+        if initial:
+            self._task.create_task(self._initial_status_check())
+        else:
+            self._task.create_task(self._update_session_status())
+
+    def _retry_status(self):
+        if not self._status_retry:
+            self._status_retry = GLib.timeout_add_seconds(2, self._schedule_status_update)
 
     async def _initial_status_check(self):
         """Initial status check with forced property loading"""
@@ -93,17 +102,20 @@ class ModelController(GObject.Object):
 
         except Exception as e:
             logger.error(f"Failed initial status check: {e}")
+            self._retry_status()
 
     def _schedule_status_update(self) -> bool:
-        """Schedule a status update task"""
-        # self._task.create_task(self._update_session_status())
-        asyncio.create_task(self._update_session_status())
-        return True  # Continue the timeout
+        self._status_retry = 0
+        self._task.create_task(self._update_session_status())
+        return GLib.SOURCE_REMOVE
 
     def _schedule_error_recovery(self) -> bool:
-        """Schedule an error recovery check"""
-        asyncio.create_task(self._run_error_recovery())
-        return True  # Continue the timeout
+        # External initialization can complete without starting a session.
+        if self.session_model.get_property("state") == SessionState.UNINITIALIZED:
+            self._task.create_task(self._update_session_status())
+        else:
+            self._task.create_task(self._run_error_recovery())
+        return GLib.SOURCE_CONTINUE
 
     async def _run_error_recovery(self):
         async with self._status_update_lock:
@@ -127,15 +139,25 @@ class ModelController(GObject.Object):
 
             except Exception as e:
                 logger.error(f"Failed to update session status: {e}")
+                self._retry_status()
 
     async def _refresh_session_snapshot(self) -> SessionState:
         """Refresh boot readiness before publishing session state."""
         state = await self.waydroid_sdk.get_session_status()
-        await self._refresh_boot_completed(state)
+        ready = await self._refresh_boot_completed(state)
         self.session_model.set_session_state(state)
+
+        # Waydroid acquires the bus name before the container starts.
+        starting = self._session_owned and state != SessionState.RUNNING
+        booting = state == SessionState.RUNNING and not ready
+        if starting or booting or state == SessionState.LOADING:
+            self._retry_status()
+        elif self._status_retry:
+            GLib.source_remove(self._status_retry)
+            self._status_retry = 0
         return state
 
-    async def _refresh_boot_completed(self, state: SessionState):
+    async def _refresh_boot_completed(self, state: SessionState) -> bool:
         ready = False
         if state == SessionState.RUNNING:
             try:
@@ -143,18 +165,21 @@ class ModelController(GObject.Object):
             except (OSError, SubprocessError, RuntimeError, TimeoutError) as error:
                 logger.debug("Android boot property unavailable: %s", error)
         self.property_model.set_property("boot-completed", ready)
+        return ready
 
     async def wait_for_boot(self, timeout: float = 30) -> bool:
-        """Refresh boot status once, then wait for polling to report boot completion."""
+        """Refresh readiness and wait for the session to finish booting."""
         try:
             async with asyncio.timeout(timeout):
                 async with self._status_update_lock:
                     try:
                         state = await self.waydroid_sdk.get_session_status()
-                        await self._refresh_boot_completed(state)
+                        if not await self._refresh_boot_completed(state):
+                            self._retry_status()
                     except TimeoutError as error:
                         logger.debug("Initial status check timed out while waiting for boot: %s", error)
                         self.property_model.set_property("boot-completed", False)
+                        self._retry_status()
                 return await wait_for_state(
                     self.property_model, True, timeout=None, state_property="boot-completed"
                 )
@@ -610,11 +635,13 @@ class ModelController(GObject.Object):
     async def stop_session(self) -> bool:
         """Stop Waydroid session"""
         self.property_model.set_property("boot-completed", False)
+        self._retry_status()
         return await self.waydroid_sdk.stop_session()
 
     async def restart_session(self) -> bool:
         """Restart Waydroid session"""
         self.property_model.set_property("boot-completed", False)
+        self._retry_status()
         return await self.waydroid_sdk.restart_session()
 
     async def show_full_ui(self) -> bool:

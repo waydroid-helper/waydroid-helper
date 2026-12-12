@@ -24,6 +24,7 @@ finish-args:
   - --filesystem=xdg-config/waydroid-helper:create
   - --filesystem=xdg-config/systemd/user/waydroid-monitor.service.d:create
   - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=id.waydro.Session
   - --system-talk-name=id.waydro.Mount
 cleanup:
   - /include
