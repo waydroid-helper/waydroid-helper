@@ -522,7 +522,8 @@ class AnalogStick(TouchControl):
         length = math.hypot(x, y)
         deadzone = self.get_config_value("deadzone") / 100
         if length <= deadzone:
-            self.stop_gesture()
+            if self.device is not None:
+                self.stop_gesture()
             return
 
         # Apply a radial dead zone and rescale the remaining travel. This keeps
@@ -539,6 +540,7 @@ class AnalogStick(TouchControl):
                 Motion.MOVE,
                 cx + self.vector[0] * self.width / 2,
                 cy + self.vector[1] * self.height / 2,
+                replaceable=True,
             )
             return
 

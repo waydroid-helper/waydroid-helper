@@ -41,11 +41,11 @@ class TouchControl(BaseWidget):
     def center(self):
         return self.x + self.width / 2, self.y + self.height / 2
 
-    def touch(self, finger, action, x, y):
-        message = self._prepare_touch(finger, action, x, y)
+    def touch(self, finger, action, x, y, *, replaceable=False):
+        message = self._prepare_touch(finger, action, x, y, replaceable=replaceable)
         if message is None:
             return False
-        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
+        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message, replaceable=replaceable))
         return True
 
     def touch_pair(self, action, first, second):
@@ -65,9 +65,13 @@ class TouchControl(BaseWidget):
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
         return True
 
-    def _prepare_touch(self, finger, action, x, y):
+    def _prepare_touch(self, finger, action, x, y, *, replaceable=False):
         # Each finger owns a distinct pool slot until its final UP. A MOVE or
         # cleanup after pool exhaustion must never create a new Android contact.
+        w, h = self.screen_geometry.get_host_resolution()
+        x, y = max(0, min(w - 1, round(x))), max(0, min(h - 1, round(y)))
+        if replaceable and action == AMotionEventAction.MOVE and self.contacts.get(finger) == (x, y):
+            return None
         owner = (self, finger)
         pointer = self.pointer_id_manager.get_allocated_id(owner)
         if action == AMotionEventAction.DOWN:
@@ -76,8 +80,6 @@ class TouchControl(BaseWidget):
             pointer = self.pointer_id_manager.allocate(owner)
         if pointer is None:
             return None
-        w, h = self.screen_geometry.get_host_resolution()
-        x, y = max(0, min(w - 1, round(x))), max(0, min(h - 1, round(y)))
         up = action == AMotionEventAction.UP
         message = InjectTouchEventMsg(
             action,

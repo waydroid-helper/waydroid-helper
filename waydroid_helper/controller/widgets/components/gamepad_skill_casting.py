@@ -63,11 +63,7 @@ class GamepadSkillCasting(TouchControl):
         # aiming position and must keep the Android finger down.
         scale = self.radius / max(1, hypot(x, y))
         cx, cy = self.center
-        w, h = self.screen_geometry.get_host_resolution()
-        point = (max(0, min(w - 1, round(cx + x * scale))),
-                 max(0, min(h - 1, round(cy + y * scale))))
-        if self.contacts.get(0) != point:
-            self.touch(0, Motion.MOVE, *point)
+        self.touch(0, Motion.MOVE, cx + x * scale, cy + y * scale, replaceable=True)
 
     def cancel_at(self, x, y):
         # Games decide whether to cast or cancel from the final position of

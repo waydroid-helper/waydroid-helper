@@ -156,13 +156,25 @@ class InputRecording:
         self.player = asyncio.current_task()
         held = {}
         owners = set()
+        last_mouse = None
         try:
             async for msg in self._playback_messages(events):
                 message = self._prepare_action(msg, held, owners)
                 if message is not None:
+                    if (isinstance(message, InjectTouchEventMsg)
+                            and message.pointer_id == PointerId.MOUSE):
+                        last_mouse = message
                     self._send(message)
         finally:
-            for release in reversed(held.values()):
+            buttons = last_mouse.buttons if last_mouse else 0
+            for (kind, code), release in reversed(held.items()):
+                # Mouse MOVE has no action button. All buttons share its
+                # last position, including when playback ends mid-drag.
+                if kind == "mouse" and last_mouse is not None:
+                    buttons &= ~code
+                    release = replace(
+                        last_mouse, action=1, action_button=code, pressure=0, buttons=buttons,
+                    )
                 self._send(release)
             for owner in owners:
                 self.window.pointer_id_manager.release(owner)

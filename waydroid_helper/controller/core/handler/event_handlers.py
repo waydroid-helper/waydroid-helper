@@ -123,7 +123,7 @@ class InputEventHandler(ABC):
 
     @abstractmethod
     def handle_event(self, event: InputEvent) -> bool:
-        """处理事件，返回True表示事件已被消费，不再传递给后续处理器"""
+        """返回是否消费了事件。释放事件还会传给持有按下状态的后续处理器。"""
 
     def get_priority(self) -> int:
         """获取处理器优先级"""
@@ -161,6 +161,7 @@ class InputEventHandlerChain:
         if not self.enabled:
             return False
 
+        consumed = False
         for handler in self.handlers:
             if not handler.enabled:
                 continue
@@ -168,15 +169,23 @@ class InputEventHandlerChain:
             if handler.can_handle(event):
                 try:
                     if handler.handle_event(event):
-                        return True  # 事件已被消费，停止传递
+                        # A modifier can reach Android before a chord forms.
+                        # Both handlers must release their own presses, even
+                        # when the modifier is the first key lifted.
+                        if event.event_type not in (
+                            InputEventType.KEY_RELEASE, InputEventType.MOUSE_RELEASE,
+                        ):
+                            return True
+                        consumed = True
                 except Exception as e:
                     logger.error(
                         f"Handler {handler.__class__.__name__} failed to process event: {e}"
                     )
                     continue
 
-        logger.debug("Event not consumed by any handler")
-        return False
+        if not consumed:
+            logger.debug("Event not consumed by any handler")
+        return consumed
 
     def set_enabled(self, enabled: bool):
         """设置处理器链是否启用"""

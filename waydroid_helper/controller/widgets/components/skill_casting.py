@@ -136,7 +136,6 @@ class SkillCasting(BaseWidget):
             runtime_context=runtime_context,
         )
 
-        self.is_reentrant = True
         self._skill_state = SkillState.INACTIVE
         self._cursor_position = (0, 0)
         self._current_position = (self.center_x, self.center_y)
@@ -155,6 +154,10 @@ class SkillCasting(BaseWidget):
 
         self.event_bus.subscribe(EventType.MOUSE_MOTION, self._on_mouse_motion, subscriber=self)
         self.event_bus.subscribe(EventType.CANCEL_CASTING, self._on_cancel_casting, subscriber=self)
+
+    @property
+    def is_reentrant(self) -> bool:
+        return self.get_config_value("cast_timing") == CastTiming.IMMEDIATE.value
 
     def _on_mouse_motion(self, event: Event[InputEvent]) -> None:
         position = event.data.position
