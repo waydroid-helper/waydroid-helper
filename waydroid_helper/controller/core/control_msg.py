@@ -6,7 +6,6 @@ import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import ClassVar
 
 from waydroid_helper.controller.android import (AKeyCode, AKeyEventAction,
                                                 AMetaState, AMotionEventAction,
@@ -22,6 +21,9 @@ def scale_coordinates(
 ) -> tuple[int, int, int, int]:
     """Scale client-space coordinates using the message's explicit resolution."""
     device_w, device_h = device_resolution
+    # Aim, camera pan and pinch already supply device-space coordinates.
+    if device_w == client_w and device_h == client_h and client_w > 0 and client_h > 0:
+        return client_x, client_y, device_w, device_h
     if device_w <= 0 or device_h <= 0:
         device_w, device_h = client_w, client_h
 
@@ -61,23 +63,27 @@ class ControlMsgType(IntEnum):
     START_APP = 16
     RESET_VIDEO = 17
 
-def to_fixed_point_u16(f_val: float) -> int:
-    """优化版本：将浮点数转换为 Q16 格式的定点数，移除分支预测"""
-    # 使用 max/min 进行 clamp，比 if 语句更高效
-    clamped = max(0.0, min(1.0, f_val))
-    return int(clamped * 0xFFFF)
+
+def to_fixed_point_u16(pressure: float) -> int:
+    """Most mapped contacts use full pressure until the final release."""
+    if pressure >= 1.0:
+        return 0xFFFF
+    if pressure <= 0.0:
+        return 0
+    return int(pressure * 0xFFFF)
+
 
 def to_fixed_point_i16(f: float) -> int:
-    """优化版本：移除断言以提高性能，假设输入已经验证"""
-    # 直接计算，假设输入在有效范围内
-    i = int(f * 0x8000)  # 32768 = 2^15
-    # 处理边界情况，避免溢出
-    return min(0x7FFF, max(-0x8000, i))
+    """Saturate scroll axes at the signed 16-bit limits."""
+    if f >= 1.0:
+        return 0x7FFF
+    if f <= -1.0:
+        return -0x8000
+    return int(f * 0x8000)
+
 
 @dataclass
 class ControlMsg(ABC):
-    wire_size: ClassVar[int | None] = None
-
     @property
     @abstractmethod
     def msg_type(self) -> int:
@@ -90,8 +96,6 @@ class ControlMsg(ABC):
 
 @dataclass
 class InjectKeycodeMsg(ControlMsg):
-    wire_size = struct.calcsize(">BBIII")
-
     action: AKeyEventAction
     keycode: AKeyCode
     repeat: int
@@ -129,7 +133,7 @@ class InjectTextMsg(ControlMsg):
 
 @dataclass
 class InjectTouchEventMsg(ControlMsg):
-    wire_size = struct.calcsize(">BBQiiHHHII")
+    WIRE = struct.Struct(">BBQiiHHHII")
 
     action: AMotionEventAction
     pointer_id: int
@@ -139,14 +143,16 @@ class InjectTouchEventMsg(ControlMsg):
     action_button: AMotionEventButtons | int
     buttons: AMotionEventButtons | int
 
-    def sample_key(self) -> tuple | None:
-        if self.action not in (
-            AMotionEventAction.MOVE, AMotionEventAction.HOVER_MOVE
-        ):
-            return None
+    def same_stream(self, other: "InjectTouchEventMsg") -> bool:
+        """Only adjacent samples in the same coordinate space may coalesce."""
         return (
-            self.pointer_id, self.action, self.buttons, self.action_button,
-            self.position[2:], self.device_resolution,
+            self.pointer_id == other.pointer_id
+            and self.action == other.action
+            and self.buttons == other.buttons
+            and self.action_button == other.action_button
+            and self.position[2] == other.position[2]
+            and self.position[3] == other.position[3]
+            and self.device_resolution == other.device_resolution
         )
 
     @property
@@ -167,8 +173,7 @@ class InjectTouchEventMsg(ControlMsg):
         # 预计算压力值以避免重复调用
         pressure_fixed = to_fixed_point_u16(self.pressure)
 
-        return struct.pack(
-            ">BBQiiHHHII",
+        return self.WIRE.pack(
             self.msg_type,
             self.action,
             self.pointer_id,
@@ -184,8 +189,6 @@ class InjectTouchEventMsg(ControlMsg):
 
 @dataclass
 class InjectScrollEventMsg(ControlMsg):
-    wire_size = struct.calcsize(">BIIHHhhI")
-
     position: tuple[int, int, int, int] # x, y, screen_width, screen_height
     device_resolution: tuple[int, int]
     hscroll: float
@@ -248,7 +251,6 @@ class TouchDownGroup(ControlMsg):
     """Reserve and send the two downs of a single pinch together."""
 
     touches: tuple[InjectTouchEventMsg, InjectTouchEventMsg]
-    wire_size = 2 * InjectTouchEventMsg.wire_size
 
     @property
     def msg_type(self) -> ControlMsgType:

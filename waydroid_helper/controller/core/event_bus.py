@@ -6,7 +6,8 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, Generic, List, TypeVar
+from time import time
+from typing import Any, Callable, Generic, TypeVar
 
 from waydroid_helper.util.log import logger
 
@@ -72,7 +73,6 @@ class HandlerInfo:
     priority: int = 0
     filter_func: Callable[["Event[Any]"], bool] | None = None
     subscriber: Any = None
-    sequence: int = 0
 
 
 @dataclass
@@ -82,7 +82,7 @@ class Event(Generic[T]):
     type: EventType  # 事件类型
     source: Any  # 事件源
     data: T  # 事件数据
-    timestamp: float = field(default_factory=lambda: __import__("time").time())
+    timestamp: float = field(default_factory=time)
     replaceable: bool = field(default=False, kw_only=True)
 
 
@@ -90,9 +90,8 @@ class EventBus:
     """事件总线 - 实例内纯 Python 发布/订阅"""
 
     def __init__(self):
-        self._handler_info: Dict[EventType, List[HandlerInfo]] = {}
+        self._handler_info: dict[EventType, tuple[HandlerInfo, ...]] = {}
         self._next_handler_id = 1
-        self._next_sequence = 1
 
     def subscribe(
         self,
@@ -110,24 +109,18 @@ class EventBus:
         :param priority: 处理优先级
         :param subscriber: 订阅者对象（用于批量取消订阅）
         """
-        # 生成处理器ID
-        handler_id = self._next_handler_id
+        info = HandlerInfo(self._next_handler_id, handler, priority, filter, subscriber)
         self._next_handler_id += 1
-        sequence = self._next_sequence
-        self._next_sequence += 1
 
-        # 存储处理器信息
-        if event_type not in self._handler_info:
-            self._handler_info[event_type] = []
-
-        info = HandlerInfo(handler_id, handler, priority, filter, subscriber, sequence)
-        self._handler_info[event_type].append(info)
-
-        self._reorder_handlers(event_type)
+        # Publish a new snapshot only when subscriptions change. A callback
+        # may subscribe or unsubscribe during dispatch without changing the
+        # current iteration. Python's stable sort preserves ties in arrival order.
+        handlers = (*self._handler_info.get(event_type, ()), info)
+        self._handler_info[event_type] = tuple(sorted(handlers, key=lambda h: -h.priority))
 
     def emit(self, event: Event[Any]) -> None:
         """Dispatch to a stable snapshot of subscribers in priority order."""
-        for handler_info in list(self._handler_info.get(event.type, [])):
+        for handler_info in self._handler_info.get(event.type, ()):
             try:
                 if handler_info.filter_func and not handler_info.filter_func(event):
                     continue
@@ -139,67 +132,30 @@ class EventBus:
                     handler_info.handler_id,
                 )
 
-    def _reorder_handlers(self, event_type: EventType) -> None:
-        """按优先级重新排序处理器"""
-        if event_type not in self._handler_info:
-            return
-
-        self._handler_info[event_type].sort(key=lambda h: (-h.priority, h.sequence))
-
     def unsubscribe(
         self, event_type: EventType, handler: Callable[[Event[Any]], None]
     ) -> bool:
-        """取消事件订阅"""
-        handlers = self._handler_info.get(event_type)
-        if not handlers:
-            return False
-
-        before_count = len(handlers)
-        self._handler_info[event_type] = [
-            info
-            for info in handlers
-            if info.handler is not handler and info.handler != handler
-        ]
-        removed = before_count - len(self._handler_info[event_type])
-        if removed:
-            self._drop_event_type_if_unused(event_type)
-        return removed > 0
+        """Remove all registrations of a callback, including bound methods."""
+        return bool(self._remove(event_type, lambda info: info.handler == handler))
 
     def unsubscribe_by_subscriber(self, subscriber: Any) -> int:
-        """根据订阅者对象取消所有相关的事件订阅
+        if subscriber is None:
+            return 0
+        return sum(
+            self._remove(event_type, lambda info: info.subscriber is subscriber)
+            for event_type in tuple(self._handler_info)
+        )
 
-        :param subscriber: 订阅者对象
-        :return: 取消的订阅数量
-        """
-        unsubscribed_count = 0
-        subscriber_id = id(subscriber)
-
-        for event_type, handlers in list(self._handler_info.items()):
-            kept_handlers = []
-
-            for handler_info in handlers:
-                if (
-                    handler_info.subscriber is not None
-                    and id(handler_info.subscriber) == subscriber_id
-                ):
-                    unsubscribed_count += 1
-                    continue
-                kept_handlers.append(handler_info)
-
-            self._handler_info[event_type] = kept_handlers
-            self._drop_event_type_if_unused(event_type)
-
-        return unsubscribed_count
-
-    def _drop_event_type_if_unused(self, event_type: EventType) -> None:
-        """Drop empty handler buckets to keep future emits cheap."""
-        if self._handler_info.get(event_type):
-            return
-
-        self._handler_info.pop(event_type, None)
+    def _remove(self, event_type: EventType, matches: Callable[[HandlerInfo], bool]) -> int:
+        handlers = self._handler_info.get(event_type, ())
+        kept = tuple(info for info in handlers if not matches(info))
+        if kept:
+            self._handler_info[event_type] = kept
+        else:
+            self._handler_info.pop(event_type, None)
+        return len(handlers) - len(kept)
 
     def clear(self) -> None:
         """清空所有订阅"""
         self._handler_info.clear()
         self._next_handler_id = 1
-        self._next_sequence = 1

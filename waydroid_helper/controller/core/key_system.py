@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Source-neutral key model and registry."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from gettext import pgettext
 from typing import Protocol
@@ -275,6 +275,7 @@ class KeyCombination:
     """按键组合 - 不可变、可哈希、可排序"""
 
     keys: tuple[Key, ...]  # 按键元组，保持有序
+    _key_set: frozenset[Key] = field(init=False, compare=False, repr=False)
 
     def __init__(self, keys: list[Key]):
         # 按键类型优先级排序：修饰键 > 功能键 > 特殊键 > 字符键 > 鼠标键
@@ -288,6 +289,9 @@ class KeyCombination:
 
         sorted_keys = sorted(keys, key=lambda k: (type_priority[k.key_type], k.name))
         object.__setattr__(self, "keys", tuple(sorted_keys))
+        # Precompute membership once. Matching then compares two sets using
+        # their existing hashes, while labels still use the ordered tuple.
+        object.__setattr__(self, "_key_set", frozenset(sorted_keys))
 
     def __str__(self):
         return "+".join(sorted(key.name for key in self.keys))
@@ -360,7 +364,7 @@ class KeyCombination:
         return cls(keys)
 
     def get_frozen_keys(self) -> frozenset[Key]:
-        return frozenset(self.keys)
+        return self._key_set
 
     def is_subset_of(self, other: "KeyCombination") -> bool:
         """检查此组合是否是另一个组合的子集"""

@@ -83,8 +83,6 @@ class MouseDefault(MouseBase):
             return False
 
         x, y = event.position
-        w, h = self.screen_geometry.get_host_resolution()
-        device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
         buttons_state = self._buttons
 
         x = max(0, x)
@@ -102,14 +100,13 @@ class MouseDefault(MouseBase):
             if buttons_state != 0
             else AMotionEventAction.HOVER_MOVE
         )
-        position = (int(x), int(y), w, h)
-        pressure = 1.0
+        w, h = self.screen_geometry.get_host_resolution()
         msg = InjectTouchEventMsg(
             action=action,
             pointer_id=PointerId.MOUSE,
-            position=position,
-            device_resolution=device_resolution,
-            pressure=pressure,
+            position=(int(x), int(y), w, h),
+            device_resolution=self.screen_geometry.get_device_resolution_for_client(w, h),
+            pressure=1.0,
             action_button=0,
             buttons=buttons_state,
         )
@@ -152,15 +149,12 @@ class MouseDefault(MouseBase):
         if event.scroll_delta is None:
             return False
 
-        w, h = self.screen_geometry.get_host_resolution()
-        device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
         dx, dy = event.scroll_delta
         # GTK also reports the boundaries of a scroll sequence. These carry
         # no movement and must not start a second pair of zoom contacts.
         if dx == 0 and dy == 0:
             return False
 
-        x, y = event.position or (self._current_x, self._current_y)
         if event.modifier_state & InputModifierState.CTRL:
             if dy:
                 # Wheel notches and surface scroll pixels use different units.
@@ -170,22 +164,23 @@ class MouseDefault(MouseBase):
                 log_scale = math.log(previous) - dy * sensitivity
                 self._update_zoom("wheel", math.exp(max(-8, min(8, log_scale))), event.position)
             return True
-        else:
 
-            position = (max(0, round(x)), max(0, round(y)), w, h)
-            factor = 0.005 if event.scroll_is_surface else 1 / 16
-            if self.natural_scroll:
-                factor = -factor
+        x, y = event.position or (self._current_x, self._current_y)
+        w, h = self.screen_geometry.get_host_resolution()
+        factor = 0.005 if event.scroll_is_surface else 1 / 16
+        if self.natural_scroll:
+            factor = -factor
 
-            msg = InjectScrollEventMsg(
-                position=position,
-                device_resolution=device_resolution,
-                hscroll=max(-1.0, min(1.0, dx * factor)),
-                vscroll=max(-1.0, min(1.0, dy * factor)),
-                buttons=self._buttons,
-            )
-            self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
-            return True
+        # The wire encoder already saturates each signed fixed-point axis.
+        msg = InjectScrollEventMsg(
+            position=(max(0, round(x)), max(0, round(y)), w, h),
+            device_resolution=self.screen_geometry.get_device_resolution_for_client(w, h),
+            hscroll=dx * factor,
+            vscroll=dy * factor,
+            buttons=self._buttons,
+        )
+        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
+        return True
 
     def touch_processor(self):
         return True
@@ -219,7 +214,6 @@ class MouseDefault(MouseBase):
             contacts is None or loop.time() >= deadline
             or epoch != self.screen_geometry.epoch
             or position[2:] != self.screen_geometry.get_host_resolution()
-            or resolution != self.screen_geometry.get_device_resolution_for_client(*position[2:])
         ):
             logger.debug("No touchable pinch interval at %s", position)
             self._pending_scales.clear()

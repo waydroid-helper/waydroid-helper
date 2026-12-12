@@ -113,8 +113,6 @@ class RepeatedClick(TouchControl):
 
         # 异步任务相关
         self._click_task: asyncio.Task[None] | None = None
-        self._click_count = 0
-        self._is_clicking = False
 
         self.trigger_repeat = TriggerRepeat(self)
         self.available_triggers = set()
@@ -173,26 +171,19 @@ class RepeatedClick(TouchControl):
         self.queue_draw()
         return True
 
-    async def _long_press_combo_click(self, clicks_per_second: int):
-        await self._repeat_click(1.0 / clicks_per_second)
-
-    async def _click_after_button_click(self, click_count: int):
-        await self._repeat_click(1.0 / 20.0, click_count)
-
     async def _repeat_click(self, interval: float, remaining: int | None = None):
-        root_dimensions = self._get_root_dimensions()
-        if root_dimensions is None:
-            return
-        w, h = root_dimensions
-
-        pointer_id = self._allocate_pointer()
+        w, h = self.screen_geometry.get_host_resolution()
+        pointer_id = self.pointer_id_manager.allocate(self)
         if pointer_id is None:
             return
 
         loop = asyncio.get_running_loop()
         deadline = loop.time()
         try:
-            while self._is_clicking:
+            # Cancellation is the single stop signal. A finite burst keeps
+            # its click count after a delay, while a held key skips missed
+            # deadlines so it never sends a burst of catch-up taps.
+            while True:
                 now = loop.time()
                 if now - deadline >= interval:
                     deadline = now
@@ -214,10 +205,8 @@ class RepeatedClick(TouchControl):
             logger.exception("Repeated click failed")
         finally:
             self.pointer_id_manager.release(self)
-            if self._click_task is asyncio.current_task():
-                self._is_clicking = False
 
-    async def _send_touch_event(
+    def _send_touch_event(
         self,
         action: AMotionEventAction,
         pointer_id: int,
@@ -246,7 +235,7 @@ class RepeatedClick(TouchControl):
         self, root_width: int, root_height: int, pointer_id: int
     ) -> None:
         """发送一次完整的点击序列（DOWN + UP）"""
-        await self._send_touch_event(
+        self._send_touch_event(
             AMotionEventAction.DOWN, pointer_id, root_width, root_height, 1.0
         )
         # An IME transition can cancel this task between DOWN and UP.
@@ -254,63 +243,31 @@ class RepeatedClick(TouchControl):
         try:
             await asyncio.sleep(0.001)
         finally:
-            await self._send_touch_event(
+            self._send_touch_event(
                 AMotionEventAction.UP, pointer_id, root_width, root_height, 0.0
             )
 
     def stop_gesture(self):
         self.trigger_repeat.stop()
-        self._is_clicking = False
-        if self._click_task:
+        if self._click_task is not None:
             self._click_task.cancel()
-
-    def _get_root_dimensions(self) -> tuple[int, int] | None:
-        """获取根窗口的尺寸"""
-        return self.screen_geometry.get_host_resolution()
-
-    def _allocate_pointer(self) -> int | None:
-        """分配 pointer_id，如果失败则记录警告"""
-        pointer_id = self.pointer_id_manager.allocate(self)
-        if pointer_id is None:
-            return None
-        return pointer_id
+            self._click_task = None
 
     def on_key_triggered(
         self,
         key_combination: KeyCombination | None = None,
         event: "InputEvent | None" = None,
     ) -> bool:
-        """按键触发时的处理逻辑"""
-
         if self._variable_trigger():
             return False
-        operating_method = self.get_config_value("operating_method")
-
-        # 取消之前的任务
-        if self._click_task and not self._click_task.done():
-            self._click_task.cancel()
-
-        if operating_method == OperatingMethod.LONG_PRESS_COMBO.value:
-            self._is_clicking = True
-            # LONG_PRESS_COMBO模式：开始连击
+        self.stop_gesture()
+        if self.get_config_value("operating_method") == OperatingMethod.LONG_PRESS_COMBO.value:
             try:
-                clicks_per_second = int(
-                    self.get_config_value("clicks_per_second") or "20"
-                )
-                clicks_per_second = max(1, min(clicks_per_second, 100))  # 限制范围1-100
-
-                # 创建新的异步任务
-                self._click_task = asyncio.create_task(
-                    self._long_press_combo_click(clicks_per_second)
-                )
-
+                rate = int(self.get_config_value("clicks_per_second") or "20")
             except ValueError:
-                pass
-
-        elif operating_method == OperatingMethod.CLICK_AFTER_BUTTON.value:
-            # CLICK_AFTER_BUTTON模式：按下时不操作
-            pass
-
+                logger.warning("Invalid repeated click rate")
+                return True
+            self._click_task = asyncio.create_task(self._repeat_click(1 / max(1, min(rate, 100))))
         return True
 
     def on_key_released(
@@ -318,37 +275,16 @@ class RepeatedClick(TouchControl):
         key_combination: KeyCombination | None = None,
         event: "InputEvent | None" = None,
     ) -> bool:
-        """按键释放时的处理逻辑"""
-
         if self._variable_trigger():
             return False
-        operating_method = self.get_config_value("operating_method")
-
-        # 停止当前点击
-        self._is_clicking = False
-
-        if self._click_task and not self._click_task.done():
-            self._click_task.cancel()
-
-        if operating_method == OperatingMethod.LONG_PRESS_COMBO.value:
-            # LONG_PRESS_COMBO模式：停止连击
-            pass
-        elif operating_method == OperatingMethod.CLICK_AFTER_BUTTON.value:
-            # CLICK_AFTER_BUTTON模式：松开后开始连击
-
-            self._is_clicking = True
+        self.stop_gesture()
+        if self.get_config_value("operating_method") == OperatingMethod.CLICK_AFTER_BUTTON.value:
             try:
-                click_count = int(self.get_config_value("repeated_click_count") or "20")
-                click_count = max(1, min(click_count, 999))  # 限制范围1-100
-
-                # 创建新的异步任务
-                self._click_task = asyncio.create_task(
-                    self._click_after_button_click(click_count)
-                )
-
+                count = int(self.get_config_value("repeated_click_count") or "20")
             except ValueError:
-                pass
-
+                logger.warning("Invalid repeated click count")
+                return True
+            self._click_task = asyncio.create_task(self._repeat_click(1 / 20, max(1, min(count, 999))))
         return True
 
     def get_editable_regions(self) -> list["EditableRegion"]:
