@@ -211,7 +211,7 @@ class MappingWindow(Adw.Window):
             mouse_natural_scroll=self.config.default_handler.mouse_natural_scroll,
             mouse_hover=self.config.default_handler.mouse_hover,
         )
-        self.server: Server | None = None
+        self.server = Server("127.0.0.1", self.event_bus, self.screen_geometry)
         self.runtime_context = ControllerRuntimeContext(
             event_bus=self.event_bus,
             screen_geometry=self.screen_geometry,
@@ -222,7 +222,7 @@ class MappingWindow(Adw.Window):
             is_edit_mode=lambda: self.current_mode == self.EDIT_MODE,
             pointer_input_ownership=self.pointer_input_ownership,
             default_handler_config=default_handler_config,
-            schedule_after_control_barrier=self._schedule_after_control_barrier,
+            schedule_after_control_barrier=self.server.schedule_after_barrier,
         )
 
         self._setup_notification_overlay(overlay)
@@ -277,7 +277,6 @@ class MappingWindow(Adw.Window):
         self.event_handler_chain.add_handler(self.key_mapping_handler)
         self.event_handler_chain.add_handler(self.default_handler)
 
-        self.server = Server("127.0.0.1", self.event_bus, self.screen_geometry)
         self.scrcpy_lifecycle = ScrcpyLifecycleService(
             self.server,
             adb,
@@ -436,11 +435,6 @@ class MappingWindow(Adw.Window):
 
     async def cleanup_scrcpy(self) -> None:
         await self.scrcpy_lifecycle.close()
-
-    def _schedule_after_control_barrier(self, callback) -> bool:
-        if self.server is None:
-            return False
-        return self.server.schedule_after_barrier(callback)
 
     def fixed_put(self, widget, x, y) -> None:
         self.fixed.put(widget, x, y)

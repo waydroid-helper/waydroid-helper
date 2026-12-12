@@ -9,7 +9,11 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/source" "$work/build"
 curl -fsSL "https://codeload.github.com/Genymobile/scrcpy/tar.gz/$revision" -o "$work/upstream.tar.gz"
 tar -xzf "$work/upstream.tar.gz" --strip-components=1 -C "$work/source"
-git -C "$work/source" apply "$src/mapping-control.patch"
+# The tarball has no .git directory. If TMPDIR is inside a checkout, Git
+# otherwise discovers the parent repo and silently skips every patch outside
+# the temporary directory's repository-relative prefix.
+GIT_CEILING_DIRECTORIES=$(cd "$work" && pwd -P) \
+    git -C "$work/source" apply "$src/mapping-control.patch"
 export ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-"$HOME/Android/Sdk"}}
 ANDROID_PLATFORM=36 ANDROID_BUILD_TOOLS=36.0.0 BUILD_DIR="$work/build" \
     "$work/source/server/build_without_gradle.sh"

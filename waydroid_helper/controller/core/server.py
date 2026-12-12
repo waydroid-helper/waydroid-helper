@@ -33,18 +33,25 @@ DISPLAY_FIELDS = struct.Struct(">IiIIB")
 
 @dataclass(slots=True)
 class PendingControl:
-    value: ControlMsg | bytes
+    # Only replaceable moves are encoded lazily. Every other packet already
+    # has its final bytes, including any display epoch or multi-touch header.
+    value: bytes | InjectTouchEventMsg
     size: int
     queued_at: float
-    sample_key: tuple | None = None
     epoch: bytes = b""
 
     def pack(self) -> bytes:
-        value = self.value
-        if isinstance(value, (TouchDownGroup, TouchMoveFrame)):
-            return value.pack(self.epoch)
-        data = value if isinstance(value, bytes) else value.pack()
-        return data + self.epoch
+        if isinstance(self.value, bytes):
+            return self.value
+        return self.value.pack() + self.epoch
+
+    def replace_sample(self, sample: InjectTouchEventMsg) -> bool:
+        # Retain the first timestamp for queue age measurements. All samples
+        # have the same wire size and a display change clears the whole queue.
+        if isinstance(self.value, bytes) or not self.value.same_stream(sample):
+            return False
+        self.value = sample
+        return True
 
 
 class Server:
@@ -59,7 +66,7 @@ class Server:
         self.writer: asyncio.StreamWriter | None = None
         self.connection: asyncio.Task[None] | None = None
         self.handshake_event = asyncio.Event()
-        self.connected_event = asyncio.Event()
+        self._connected = False
         self.disconnected_event = asyncio.Event()
         self.queue: deque[PendingControl] = deque()
         self.queued_bytes = 0
@@ -88,10 +95,10 @@ class Server:
         return self.listener.sockets[0].getsockname()[1]
 
     def input_available(self) -> bool:
-        return self.connected_event.is_set() and self._mapping_available
+        return self._connected and self._mapping_available
 
     def activate(self):
-        self.connected_event.set()
+        self._connected = True
         self.event_bus.emit(Event(EventType.CONTROL_CONNECTED, self, None))
 
     def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -126,7 +133,7 @@ class Server:
             logger.exception("Control stream failed")
         finally:
             self.handshake_event.clear()
-            self.connected_event.clear()
+            self._connected = False
             self._mapping_available = False
             self._touch_ids.clear()
             for sequence in tuple(self._replies):
@@ -229,7 +236,7 @@ class Server:
 
     async def close(self):
         self.disconnect_reason = self.disconnect_reason or "control session closed"
-        self.connected_event.clear()
+        self._connected = False
         if self.listener is not None:
             self.listener.close()
         if self.writer is not None:
@@ -252,8 +259,6 @@ class Server:
                 logger.exception("Control reply callback failed")
 
     def _request(self, kind: int, callback: Callable[[bool], None]) -> bool:
-        if not self.connected_event.is_set():
-            return False
         loop = asyncio.get_running_loop()
         self._sequence += 1
         sequence = self._sequence
@@ -274,14 +279,14 @@ class Server:
         self._clear_queue()
         self._touch_ids.clear()
         self._cancel_barriers()
-        if not self.connected_event.is_set():
+        if not self._connected:
             return
         result = asyncio.get_running_loop().create_future()
         self._last_reset = result
 
         def completed(ok: bool):
             result.set_result(ok)
-            if not ok and self._last_reset is result and self.connected_event.is_set():
+            if not ok and self._last_reset is result and self._connected:
                 self._abort("Android input reset failed")
 
         if not self._request(RESET_INPUT, completed):
@@ -293,39 +298,42 @@ class Server:
 
     def _abort(self, reason: str):
         self.disconnect_reason = reason
-        self.connected_event.clear()
+        self._connected = False
         self._clear_queue()
         if self.writer is not None:
             self.writer.transport.abort()
 
-    def _replace_sample(self, previous: PendingControl, item: PendingControl):
-        self.merged += 1
-        self.queued_bytes += item.size - previous.size
-        item.queued_at = previous.queued_at
-
     def _compact(self):
         compacted: deque[PendingControl] = deque()
         for item in self.queue:
-            if item.sample_key is not None and compacted and compacted[-1].sample_key == item.sample_key:
-                self._replace_sample(compacted[-1], item)
-                compacted[-1] = item
+            if (
+                isinstance(item.value, InjectTouchEventMsg)
+                and compacted
+                and compacted[-1].replace_sample(item.value)
+            ):
+                # Both samples were charged on enqueue. Drop one full packet
+                # from the byte count even though their sizes are identical.
+                self.queued_bytes -= item.size
+                self.merged += 1
             else:
                 compacted.append(item)
         self.queue = compacted
 
-    def _enqueue(self, item: PendingControl) -> bool:
-        if (
-            item.sample_key is not None
-            and self.queue and self.queue[-1].sample_key == item.sample_key
-            and (
+    def _enqueue_sample(self, msg: InjectTouchEventMsg, now: float):
+        # Compare stream identity only when the queue is under pressure.
+        # Reuse the tail slot so superseded moves never need to be encoded.
+        if self.queue:
+            overloaded = (
                 len(self.queue) >= SOFT_QUEUE_ITEMS
-                or item.queued_at - self.queue[0].queued_at >= SAMPLE_AGE_LIMIT
+                or now - self.queue[0].queued_at >= SAMPLE_AGE_LIMIT
             )
-        ):
-            self._replace_sample(self.queue[-1], item)
-            self.queue[-1] = item
-            return True
+            if overloaded and self.queue[-1].replace_sample(msg):
+                self.merged += 1
+                return
+        epoch = self._display_epoch
+        self._enqueue(PendingControl(msg, msg.WIRE.size + len(epoch), now, epoch))
 
+    def _enqueue(self, item: PendingControl) -> bool:
         if len(self.queue) >= MAX_QUEUE_ITEMS or self.queued_bytes + item.size > MAX_QUEUE_BYTES:
             self._compact()
             if len(self.queue) >= MAX_QUEUE_ITEMS or self.queued_bytes + item.size > MAX_QUEUE_BYTES:
@@ -334,8 +342,10 @@ class Server:
 
         self.queue.append(item)
         self.queued_bytes += item.size
-        self.peak_items = max(self.peak_items, len(self.queue))
-        self.pending.set()
+        if len(self.queue) > self.peak_items:
+            self.peak_items = len(self.queue)
+        if len(self.queue) == 1:
+            self.pending.set()
         return True
 
     def schedule_after_barrier(self, callback: Callable[[], None]) -> bool:
@@ -355,32 +365,30 @@ class Server:
         if not self.input_available():
             return
         msg = event.data
-        epoch = self._display_epoch if isinstance(
-            msg, (InjectTouchEventMsg, InjectScrollEventMsg, TouchDownGroup, TouchMoveFrame)
-        ) else b""
-        if isinstance(msg, InjectTouchEventMsg) and not self._admit_touch(msg):
-            return
-        if isinstance(msg, TouchDownGroup):
+        epoch = self._display_epoch
+        now = asyncio.get_running_loop().time()
+        if isinstance(msg, InjectTouchEventMsg):
+            if not self._admit_touch(msg):
+                return
+            if event.replaceable and msg.action in (Motion.MOVE, Motion.HOVER_MOVE):
+                self._enqueue_sample(msg, now)
+                return
+            data = msg.pack() + epoch
+        elif isinstance(msg, TouchDownGroup):
             ids = {touch.pointer_id for touch in msg.touches}
             if ids & self._touch_ids or len(self._touch_ids) + len(ids) > MAX_CONTACTS:
                 return
             self._touch_ids.update(ids)
-            value = msg
-            size = msg.wire_size + 2 * len(epoch)
+            data = msg.pack(epoch)
         elif isinstance(msg, TouchMoveFrame):
             if any(touch.pointer_id not in self._touch_ids for touch in msg.touches):
                 return
-            value = msg
-            size = 2 + 18 * len(msg.touches) + len(epoch)
+            data = msg.pack(epoch)
+        elif isinstance(msg, InjectScrollEventMsg):
+            data = msg.pack() + epoch
         else:
-            value = msg.pack() if msg.wire_size is None else msg
-            size = (len(value) if isinstance(value, bytes) else msg.wire_size) + len(epoch)
-        sample_key = (
-            msg.sample_key()
-            if event.replaceable and isinstance(msg, InjectTouchEventMsg)
-            else None
-        )
-        self._enqueue(PendingControl(value, size, asyncio.get_running_loop().time(), sample_key, epoch))
+            data = msg.pack()
+        self._enqueue(PendingControl(data, len(data), now))
 
     def _admit_touch(self, msg: InjectTouchEventMsg) -> bool:
         id = msg.pointer_id

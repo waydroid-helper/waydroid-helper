@@ -3,7 +3,6 @@
 按键映射管理器
 负责管理和处理所有的按键映射订阅和触发
 """
-import itertools
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Protocol, runtime_checkable
 
@@ -62,7 +61,7 @@ class KeyMappingManager:
         # 防止重复初始化
         self._key_subscriptions: dict[KeyCombination, list[KeySubscription]] = {}
         self._pressed_keys: set[Key] = set()
-        self._triggered_mappings: dict[KeyCombination, set[Key]] = {}
+        self._triggered_mappings: dict[KeyCombination, frozenset[Key]] = {}
 
         # 为了检查依赖状态，需要一个对widget状态的引用，暂时留空
         self._widget_states: dict[int, dict[str, Any]] = {}
@@ -207,19 +206,11 @@ class KeyMappingManager:
         if triggered_new:
             return True
 
-        # 检查是否有非重入的订阅正在处理这个按键
-        # 只有当所有相关的订阅都是可重入的时，才允许事件传递给下一个handler
-        for key_combination, triggered_keys in self._triggered_mappings.items():
-            if event.key in triggered_keys:
-                # 检查这个key_combination是否有非重入的订阅
-                if key_combination in self._key_subscriptions:
-                    has_non_reentrant = any(
-                        not sub.reentrant
-                        for sub in self._key_subscriptions[key_combination]
-                    )
-                    if has_non_reentrant:
-                        return True  # 有非重入的订阅在处理，消费事件
-
+        # Auto-repeat of a held non-reentrant binding is still consumed.
+        for combo, keys in self._triggered_mappings.items():
+            if event.key in keys:
+                if any(not sub.reentrant for sub in self._key_subscriptions.get(combo, ())):
+                    return True
         return False
 
     def handle_key_release(self, event: InputEvent) -> bool:
@@ -255,64 +246,32 @@ class KeyMappingManager:
     def _check_and_trigger_mappings(self, event: InputEvent) -> bool:
         """检查并触发匹配的映射"""
         triggered_any = False
-        pressed_keys_list = list(self._pressed_keys)
-
-        # 从最长的组合开始检查，以支持 "Ctrl+Shift+A" 优先于 "Ctrl+A"
-        for size in range(len(pressed_keys_list), 0, -1):
-            for combo_tuple in itertools.combinations(pressed_keys_list, size):
-                key_combination = KeyCombination(list(combo_tuple))
-
-                if key_combination in self._key_subscriptions:
-                    # 检查此组合是否是其他已触发组合的子集，如果是，则不触发
-                    # is_subset_of_triggered = False
-                    # for triggered_combo in self._triggered_mappings.keys():
-                    #     if key_combination.is_subset_of(triggered_combo):
-                    #         is_subset_of_triggered = True
-                    #         break
-                    # if is_subset_of_triggered:
-                    #     continue
-
-                    # 检查是否已经触发过，以及是否有可重入的订阅
-                    already_triggered = key_combination in self._triggered_mappings
-                    has_reentrant_subscription = any(
-                        sub.reentrant for sub in self._key_subscriptions[key_combination]
-                    )
-
-                    # 如果已经触发过且没有可重入订阅，则跳过
-                    if already_triggered and not has_reentrant_subscription:
+        # Look up only registered chords. Enumerating every subset of held
+        # keys used to construct 2**n - 1 temporary KeyCombination objects
+        # on each repeat. Snapshot matches before invoking callbacks since
+        # they may change subscriptions or dispatch nested macro events.
+        matches = [
+            combo for combo in self._key_subscriptions
+            if combo.get_frozen_keys() <= self._pressed_keys
+        ]
+        matches.sort(key=len, reverse=True)
+        for combo in matches:
+            active = combo in self._triggered_mappings
+            if not active:
+                # Reserve the chord during callbacks so a nested key press
+                # cannot start the same non-reentrant gesture a second time.
+                self._triggered_mappings[combo] = combo.get_frozen_keys()
+            handled = False
+            try:
+                for sub in self._key_subscriptions.get(combo, ()):
+                    if active and not sub.reentrant:
                         continue
-
-                    # 如果是第一次触发，预记录到 _triggered_mappings 中
-                    if not already_triggered:
-                        self._triggered_mappings[key_combination] = set(combo_tuple)
-
-                    combo_triggered_this_time = False
-                    try:
-                        for subscription in self._key_subscriptions[key_combination]:
-                            if not self._check_subscription_conditions(subscription):
-                                continue
-
-                            # 如果已经触发过，只处理可重入的订阅
-                            if already_triggered and not subscription.reentrant:
-                                continue
-
-                            if subscription.trigger_callback(key_combination, event):
-                                combo_triggered_this_time = True
-
-                        if combo_triggered_this_time:
-                            triggered_any = True
-                        elif not already_triggered:
-                            # 如果是第一次触发但没有成功，则从 _triggered_mappings 中移除预记录
-                            del self._triggered_mappings[key_combination]
-                    except Exception:
-                        # 如果回调函数执行过程中出现异常，确保清理预记录的映射
-                        if (
-                            not already_triggered
-                            and key_combination in self._triggered_mappings
-                        ):
-                            del self._triggered_mappings[key_combination]
-                        raise
-
+                    if self._check_subscription_conditions(sub) and sub.trigger_callback(combo, event):
+                        handled = True
+            finally:
+                if not active and not handled:
+                    self._triggered_mappings.pop(combo, None)
+            triggered_any |= handled
         return triggered_any
 
     def _check_mapping_release(
@@ -360,7 +319,7 @@ class KeyMappingManager:
         matches = [
             combo
             for combo in self._key_subscriptions
-            if event.key in combo and pressed.issuperset(combo.keys)
+            if event.key in combo and combo.get_frozen_keys() <= pressed
         ]
         # A modifier plus a notch takes precedence over the bare wheel. Keep
         # both contacts of a zoom together in a single press/release pulse.

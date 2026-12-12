@@ -63,21 +63,17 @@ class WindowInputRouter:
         self._held_keys: set[int] = set()
         self._blocked_keys: set[int] = set()
         self._routed_buttons: dict[int, int] = {}
+        self._buttons = 0
 
     def suspend_input(self):
         self._blocked_keys.update(self._held_keys)
         self._routed_buttons.clear()
+        self._buttons = 0
 
     def forget_input(self):
         self._held_keys.clear()
         self._blocked_keys.clear()
-        self._routed_buttons.clear()
-
-    def _button_mask(self):
-        mask = 0
-        for button in self._routed_buttons.values():
-            mask |= button
-        return mask
+        self.suspend_input()
 
     def install(self) -> None:
         physical_keys = Gtk.EventControllerKey.new()
@@ -165,14 +161,18 @@ class WindowInputRouter:
 
         button = input_event.button
         if input_event.event_type == InputEventType.MOUSE_PRESS:
-            if input_event.buttons & ~(self._button_mask() | input_event.action_button):
+            if input_event.buttons & ~(self._buttons | input_event.action_button):
                 return True
+            # Track raw button IDs even if the button has no Android mask.
+            # Each supported button occupies a distinct bit, so motion
+            # events can reuse the current mask without scanning the mapping.
             self._routed_buttons[button] = input_event.action_button
+            self._buttons |= input_event.action_button
         elif button in self._routed_buttons:
-            del self._routed_buttons[button]
+            self._buttons &= ~self._routed_buttons.pop(button)
         else:
             return True
-        input_event.buttons = self._button_mask()
+        input_event.buttons = self._buttons
         return bool(self._dependencies.event_handler_chain.process_event(input_event))
 
     def on_window_mouse_pressed(self, controller, n_press, x, y):
@@ -208,10 +208,9 @@ class WindowInputRouter:
                 x,
                 y,
             )
-            buttons = self._button_mask()
-            if input_event is None or input_event.buttons & ~buttons:
+            if input_event is None or input_event.buttons & ~self._buttons:
                 return False
-            input_event.buttons = buttons
+            input_event.buttons = self._buttons
 
             self._dependencies.event_bus.emit(
                 Event(EventType.MOUSE_MOTION, self._dependencies.host, input_event)

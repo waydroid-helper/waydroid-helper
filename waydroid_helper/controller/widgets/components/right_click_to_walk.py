@@ -3,11 +3,6 @@ import math
 import time
 from enum import Enum
 from gettext import pgettext
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from cairo import Context, Surface
-    from gi.repository import Gtk
 
 from gi.repository import GLib
 
@@ -76,17 +71,13 @@ class RightClickToWalk(BaseWidget):
             min_height=25,
             runtime_context=runtime_context,
         )
-        # Fix the default keys issue
         if default_keys is None:
             mouse_right_key = self.key_registry.get_by_name("Mouse_Right")
-            if mouse_right_key is not None:
-                default_keys = set([KeyCombination([mouse_right_key])])
-            else:
-                default_keys = set()
-        
+            default_keys = {KeyCombination([mouse_right_key])} if mouse_right_key else set()
+
         self.set_default_keys(default_keys)
  
-        self.event_bus.subscribe(EventType.MOUSE_MOTION, lambda event: (self.on_key_triggered(None, event.data), None)[1])
+        self.event_bus.subscribe(EventType.MOUSE_MOTION, self._on_mouse_motion, subscriber=self)
 
         # 摇杆状态管理
         self._joystick_state: JoystickState = JoystickState.INACTIVE
@@ -103,13 +94,11 @@ class RightClickToWalk(BaseWidget):
 
         # 点按/长按检测
         self._key_press_start_time: float = 0.0
-        self._is_long_press: bool = False
         self._long_press_threshold: float = 0.3  # 300ms 区分点按和长按
         self._key_is_currently_pressed: bool = False  # 跟踪右键是否仍然按下
 
         # 边界保持系统
         self._hold_timer: int | None = None
-        self._hold_duration: float = 0.0  # 保持时间（秒）
         self._max_hold_duration: float = 5.0  # 最大保持时间
 
         # 距离检测
@@ -128,24 +117,8 @@ class RightClickToWalk(BaseWidget):
     def draw_mapping_mode_content(self, cr, width, height):
         art.mouse(cr, width / 2, height / 2, min(width, height) * .27, True)
 
-    def _calculate_hold_duration(self, mouse_distance: float, window_center: tuple[float, float], window_size: tuple[int, int]) -> float:
-        """根据鼠标距离窗口中心的距离计算保持时间"""
-        # 计算窗口对角线长度作为最大距离
-        max_distance = math.sqrt(window_size[0]**2 + window_size[1]**2) / 2
-        
-        # 距离比例（0-1）
-        distance_ratio = min(mouse_distance / max_distance, 1.0)
-        
-        # 保持时间与距离成正比，最多5秒
-        hold_duration = distance_ratio * self._max_hold_duration
-        
-        return max(0.5, hold_duration)  # 最少0.5秒
-
     def _start_smooth_move_to_boundary(self):
         """开始平滑移动到边界"""
-        if self._move_timer:
-            GLib.source_remove(self._move_timer)
-        
         self._joystick_state = JoystickState.MOVING
         self._move_steps_count = 0
         self._move_started = time.monotonic()
@@ -178,10 +151,8 @@ class RightClickToWalk(BaseWidget):
         self._joystick_state = JoystickState.HOLDING
         
         # 如果是点按模式且用户已经松开右键，立即开始保持计时
-        if not self._is_long_press and not self._key_is_currently_pressed:
+        if not self._key_is_currently_pressed:
             self._start_hold_timer()
-        else:
-            pass
 
     def _start_hold_timer(self):
         """开始保持计时器"""
@@ -190,79 +161,39 @@ class RightClickToWalk(BaseWidget):
             GLib.source_remove(self._hold_timer)
             self._hold_timer = None
         
-        # 计算保持时间
-        self._hold_duration = self._calculate_hold_duration(
-            self._mouse_distance_from_center, 
-            self._get_window_center(),
-            self._get_window_size()
-        )
-        
-        # 启动计时器
-        self._hold_timer = GLib.timeout_add(
-            int(self._hold_duration * 1000), 
-            self._on_hold_timeout
-        )
+        width, height = self.screen_geometry.get_host_resolution()
+        distance = self._mouse_distance_from_center
+        fraction = min(1.0, 2 * distance / math.hypot(width, height))
+        duration = max(0.5, self._max_hold_duration * fraction)
+        self._hold_timer = GLib.timeout_add(int(duration * 1000), self._on_hold_timeout)
 
     def _on_hold_timeout(self) -> bool:
         """保持时间到达后的回调"""
         self._hold_timer = None
-        self._finish_joystick_action()
-        return False  # Stop timer
-
-    def _instant_move_to_boundary(self, new_trigger_time: float):
-        """瞬间移动到边界（保持状态下的新触发）"""
-        self._current_position = self._target_position
-        self._emit_touch_event(AMotionEventAction.MOVE)
-        
-        # 更新触发时间和距离信息
-        self._key_press_start_time = new_trigger_time
-        self._is_long_press = False  # 重置长按状态，等待新的判断
-        
-        # 清除之前的保持计时器（如果有）
-        if self._hold_timer:
-            GLib.source_remove(self._hold_timer)
-            self._hold_timer = None
-        
+        self.stop_gesture()
+        return GLib.SOURCE_REMOVE
 
     def stop_gesture(self):
-        if self._joystick_state != JoystickState.INACTIVE:
-            self._finish_joystick_action()
-
-    def _finish_joystick_action(self):
-        """完成摇杆动作，发送UP事件并重置"""
+        if self._joystick_state == JoystickState.INACTIVE:
+            return
         self._emit_touch_event(AMotionEventAction.UP)
-        self._reset_joystick()
-
-    def _reset_joystick(self):
-        """重置摇杆状态"""
         self._joystick_state = JoystickState.INACTIVE
-        self._current_position = (self.center_x, self.center_y)
-        
-        # 清理定时器
         if self._move_timer:
             GLib.source_remove(self._move_timer)
             self._move_timer = None
         if self._hold_timer:
             GLib.source_remove(self._hold_timer)
             self._hold_timer = None
-        
-        # 释放指针ID
         self.pointer_id_manager.release(self)
-        
 
-    def _get_window_center(self) -> tuple[float, float]:
-        """获取窗口中心坐标"""
-        w, h = self.screen_geometry.get_host_resolution()
-        return (w / 2, h / 2)
-
-    def _get_window_size(self) -> tuple[int, int]:
-        """获取窗口大小"""
-        return self.screen_geometry.get_host_resolution()
+    def on_delete(self):
+        self.stop_gesture()
+        super().on_delete()
 
     def _emit_touch_event(
-        self, action: AMotionEventAction, position: tuple[float, float] | None = None
+        self, action: AMotionEventAction, *, replaceable: bool = False
     ):
-        pos = position if position is not None else self._current_position
+        pos = self._current_position
         w, h = self.screen_geometry.get_host_resolution()
         device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
         pressure = 1.0 if action != AMotionEventAction.UP else 0.0
@@ -280,143 +211,63 @@ class RightClickToWalk(BaseWidget):
             action_button=AMotionEventButtons.PRIMARY,
             buttons=buttons,
         )
-        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
+        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg, replaceable=replaceable))
 
-    def _get_target_position(
-        self,
-        cx: float,
-        cy: float,
-        r: float,
-        x0: float,
-        y0: float,
-        x1: float,
-        y1: float,
-    ) -> tuple[float, float]:
-        """计算目标位置（圆边界上的交点）"""
-        dx = x1 - x0
-        dy = y1 - y0
-        length = math.hypot(dx, dy)
-        if length == 0:
-            return (cx, cy)  # 如果没有方向，返回中心点
+    def _update_target(self, position: tuple[int, int]) -> None:
+        width, height = self.screen_geometry.get_host_resolution()
+        dx, dy = position[0] - width / 2, position[1] - height / 2
+        distance = math.hypot(dx, dy)
+        self._mouse_distance_from_center = distance
+        scale = self.width / (2 * distance) if distance else 0
+        self._target_position = (self.center_x + dx * scale, self.center_y + dy * scale)
 
-        # 单位方向向量
-        dx /= length
-        dy /= length
-
-        # 从圆心出发沿着方向 (dx, dy)，走 r 的距离
-        px = cx + dx * r
-        py = cy + dy * r
-
-        return (px, py)
+    def _on_mouse_motion(self, event: Event[InputEvent]) -> None:
+        if self._joystick_state == JoystickState.INACTIVE or event.data.position is None:
+            return
+        self._update_target(event.data.position)
+        # During the initial stroke the timer interpolates toward this target.
+        # Once at the rim we can steer directly without restarting the hold.
+        if self._joystick_state == JoystickState.HOLDING:
+            self._current_position = self._target_position
+            self._emit_touch_event(AMotionEventAction.MOVE, replaceable=True)
 
     def on_key_triggered(
         self,
         key_combination: KeyCombination | None = None,
-        event: "InputEvent | None" = None,
-    ):
-        if not event or event.position is None:
+        event: InputEvent | None = None,
+    ) -> bool:
+        if event is None or event.event_type != InputEventType.MOUSE_PRESS or event.position is None:
+            return False
+        if self._joystick_state == JoystickState.INACTIVE and self.pointer_id_manager.allocate(self) is None:
             return False
 
-        current_time = time.monotonic()
-        
-        # 获取鼠标位置和窗口信息
-        mouse_x, mouse_y = event.position
-        window_center_x, window_center_y = self._get_window_center()
-        
-        # 计算鼠标距离窗口中心的距离
-        self._mouse_distance_from_center = math.hypot(
-            mouse_x - window_center_x, 
-            mouse_y - window_center_y
-        )
-        
-        # 计算目标位置
-        widget_radius = self.width / 2
-        self._target_position = self._get_target_position(
-            self.center_x,
-            self.center_y,
-            widget_radius,
-            window_center_x,
-            window_center_y,
-            mouse_x,
-            mouse_y,
-        )
-
-        # 判断是点击事件还是移动事件
-        is_click_event = event.event_type == InputEventType.MOUSE_PRESS
-        is_motion_event = event.event_type == InputEventType.MOUSE_MOTION
-        
+        self._key_press_start_time = time.monotonic()
+        self._key_is_currently_pressed = True
+        self._update_target(event.position)
         if self._joystick_state == JoystickState.INACTIVE:
-            # 首次激活 - 只有点击事件才能激活
-            if is_click_event:
-                pointer_id = self.pointer_id_manager.allocate(self)
-                if pointer_id is None:
-                    return False
-                self._key_press_start_time = current_time
-                self._is_long_press = False
-                self._key_is_currently_pressed = True
-                self._joystick_state = JoystickState.MOVING
-                
-                self._current_position = (self.center_x, self.center_y)
-                self._emit_touch_event(AMotionEventAction.DOWN, position=self._current_position)
-                
-                # 开始平滑移动到边界
-                self._start_smooth_move_to_boundary()
-                
-            else:
-                # 移动事件在未激活状态下不处理
-                return False
-            
-        elif self._joystick_state == JoystickState.MOVING:
-            if is_click_event:
-                # 移动中收到新点击，重置触发时间和长按状态
-                self._key_press_start_time = current_time
-                self._is_long_press = False
-                self._key_is_currently_pressed = True
-            elif is_motion_event:
-                # 移动事件只更新目标位置，不重置计时
-                pass
-            
+            self._current_position = (self.center_x, self.center_y)
+            self._emit_touch_event(AMotionEventAction.DOWN)
+            self._start_smooth_move_to_boundary()
         elif self._joystick_state == JoystickState.HOLDING:
-            if is_click_event:
-                # 保持状态下收到新点击，瞬移并重置状态
-                self._instant_move_to_boundary(current_time)
-                self._key_is_currently_pressed = True
-            elif is_motion_event:
-                # 保持状态下的移动事件，瞬移但不重置计时状态
-                self._current_position = self._target_position
-                self._emit_touch_event(AMotionEventAction.MOVE)
-
+            if self._hold_timer:
+                GLib.source_remove(self._hold_timer)
+                self._hold_timer = None
+            self._current_position = self._target_position
+            self._emit_touch_event(AMotionEventAction.MOVE)
         return True
 
     def on_key_released(
         self,
         key_combination: KeyCombination | None = None,
-        event: "InputEvent | None" = None,
-    ):
-        """当映射的键释放时"""
+        event: InputEvent | None = None,
+    ) -> bool:
         if self._joystick_state == JoystickState.INACTIVE:
             return True
-
-        current_time = time.monotonic()
-        press_duration = current_time - self._key_press_start_time
         self._key_is_currently_pressed = False
-        
-        # 判断是点按还是长按
-        if press_duration >= self._long_press_threshold:
-            self._is_long_press = True
-
-        if self._is_long_press:
-            # 长按模式：立即结束
-            self._finish_joystick_action()
-        else:
-            # 点按模式：松开右键后开始保持计时
-            if self._joystick_state == JoystickState.MOVING:
-                # 还在移动中，设置标记，等移动完成后开始计时
-                pass
-            elif self._joystick_state == JoystickState.HOLDING:
-                # 已经在边界，立即开始保持计时
-                self._start_hold_timer()
-
+        if time.monotonic() - self._key_press_start_time >= self._long_press_threshold:
+            self.stop_gesture()
+        elif self._joystick_state == JoystickState.HOLDING:
+            self._start_hold_timer()
         return True
 
     @property
