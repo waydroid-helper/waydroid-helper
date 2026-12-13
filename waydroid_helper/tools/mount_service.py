@@ -214,6 +214,7 @@ class MountManager:
         self.runner = runner
         self.authorizer = authorizer or self._default_authorize
         self.passwd_lookup = passwd_lookup
+        self.on_mounts_changed: Callable[[int], None] | None = None
         if mnt_id_lookup is not None:
             self._mnt_id_lookup: Callable[[int], int] | None = mnt_id_lookup
         elif mountinfo_path == MOUNTINFO_PATH:
@@ -306,6 +307,10 @@ class MountManager:
             except OSError:
                 pass
             raise
+        # SetMounts can persist a partial update before reporting an unmount
+        # error. Notify observers of every committed configuration change.
+        if self.on_mounts_changed is not None:
+            self.on_mounts_changed(caller_uid)
 
     def _canonicalize_absolute(self, raw_path: str, label: str) -> str:
         path = str(raw_path)
@@ -813,6 +818,7 @@ class MountService(dbus.service.Object):
     def __init__(self, manager: MountManager | None = None):
         self.bus = dbus.SystemBus()
         self.manager = manager or MountManager()
+        self.manager.on_mounts_changed = self.MountsChanged
         self._user_query: subprocess.Popen[bytes] | None = None
         self._idle_source = 0
         bus_name = dbus.service.BusName("id.waydro.Mount", bus=self.bus)
@@ -845,9 +851,7 @@ class MountService(dbus.service.Object):
     )
     def AddMount(self, source, target, sender=None):
         caller_uid = self._caller_uid(sender)
-        result = self.manager.add_mount(caller_uid, sender, str(source), str(target))
-        self.MountsChanged(dbus.UInt32(caller_uid))
-        return result
+        return self.manager.add_mount(caller_uid, sender, str(source), str(target))
 
     @dbus.service.method(
         "id.waydro.Mount",
@@ -857,9 +861,7 @@ class MountService(dbus.service.Object):
     )
     def RemoveMount(self, source, target, sender=None):
         caller_uid = self._caller_uid(sender)
-        result = self.manager.remove_mount(caller_uid, sender, str(source), str(target))
-        self.MountsChanged(dbus.UInt32(caller_uid))
-        return result
+        return self.manager.remove_mount(caller_uid, sender, str(source), str(target))
 
     @dbus.service.method(
         "id.waydro.Mount",
@@ -870,9 +872,7 @@ class MountService(dbus.service.Object):
     def SetMounts(self, mounts, sender=None):
         caller_uid = self._caller_uid(sender)
         pairs = [(str(source), str(target)) for source, target in mounts]
-        result = self.manager.set_mounts(caller_uid, sender, pairs)
-        self.MountsChanged(dbus.UInt32(caller_uid))
-        return result
+        return self.manager.set_mounts(caller_uid, sender, pairs)
 
     @dbus.service.method(
         "id.waydro.Mount",
