@@ -375,8 +375,24 @@ class ModelController(GObject.Object):
     async def clear_package_data(self, packages: list[str]) -> None:
         await self.waydroid_sdk.clear_package_data(packages)
 
-    async def get_gpu_info(self) -> list[tuple[str, str]]:
+    async def get_gpu_info(self) -> list[tuple[str, str, str]]:
         return await self.waydroid_sdk.get_gpu_info()
+
+    async def get_graphics_info(self, units: tuple[str, ...] = ()) -> dict[str, str]:
+        """Read a snapshot only when the user opens graphics details."""
+        info = {"vendor": await self.config_manager.get_vendor_build()}
+        if self.session_model.get_property("state") == SessionState.RUNNING:
+            for key in ("ro.hardware.egl", "ro.hardware.vulkan", "gralloc.gbm.device"):
+                try:
+                    info[key] = await self.property_manager.get_property(key)
+                except (OSError, RuntimeError, SubprocessError, TimeoutError) as error:
+                    logger.warning("Could not read %s: %s", key, error)
+        if units:
+            try:
+                info.update(await self.waydroid_sdk.user_unit_states(units))
+            except (OSError, SubprocessError, TimeoutError) as error:
+                logger.warning("Could not read GPU user units: %s", error)
+        return info
 
     async def save_persist_property(self, property_name: str) -> bool:
         """Save a single persist property"""

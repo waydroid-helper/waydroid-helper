@@ -288,7 +288,7 @@
             <child>
               <object class="GpuComboRow" id="gpu_combo_row">
                 <property name="name">gpu</property>
-                <property name="title">gpu</property>
+                <property name="title" translatable="true">Android rendering GPU</property>
                 <property name="sensitive">False</property>
                 <property name="subtitle" translatable="true">Choose which GPU should be used by Waydroid</property>
               </object>

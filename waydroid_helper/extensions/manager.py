@@ -37,6 +37,7 @@ from waydroid_helper.extensions.models import (
     OperationKind,
     OperationPlan,
     Release,
+    SystemdUserHooks,
     Variant,
 )
 from waydroid_helper.extensions.repository import ExtensionRepository
@@ -50,10 +51,11 @@ from waydroid_helper.extensions.resolver import (
     recommend_release,
     recommend_variant,
 )
+from waydroid_helper.extensions.systemd_user import SystemdUserTransaction
 from waydroid_helper.models import SessionState as WaydroidState
 from waydroid_helper.util.arch import host as detect_host_arch
 from waydroid_helper.util.host import (
-    FLATPAK, check_host_components, host_data_dir, host_environment, system_command,
+    FLATPAK, check_host_components, host_command, host_data_dir, host_environment, system_command,
 )
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.state_waiter import wait_for_state
@@ -492,13 +494,35 @@ class ExtensionManager(GObject.Object):
                 steps.append(step)
         checkpoints[len(steps)] = "commit"
         was_running = self.waydroid is not None and self.waydroid.state == WaydroidState.RUNNING
+        previous = list(removed)
+        if new and (replaced := self.installed.get(new.extension_id)) is not None:
+            previous.append(replaced)
+        incoming = new.hooks.systemd_user if new else SystemdUserHooks()
+        if new and (missing := set(incoming.paths) - set(new.installed_files)):
+            raise ValueError(
+                _("Package is missing the following systemd user units. {0}").format(", ".join(sorted(missing)))
+            )
+        if incoming.paths:
+            replaced_ids = {package.extension_id for package in previous}
+            other_units = {
+                path for extension_id, package in self.installed.items()
+                if extension_id not in replaced_ids
+                for path in package.hooks.systemd_user.paths
+            }
+            if duplicate := set(incoming.paths) & other_units:
+                raise ValueError(
+                    _("Another installed extension owns the following systemd user units. {0}").format(
+                        ", ".join(sorted(duplicate))
+                    )
+                )
+        outgoing = tuple(path for package in previous for path in package.hooks.systemd_user.paths)
 
         try:
             with self.repository.installed_transaction(new, removed) as commit_records:
                 if steps:
                     await self._run_transaction(
                         extension_id, release_id, steps, checkpoints, was_running,
-                        host_progress_range, commit_records,
+                        host_progress_range, commit_records, incoming, outgoing,
                     )
                 else:
                     commit_records()
@@ -510,6 +534,8 @@ class ExtensionManager(GObject.Object):
             if exec_plan.props_changed and self.waydroid is not None:
                 try:
                     await self.waydroid.retry_load_privileged_properties()
+                    if any(step.get("config") for step in steps):
+                        await self.waydroid.retry_load_waydroid_properties()
                 except Exception as exc:
                     logger.warning(f"Could not refresh Waydroid properties: {exc}")
 
@@ -517,6 +543,7 @@ class ExtensionManager(GObject.Object):
         self, extension_id: str, release_id: str, steps: list[dict[str, Any]],
         checkpoints: dict[int, str], was_running: bool,
         progress_range: tuple[float, float], commit_records: Callable[[], None],
+        incoming: SystemdUserHooks, outgoing: tuple[str, ...],
     ) -> None:
         current_phase = ""
         completed = False
@@ -524,20 +551,43 @@ class ExtensionManager(GObject.Object):
         last_error = ""
         expected_phases = iter(checkpoints.values())
 
+        async def run_host(argv: list[str]) -> list[str]:
+            output: list[str] = []
+
+            def capture(line: str) -> None:
+                output.append(line)
+                self._emit_log(extension_id, line)
+
+            self._emit_log(extension_id, f"$ {' '.join(argv)}")
+            rc = await self._run_command(host_command(*argv), None, capture)
+            if rc != 0:
+                raise RuntimeError(
+                    "\n".join(output) or _("{0} failed with exit code {1}").format(argv[0], rc)
+                )
+            return output
+
+        systemd = SystemdUserTransaction(incoming, outgoing, run_host)
+
         async def on_phase(phase: str) -> bool:
             nonlocal current_phase, completed, phase_error
             try:
                 if phase == "rollback":
                     await self._set_session(False)
+                    await systemd.deactivate_incoming()
                     return True
                 if phase != next(expected_phases, None):
                     raise RuntimeError(_("Unexpected transaction phase"))
                 current_phase = phase
                 if phase == "applying":
                     await self._set_session(False)
-                elif phase in ("pre_hooks", "post_hooks"):
+                    await systemd.deactivate_previous()
+                elif phase == "pre_hooks":
+                    await self._prepare_runtime()
+                elif phase == "post_hooks":
+                    await systemd.activate()
                     await self._prepare_runtime()
                 elif phase == "commit":
+                    await systemd.activate()
                     await self._set_session(was_running)
                     commit_records()
                     completed = True
@@ -579,6 +629,7 @@ class ExtensionManager(GObject.Object):
                     raise RuntimeError(last_error or _("Privileged transaction failed with exit code {0}").format(rc))
             except BaseException:
                 if current_phase:
+                    await systemd.restore()
                     await self._set_session(was_running)
                 raise
 
@@ -718,7 +769,8 @@ class ExtensionManager(GObject.Object):
                     variant=release.variant,
                     package_name=release.package_name,
                     installed_files=installed_files,
-                    props=sorted(release.hooks.props.keys()),
+                    props=sorted(release.hooks.props),
+                    gpu_driver=plan.extension.gpu_driver,
                     provides=list(plan.extension.provides),
                     conflicts=list(plan.extension.conflicts),
                     hooks=release.hooks,
@@ -754,14 +806,15 @@ class ExtensionManager(GObject.Object):
                     work_dir.cleanup()
 
     async def uninstall_extension(
-        self, extension_id: str, *, restore_seccomp: tuple[str, ...] = ()
+        self, extension_id: str, *, restore_seccomp: tuple[str, ...] = (), config_changes: dict[str, str] | None = None
     ) -> OperationPlan:
         async with self._lock:
             plan = self.plan_uninstall(extension_id)
             assert plan.existing_installed is not None
             inst = plan.existing_installed
             exec_plan = build_uninstall_execution_plan(
-                inst, restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp)
+                inst, restore_seccomp=self._confirmed_seccomp_restore(plan, restore_seccomp),
+                config_changes=config_changes,
             )
             if exec_plan.pre_runtime_steps or exec_plan.host_steps or exec_plan.post_runtime_steps:
                 await check_host_components()

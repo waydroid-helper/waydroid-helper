@@ -2847,3 +2847,67 @@ msgctxt "Controller Widgets"
 msgid ""
 "Time to wait without mouse movement before lifting the virtual camera finger."
 msgstr "鼠标无移动后等待多久自动抬起虚拟视角手指。"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "This extension registers the systemd user units below. They can start automatically and run code on the host as your user."
+msgstr "此扩展会注册以下 systemd 用户单元。这些单元可以自动启动，并用你的用户身份在宿主机上运行代码。"
+
+#: waydroid_helper/extensions/ui/confirmation.py
+msgid "Uninstallation stops and unregisters the systemd user units below."
+msgstr "卸载时会停止并注销以下 systemd 用户单元。"
+
+#: data/ui/PropsPage.ui
+msgid "Android rendering GPU"
+msgstr "Android 渲染显卡"
+
+#: waydroid_helper/props_page.py
+msgid "Graphics details"
+msgstr "图形详情"
+
+#: waydroid_helper/props_page.py
+msgid "GPU unavailable"
+msgstr "显卡不可用"
+
+#: waydroid_helper/props_page.py
+msgid "Select a native GPU to uninstall the graphics extension."
+msgstr "选择原生显卡可卸载当前图形扩展。"
+
+#: waydroid_helper/props_page.py
+msgid "Selecting a GPU with an extension opens the installation dialog."
+msgstr "选择带有扩展的显卡时会打开安装对话框。"
+
+#: waydroid_helper/props_page.py
+msgid "Vendor build: {0}"
+msgstr "Vendor 构建版本：{0}"
+
+#: waydroid_helper/props_page.py
+msgid "Unknown"
+msgstr "未知"
+
+#: waydroid_helper/props_page.py
+msgid "Render node"
+msgstr "渲染节点"
+
+#: waydroid_helper/props_page.py
+msgid "Open Waydroid to see the active Android graphics settings."
+msgstr "启动 Waydroid 后可查看 Android 实际使用的图形设置。"
+
+#: waydroid_helper/props_page.py
+msgid "Waydroid will switch to {0}. Open Android apps will close."
+msgstr "Waydroid 将切换至“{0}”，运行中的 Android 应用会关闭。"
+
+#: waydroid_helper/extensions/systemd_user.py
+msgid "The user unit {0} is already installed outside this extension. Remove it with its original installer first."
+msgstr "用户单元 {0} 已由其他安装程序注册。请先用原安装程序卸载。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Package is missing the following systemd user units. {0}"
+msgstr "扩展包缺少以下 systemd 用户单元：{0}"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Another installed extension owns the following systemd user units. {0}"
+msgstr "以下 systemd 用户单元已由其他扩展注册：{0}"
+
+#: waydroid_helper/extensions/systemd_user.py
+msgid "The systemd user unit {0} already points to {1}."
+msgstr "systemd 用户单元“{0}”已指向“{1}”。"

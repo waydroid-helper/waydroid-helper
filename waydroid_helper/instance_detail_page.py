@@ -72,8 +72,8 @@ class InstanceDetailPage(NavigationPage):
         """延迟创建页面实例，只在需要时创建"""
         if self._pages_created:
             return
-        self._props_page = PropsPage(self.waydroid)
         self._extensions_page = ExtensionsPage(self.waydroid, navigation_view=self._navigation_view)
+        self._props_page = PropsPage(self.waydroid, extensions=self._extensions_page)
         self._scripts_page = ScriptsPage()
         self._pages_created = True
         self._replace_placeholder_with_real_pages()

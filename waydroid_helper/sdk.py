@@ -162,8 +162,8 @@ class WaydroidSDK:
             shell=False, env={"LC_ALL": "C"},
         ).get()
 
-    async def get_gpu_info(self) -> list[tuple[str, str]]:
-        """Return (render node, label) pairs from the unprivileged host helper."""
+    async def get_gpu_info(self) -> list[tuple[str, str, str]]:
+        """Return render nodes, kernel drivers and display labels."""
         command = host_command(
             "/bin/bash", host_app_file(os.environ["WAYDROID_CLI_PATH"]), "get_gpu_info",
             env={"LC_ALL": "C"},
@@ -173,13 +173,25 @@ class WaydroidSDK:
         ).get()
         devices = []
         for line in result["stdout"].splitlines():
-            path, separator, label = line.partition(":")
-            if separator:
-                path, label = path.strip(), label.strip()
-                if path and label:
-                    devices.append((path, label))
+            fields = line.split(":", 2)
+            if len(fields) == 3 and fields[0].startswith("/dev/dri/"):
+                devices.append((fields[0], fields[1], fields[2]))
         return devices
-    
+
+    async def user_unit_states(self, names: tuple[str, ...]) -> dict[str, str]:
+        result = await self._subprocess.submit(
+            shlex.join(host_command(
+                "systemctl", "--user", "show", "-p", "Id,SubState",
+                *names,
+            )), shell=False, timeout=5,
+        ).get()
+        units = {}
+        for block in result["stdout"].strip().split("\n\n"):
+            fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            if "Id" in fields and "SubState" in fields:
+                units[fields["Id"]] = fields["SubState"]
+        return units
+
     async def restart_container(self, wait: bool = False) -> bool:
         """"""
         try:
@@ -479,28 +491,28 @@ class ConfigManager:
             logger.error(f"Failed to save config: {e}")
             return False
     
-    async def get_android_version(self) -> str:
-        """Get Android version from system image"""
-        if not self._config_cache:
-            if not self.load_config():
-                return ""
-        
+    async def _image_property(self, image: str, path: str, key: str) -> str:
+        if not self._config_cache and not self.load_config():
+            return ""
+        directory = self._config_cache.get("waydroid", "images_path", fallback="/var/lib/waydroid/images")
+        reader = host_command("debugfs", "-R", f"cat {path}", os.path.join(directory, image))
+        # Filter before the subprocess manager truncates long build.prop output.
+        pattern = key.replace(".", r"\.")
         try:
-            system_image_path = os.path.join(
-                self._config_cache.get("waydroid", "images_path"), "system.img"
-            )
-            # Filter before buffering stdout: system images may contain more
-            # properties than the subprocess manager's bounded line history.
-            reader = shlex.join(host_command("debugfs", "-R", "cat /system/build.prop", system_image_path))
             result = await self._subprocess.submit(
-                reader + " | sed -n 's/^ro\\.build\\.version\\.release=//p'",
-                shell=True,
+                shlex.join(reader) + f" | sed -n 's/^{pattern}=//p'", shell=True, timeout=10,
             ).get()
             return result["stdout"].strip()
-        except Exception as e:
-            logger.error(f"Failed to get Android version: {e}")
+        except (OSError, SubprocessError, TimeoutError) as error:
+            logger.warning("Could not read %s from %s: %s", key, image, error)
             return ""
-    
+
+    async def get_android_version(self) -> str:
+        return await self._image_property("system.img", "/system/build.prop", "ro.build.version.release")
+
+    async def get_vendor_build(self) -> str:
+        return await self._image_property("vendor.img", "/build.prop", "ro.vendor.build.version.incremental")
+
     # def reset_privileged_properties(self):
     #     """Reset all privileged properties to defaults (in memory only)"""
     #     if not self._config_cache:

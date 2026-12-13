@@ -43,6 +43,7 @@ waydroid_helper/extensions/resolver.py
 waydroid_helper/extensions/downloader.py
 waydroid_helper/extensions/hooks.py
 waydroid_helper/extensions/manager.py
+waydroid_helper/extensions/systemd_user.py
 waydroid_helper/extensions/ui/__init__.py
 waydroid_helper/extensions/ui/styles.py
 waydroid_helper/extensions/ui/extension_row.py
