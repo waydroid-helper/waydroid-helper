@@ -1,3 +1,12 @@
+waydroid-helper (0.3.3-1) unstable; urgency=medium
+
+  * Restore shared folders across Waydroid restarts and track changes over D-Bus.
+  * Reduce input latency for key mappings and gamepads.
+  * Restore offline extension browsing and integrate GPU selection with extensions.
+  * Find debugfs outside PATH when reading Android and vendor image versions.
+
+ -- Rikka <ayasa0520@gmail.com>  Sun, 13 Dec 2026 13:51:03 +0800
+
 waydroid-helper (0.3.2-1) unstable; urgency=medium
 
   * Migrate AppImage packaging to Anylinux and isolate host commands.

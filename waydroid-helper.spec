@@ -1,5 +1,5 @@
 Name:           waydroid-helper
-Version:        0.3.2
+Version:        0.3.3
 Release:        0.%(date +%%Y%%m%%d.%%H)%{?dist}
 Summary:        A GUI application for Waydroid configuration and extension installation
 
@@ -183,6 +183,10 @@ install -Dm644 subprojects/libmanette/COPYING %{buildroot}%{_datadir}/licenses/%
 %{_prefix}/lib/systemd/user/waydroid-monitor.service
 
 %changelog
+* Sun Dec 13 2026 Rikka <ayasa0520@gmail.com> - 0.3.3-1
+- Restore shared folders across sessions and reduce key mapping and gamepad latency.
+- Restore offline extension browsing and improve GPU selection and image version detection.
+
 * Mon Dec 07 2026 Rikka <ayasa0520@gmail.com> - 0.3.2-1
 - Update AppImage packaging, fix aim camera panning, and simplify Waydroid host integration.
 
