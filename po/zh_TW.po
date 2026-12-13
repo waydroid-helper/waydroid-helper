@@ -1101,7 +1101,7 @@ msgid ""
 "Interpret mouse inputs as touch inputs. Enter the package names separated by "
 "\",\". Use the wildcard \"*\" to match all Apps"
 msgstr ""
-"將滑鼠輸入轉換為觸控輸入。以\",\"分隔包名輸入，使用通用符號\"*\"匹配所有應用"
+"將滑鼠輸入轉換為觸控輸入。以“,”分隔包名輸入，使用通用符號“*”匹配所有應用"
 "程式"
 
 #: data/ui/PropsPage.ui:101 data/ui/PropsPage.ui:120
@@ -1113,7 +1113,7 @@ msgid ""
 "Make the Apps appear as if connected to WiFi. Enter the package names "
 "separated by \",\". Use the wildcard \"*\" to match all Apps"
 msgstr ""
-"使應用程式認為已連線至 WiFi。以\",\"分隔包名輸入，使用通用符號\"*\"匹配所有應"
+"使應用程式認為已連線至 WiFi。以“,”分隔包名輸入，使用通用符號“*”匹配所有應"
 "用程式"
 
 #: data/ui/PropsPage.ui:129
@@ -1416,7 +1416,7 @@ msgstr "設定電腦輸入法…"
 
 #: waydroid_helper/controller/app/emulator_window.py:367
 msgid "Tap “Allow” in Android’s USB debugging prompt."
-msgstr "請在 Android 的 USB 偵錯提示中點選「允許」。"
+msgstr "請在 Android 的 USB 偵錯提示中點選“允許”。"
 
 #: waydroid_helper/controller/app/gamepad_preview.py:41
 #, python-format
@@ -1571,7 +1571,7 @@ msgstr "開啟控制項設定填寫巨集指令，再綁定執行巨集的按鍵
 
 #: waydroid_helper/controller/widgets/components/recorded_action.py:54
 msgid "Bind a recording made or imported from the Input recording menu"
-msgstr "使用「操作錄製」選單錄製或匯入操作，然後在此綁定"
+msgstr "使用“操作錄製”選單錄製或匯入操作，然後在此綁定"
 
 #: waydroid_helper/controller/widgets/components/repeated_click.py:56
 msgctxt "Controller Widgets"
