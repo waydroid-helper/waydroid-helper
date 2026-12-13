@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -127,24 +128,26 @@ class ExtensionRepository:
         catalog = await self.load_cached_index() or Catalog.empty()
         return extension_id in await self.load_installed(catalog)
 
-    async def load_installed(self, catalog: Catalog) -> dict[str, InstalledPackage]:
+    def load_local_records(self) -> dict[str, InstalledPackage]:
+        """Read v2 receipts without a catalog, including before the GUI loop starts."""
         installed: dict[str, InstalledPackage] = {}
-
-        # 1. Load v2 local records first (authoritative).
         if self.local_v2_dir.is_dir():
             for entry in sorted(self.local_v2_dir.iterdir()):
                 record_path = entry / "record.json"
                 if not entry.is_dir() or not record_path.is_file():
                     continue
                 try:
-                    async with aiofiles.open(record_path, "r", encoding="utf-8") as fh:
-                        data = json.loads(await fh.read())
+                    data = json.loads(record_path.read_text(encoding="utf-8"))
                     pkg = InstalledPackage.from_dict(data)
                     installed[pkg.extension_id] = pkg
                 except Exception as exc:
                     logger.warning(f"Skipping corrupted v2 installed record {record_path}: {exc}")
 
-        # 2. Load legacy v1 records if not already migrated to v2.
+        return installed
+
+    async def load_installed(self, catalog: Catalog) -> dict[str, InstalledPackage]:
+        installed = await asyncio.to_thread(self.load_local_records)
+        # Load legacy v1 records if not already migrated to v2.
         if self.legacy_local_dir.is_dir():
             for entry in sorted(self.legacy_local_dir.iterdir()):
                 desc_path = entry / "desc"

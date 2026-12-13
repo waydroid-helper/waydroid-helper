@@ -15,6 +15,7 @@ from waydroid_helper.controller.app.emulator_display import (
     apply_android_mode,
     clear_conflicting_native_size,
     load_display_mode,
+    prepare_embedded_display,
     read_native_size,
     startup_display_mode,
     store_display_mode,
@@ -69,6 +70,8 @@ class EmulatorWindow(MappingWindow):
         if icon_path not in (theme.get_resource_path() or ()):
             theme.add_resource_path(icon_path)
         self.set_title(_("Waydroid Emulator"))
+        self.extension_repository = ExtensionRepository()
+        prepare_embedded_display(self.get_display(), self.extension_repository)
         self.viewport = EmulatorViewport(compositor_type()(socket=self.session.socket), self.canvas)
         self.viewport.set_mapping_input(False)
         self.screen_geometry.set_host_resolution(*self.viewport.mapping_size)
@@ -83,7 +86,6 @@ class EmulatorWindow(MappingWindow):
         self.last_display_mode = load_display_mode(
             self.preferences, "emulator-last-display-mode"
         )
-        self.extension_repository = ExtensionRepository()
         self.tools = EmulatorTools(self)
         self.recorder = InputRecording(self)
         self.gamepad = None

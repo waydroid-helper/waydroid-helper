@@ -1,19 +1,93 @@
 """Android display settings exposed by the embedded emulator."""
 
 import asyncio
+import os
 import re
 from dataclasses import dataclass
 from gettext import gettext as _
+from pathlib import Path
 
 import gi
 
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-from waydroid_helper.sdk import PropertyManager
+from waydroid_helper.models import PropertyModel
+from waydroid_helper.sdk import ConfigManager, PropertyManager
 from waydroid_helper.controller.app.emulator_preferences import add_spin, add_switch
 from waydroid_helper.util.host import adb_environment
 from waydroid_helper.util.log import logger
+
+
+def _configured_render_node(repository) -> Path | None:
+    # Mirror the GPU picker. A graphics extension takes precedence over the
+    # saved native selection and represents the first node for that driver.
+    packages = repository.load_local_records().values()
+    drivers = {pkg.gpu_driver for pkg in packages if pkg.gpu_driver}
+    if drivers:
+        if len(drivers) != 1:
+            return None
+        driver = drivers.pop()
+        for node in sorted(Path("/dev/dri").glob("renderD*")):
+            try:
+                if (Path("/sys/class/drm") / node.name / "device/driver").readlink().name == driver:
+                    return node
+            except OSError:
+                continue
+        return None
+
+    # Default leaves device selection entirely to the desktop.
+    values = ConfigManager().get_all_waydroid_properties([PropertyModel.find_property("gpu")])
+    selected = values.get("gpu", "")
+    return Path(selected) if re.fullmatch(r"/dev/dri/renderD[0-9]+", selected) else None
+
+
+def _gpu_preferences(node: Path) -> dict[str, str]:
+    device = (Path("/sys/class/drm") / node.name / "device").resolve(strict=True)
+    if not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", device.name):
+        return {}
+    # A PCI address distinguishes identical cards and is independent of
+    # render node numbering and which device currently drives the monitor.
+    preferences = {"DRI_PRIME": "pci-" + re.sub(r"[:.]", "_", device.name)}
+    if (device / "driver").readlink().name == "nvidia":
+        # DRI_PRIME alone selects the Vulkan device but not NVIDIA EGL.
+        preferences["__NV_PRIME_RENDER_OFFLOAD"] = "1"
+    return preferences
+
+
+def prepare_embedded_display(display, repository):
+    """Use the GPU selected in Helper for DMA-BUF import and rendering."""
+    if display.__gtype__.name != "GdkWaylandDisplay":
+        return
+    try:
+        node = _configured_render_node(repository)
+        if not node or not os.access(node, os.R_OK | os.W_OK):
+            return
+        preferences = _gpu_preferences(node)
+    except OSError as error:
+        logger.debug("Cannot resolve configured GPU: %s", error)
+        return
+    if not preferences:
+        return
+
+    # GDK initializes EGL and Vulkan during format discovery, before Casilda
+    # advertises them. Scope the device order to this call. Keep driver search
+    # paths intact and restore the launcher's environment for child processes.
+    selectors = (
+        "DRI_PRIME", "MESA_VK_DEVICE_SELECT", "NODEVICE_SELECT",
+        "__NV_PRIME_RENDER_OFFLOAD", "__NV_PRIME_RENDER_OFFLOAD_PROVIDER",
+        "__VK_LAYER_NV_optimus",
+    )
+    previous = {key: os.environ[key] for key in selectors if key in os.environ}
+    try:
+        for key in previous:
+            del os.environ[key]
+        os.environ.update(preferences)
+        display.get_dmabuf_formats()
+    finally:
+        for key in preferences:
+            os.environ.pop(key, None)
+        os.environ.update(previous)
 
 
 @dataclass(frozen=True)
