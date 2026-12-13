@@ -41,10 +41,6 @@ class MouseBase(ABC):
     def zoom_processor(self, event: InputEvent) -> bool:
         pass
 
-    # @abstractmethod
-    # def touch_processor(self, controller: Gtk.EventControllerMotion, keyval: int, keycode: int, state: int):
-    #     pass
-
 
 class MouseDefault(MouseBase):
     def __init__(
@@ -180,9 +176,6 @@ class MouseDefault(MouseBase):
             buttons=self._buttons,
         )
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
-        return True
-
-    def touch_processor(self):
         return True
 
     def _send_contacts(self, messages):

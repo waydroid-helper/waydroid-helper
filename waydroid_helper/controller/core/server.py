@@ -97,6 +97,9 @@ class Server:
     def input_available(self) -> bool:
         return self._connected and self._mapping_available
 
+    def is_only_touch(self, pointer_id: int) -> bool:
+        return len(self._touch_ids) == 1 and pointer_id in self._touch_ids
+
     def activate(self):
         self._connected = True
         self.event_bus.emit(Event(EventType.CONTROL_CONNECTED, self, None))

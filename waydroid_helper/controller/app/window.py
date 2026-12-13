@@ -275,7 +275,9 @@ class MappingWindow(Adw.Window):
         self.key_mapping_handler = self.create_key_mapping_handler()
         adb = AdbHelper()
         self.default_handler = DefaultEventHandler(
-            self.runtime_context, read_input_windows=adb.read_input_windows
+            self.runtime_context,
+            is_only_touch=self.server.is_only_touch,
+            read_input_windows=adb.read_input_windows,
         )
         self.event_handler_chain.add_handler(self.key_mapping_handler)
         self.event_handler_chain.add_handler(self.default_handler)
@@ -365,6 +367,7 @@ class MappingWindow(Adw.Window):
 
     def _release_mapping_input(self, *, reset_device=True):
         if reset_device:
+            self.default_handler.touch_handler.reset()
             self.default_handler.mouse_handler.reset()
             self.default_handler.keyboard_handler.reset()
             if hasattr(self, "input_router"):

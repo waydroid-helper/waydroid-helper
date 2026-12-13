@@ -5,7 +5,7 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from waydroid_helper.controller.android.input import AKeyEventAction
+from waydroid_helper.controller.android.input import AKeyEventAction, AMotionEventAction
 from waydroid_helper.controller.android.keycodes import AKeyCode
 from waydroid_helper.controller.app.embedded_session import (
     EmbeddedSession,
@@ -196,29 +196,11 @@ class EmulatorWindow(MappingWindow):
         self.add_controller(keys)
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", self._on_canvas_press)
+        click.connect("pressed", lambda _gesture, _count, x, y: self._on_canvas_press(x, y))
         self.canvas.add_controller(click)
-        # Observe the final geometry and captured key after GTK dispatches
-        # the release. This avoids polling the editor while it is idle.
-        releases = Gtk.EventControllerLegacy()
-        releases.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-
-        def released(controller, _event):
-            if self.profiles.edit is None:
-                return False
-            # The legacy signal can pass None to Python even while GTK is
-            # dispatching a release. The controller owns the current event.
-            event = controller.get_current_event()
-            if event is not None and event.get_event_type() in (
-                Gdk.EventType.BUTTON_RELEASE,
-                Gdk.EventType.KEY_RELEASE,
-                Gdk.EventType.TOUCH_END,
-            ):
-                self.queue_editor_refresh()
-            return False
-
-        releases.connect("event", released)
-        self.canvas.add_controller(releases)
+        capture = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        capture.connect("event", self._on_canvas_event)
+        self.canvas.add_controller(capture)
         self._placed_controls = self.fixed.observe_children()
         self._placed_controls.connect(
             "items-changed", lambda *_: self.queue_editor_refresh()
@@ -588,7 +570,42 @@ class EmulatorWindow(MappingWindow):
             return self.finish_profile(True)
         return super().switch_mode(new_mode)
 
-    def _on_canvas_press(self, gesture, count, x, y):
+    def _on_canvas_event(self, controller, _event):
+        # The legacy signal argument can be None even during dispatch.
+        event = controller.get_current_event()
+        if event is None:
+            return False
+        if self.profiles.edit is not None:
+            # Refresh after GTK finishes the edit, including a touch drag.
+            if event.get_event_type() in (
+                Gdk.EventType.BUTTON_RELEASE,
+                Gdk.EventType.KEY_RELEASE,
+                Gdk.EventType.TOUCH_END,
+            ):
+                self.queue_editor_refresh()
+            return False
+        if not isinstance(event, Gdk.TouchEvent):
+            return False
+        if (
+            self.current_mode != self.MAPPING_MODE
+            or self._is_closing
+            or not self.server.input_available()
+        ):
+            return False
+
+        # Take raw contacts before click/zoom recognizers can synthesize
+        # another gesture. Touchpad gestures still reach the normal router.
+        sequence, action, position = self.input_event_factory.create_touch_event(event)
+        if (
+            action == AMotionEventAction.DOWN
+            and position is not None
+            and event.get_pointer_emulated()
+        ):
+            self._on_canvas_press(*position)
+        self.default_handler.touch_handler.process(sequence, action, position)
+        return True
+
+    def _on_canvas_press(self, x, y):
         if self.current_mode == self.MAPPING_MODE:
             self.canvas.grab_focus()
             self.host_ime.clicked(x, y)

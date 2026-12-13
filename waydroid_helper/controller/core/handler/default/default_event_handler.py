@@ -14,6 +14,7 @@ from waydroid_helper.controller.core.handler.default.default_key_handler import 
 )
 from waydroid_helper.controller.core.handler.default.default_mouse_handler import \
     MouseDefault
+from waydroid_helper.controller.core.handler.default.default_touch_handler import TouchDefault
 from waydroid_helper.controller.core.handler.event_handlers import (
     EventHandlerPriority, InputEvent, InputEventHandler, InputEventType)
 from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
@@ -30,7 +31,13 @@ class DefaultEventHandler(InputEventHandler):
         InputEventType.MOUSE_ZOOM,
     }
 
-    def __init__(self, runtime_context: ControllerRuntimeContext, *, read_input_windows=None):
+    def __init__(
+        self,
+        runtime_context: ControllerRuntimeContext,
+        *,
+        read_input_windows=None,
+        is_only_touch: Callable[[int], bool] | None = None,
+    ):
         super().__init__(EventHandlerPriority.LOWEST)
         self.name = "DefaultEventHandler"
         self.pointer_input_ownership = runtime_context.pointer_input_ownership
@@ -50,6 +57,7 @@ class DefaultEventHandler(InputEventHandler):
             mouse_hover=default_config.mouse_hover,
             read_input_windows=read_input_windows,
         )
+        self.touch_handler = TouchDefault(runtime_context, is_only_touch)
         self.handler_map: dict[InputEventType | str, Callable[[InputEvent], bool]] = {
             InputEventType.KEY_PRESS: self._handle_default_key_press,
             InputEventType.KEY_RELEASE: self._handle_default_key_release,

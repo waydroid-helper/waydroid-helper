@@ -6,10 +6,14 @@ from __future__ import annotations
 import gi
 
 gi.require_version("Gdk", "4.0")
+gi.require_version("Graphene", "1.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, Graphene, Gtk
 
-from waydroid_helper.controller.android.input import AMotionEventButtons
+from waydroid_helper.controller.android.input import (
+    AMotionEventAction as Motion,
+    AMotionEventButtons,
+)
 from waydroid_helper.controller.core.handler.event_handlers import (
     InputEvent,
     InputEventSource,
@@ -18,6 +22,14 @@ from waydroid_helper.controller.core.handler.event_handlers import (
 )
 from waydroid_helper.controller.core.key_system import Key, KeyRegistry
 from waydroid_helper.util.log import logger
+
+
+_TOUCH_ACTIONS = {
+    Gdk.EventType.TOUCH_BEGIN: Motion.DOWN,
+    Gdk.EventType.TOUCH_UPDATE: Motion.MOVE,
+    Gdk.EventType.TOUCH_END: Motion.UP,
+    Gdk.EventType.TOUCH_CANCEL: Motion.CANCEL,
+}
 
 
 class GdkKeySymbolResolver:
@@ -152,6 +164,13 @@ class GtkInputEventFactory:
             buttons=buttons,
         )
 
+    def create_touch_event(
+        self, event: Gdk.TouchEvent
+    ) -> tuple[Gdk.EventSequence, Motion, tuple[int, int] | None]:
+        action = _TOUCH_ACTIONS[event.get_event_type()]
+        position = None if action == Motion.CANCEL else self._event_position(event)
+        return event.get_event_sequence(), action, position
+
     def _event_position(self, event: Gdk.Event | None) -> tuple[int, int] | None:
         if event is None:
             return None
@@ -163,7 +182,6 @@ class GtkInputEventFactory:
             # GDK events expose surface coordinates, unlike GTK controller signals.
             # Convert through the native widget so CSD shadows, the header and
             # the viewport transform are all accounted for by GTK itself.
-            from gi.repository import Graphene
             native = self._widget.get_native()
             dx, dy = native.get_surface_transform()
             ok, point = native.compute_point(self._widget, Graphene.Point().init(x - dx, y - dy))

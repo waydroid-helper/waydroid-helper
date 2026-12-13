@@ -214,6 +214,7 @@ controller_core_handler_default_sources = [
     'controller/core/handler/default/default_event_handler.py',
     'controller/core/handler/default/default_key_handler.py',
     'controller/core/handler/default/default_mouse_handler.py',
+    'controller/core/handler/default/default_touch_handler.py',
 ]
 
 controller_core_handler_mapping_sources = [
