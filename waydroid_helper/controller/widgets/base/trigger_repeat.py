@@ -13,6 +13,7 @@ class TriggerRepeat:
         self.lift = 0
         self.interval_us = 0
         self.last_tap = 0
+        self.last_lift = 0
 
     def update(self, device, travel, peak_rate):
         if self.device is not None and self.device != device:
@@ -29,21 +30,30 @@ class TriggerRepeat:
         elif self.next_tap:
             # Anchor the deadline to the last tap. Resetting it relative to
             # each sample would starve clicks on controllers reporting at 1 kHz.
-            self.next_tap.set_ready_time(self.last_tap + self.interval_us)
+            self.next_tap.set_ready_time(max(self.last_tap + self.interval_us, self.last_lift + 1000))
 
     def _tap(self, *_):
+        now = GLib.get_monotonic_time()
+        deadline = self.next_tap.get_ready_time() if self.next_tap else now
         self.next_tap = None
         self._lift()
+        if GLib.get_monotonic_time() < self.last_lift + 1000:
+            self._schedule_tap(self.last_lift + 1000)
+            return GLib.SOURCE_REMOVE
         if not self.control.touch(0, Motion.DOWN, *self.control.center):
             self.stop()
             return GLib.SOURCE_REMOVE
-        self.last_tap = GLib.get_monotonic_time()
+        missed = max(0, now - deadline) // self.interval_us
+        self.last_tap = deadline + missed * self.interval_us
         self.lift = GLib.timeout_add(min(8, self.interval_us // 2000), self._lift_timeout)
+        self._schedule_tap(self.last_tap + self.interval_us)
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_tap(self, deadline):
         self.next_tap = GLib.timeout_source_new(1)
         self.next_tap.set_callback(self._tap)
-        self.next_tap.set_ready_time(self.last_tap + self.interval_us)
+        self.next_tap.set_ready_time(deadline)
         self.next_tap.attach(None)
-        return GLib.SOURCE_REMOVE
 
     def _lift_timeout(self):
         self.lift = 0
@@ -56,6 +66,7 @@ class TriggerRepeat:
             self.lift = 0
         if 0 in self.control.contacts:
             self.control.touch(0, Motion.UP, *self.control.contacts[0])
+            self.last_lift = GLib.get_monotonic_time()
 
     def stop(self):
         if self.next_tap:

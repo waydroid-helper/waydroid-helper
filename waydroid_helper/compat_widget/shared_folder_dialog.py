@@ -47,12 +47,12 @@ class DialogMeta(type(GObject.Object)):
 
         if base_dialog == Adw.Window:
 
-            def __init__(self, parent):
+            def __init__(self, parent, android_user="0"):
                 super(self.__class__, self).__init__(transient_for=parent, modal=True)
                 self.set_size_request(400, 100)
                 self.set_default_size(400, 100)
                 self.set_resizable(False)
-                content = self._init_content()
+                content = self._init_content(android_user)
                 self.set_content(content)
 
                 _instance = weakref.ref(self)
@@ -87,12 +87,12 @@ class DialogMeta(type(GObject.Object)):
 
         else:  # Adw.Dialog
 
-            def __init__(self, parent):
+            def __init__(self, parent, android_user="0"):
                 super(self.__class__, self).__init__(
                     content_height=100, content_width=400
                 )
                 self.__parent = parent
-                content = self._init_content()
+                content = self._init_content(android_user)
                 self.set_child(content)
 
             def present(self):
@@ -144,7 +144,7 @@ class SharedFolderDialog(base_dialog, metaclass=DialogMeta):
     ]
 
     default_map = {
-        GLib.get_user_special_dir(directory): str(host_data_dir() / "waydroid/data/media/0" / name)
+        GLib.get_user_special_dir(directory): name
         for directory, name in (
             (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "Documents"),
             (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "Download"),
@@ -154,10 +154,11 @@ class SharedFolderDialog(base_dialog, metaclass=DialogMeta):
         )
     }
 
-    def __init__(self, parent):
+    def __init__(self, parent, android_user="0"):
         pass
 
-    def _init_content(self):
+    def _init_content(self, android_user):
+        self._media_dir = host_data_dir() / "waydroid/data/media" / android_user
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         content.set_margin_top(24)
         content.set_margin_bottom(24)
@@ -268,6 +269,6 @@ class SharedFolderDialog(base_dialog, metaclass=DialogMeta):
 
     def _set_default_target(self, source):
         if source in self.default_map:
-            self.target_entry.set_text(self.default_map[source])
+            self.target_entry.set_text(str(self._media_dir / self.default_map[source]))
         else:
             self.target_entry.set_text("")

@@ -39,6 +39,9 @@ class WindowInputRouterDependencies:
     """
 
     host: Gtk.Widget
+    window: Gtk.Window
+    native_keyboard: Gtk.Widget | None
+    input_available: Callable[[], bool]
     get_current_mode: Callable[[], str]
     switch_mode: Callable[[str], bool]
     toggle_widget_transparency: Callable[[], bool]
@@ -58,8 +61,30 @@ class WindowInputRouter:
 
     def __init__(self, dependencies: WindowInputRouterDependencies) -> None:
         self._dependencies = dependencies
+        self._key_owners: dict[int, Gtk.Widget | None] = {}
+        self._routed_keys: set[int] = set()
+        self._routed_buttons: dict[int, int] = {}
+        self._buttons = 0
+
+    def suspend_input(self):
+        for code, owner in self._key_owners.items():
+            if owner is self._dependencies.host:
+                self._key_owners[code] = None
+        self._routed_keys.clear()
+        self._routed_buttons.clear()
+        self._buttons = 0
+
+    def forget_input(self):
+        self._key_owners.clear()
+        self.suspend_input()
 
     def install(self) -> None:
+        physical_keys = Gtk.EventControllerKey.new()
+        physical_keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        physical_keys.connect("key-pressed", self._track_key_press)
+        physical_keys.connect("key-released", self._track_key_release)
+        self._dependencies.window.add_controller(physical_keys)
+
         key_controller = Gtk.EventControllerKey.new()
         key_controller.connect("modifiers", self._on_modifiers_changed)
         key_controller.connect("key-pressed", self.on_global_key_press)
@@ -104,6 +129,29 @@ class WindowInputRouter:
         focus.connect("leave", lambda *_: self._dependencies.cancel_zoom())
         self._dependencies.host.add_controller(focus)
 
+    def _track_key_press(self, _controller, _keyval, keycode, _state):
+        deps = self._dependencies
+        guest = deps.native_keyboard
+        if keycode not in self._key_owners:
+            if deps.input_available():
+                self._key_owners[keycode] = deps.host
+            elif guest is not None and deps.window.get_focus() is guest:
+                self._key_owners[keycode] = guest
+            else:
+                self._key_owners[keycode] = None
+        elif guest is not None and deps.window.get_focus() is guest:
+            # Never turn an auto-repeat from the canvas into a native DOWN.
+            return self._key_owners[keycode] is not guest
+        return False
+
+    def _track_key_release(self, controller, _keyval, keycode, _state):
+        # GTK can consume the release in capture after a suppressed repeat.
+        # End physical ownership here, even when the canvas never sees UP.
+        owner = self._key_owners.pop(keycode, None)
+        if owner is not None and owner is self._dependencies.native_keyboard:
+            if self._dependencies.window.get_focus() is not owner:
+                controller.forward(owner)
+
     def _on_modifiers_changed(self, controller, state):
         # A mouse wheel has no physical gesture-end event. Keep its contacts
         # alive across slow detents and direction changes until Ctrl is released.
@@ -112,16 +160,33 @@ class WindowInputRouter:
         return False
 
     def on_window_mouse_event(self, controller, event):
-        if self._dependencies.get_current_mode() != ModeController.MAPPING_MODE:
+        if (
+            self._dependencies.get_current_mode() != ModeController.MAPPING_MODE
+            or not self._dependencies.input_available()
+        ):
             return False
 
         input_event = self._dependencies.input_event_factory.create_mouse_button_event(
             controller,
             controller.get_current_event(),
         )
-        if input_event is None:
+        if input_event is None or input_event.button is None:
             return False
 
+        button = input_event.button
+        if input_event.event_type == InputEventType.MOUSE_PRESS:
+            if input_event.buttons & ~(self._buttons | input_event.action_button):
+                return True
+            # Track raw button IDs even if the button has no Android mask.
+            # Each supported button occupies a distinct bit, so motion
+            # events can reuse the current mask without scanning the mapping.
+            self._routed_buttons[button] = input_event.action_button
+            self._buttons |= input_event.action_button
+        elif button in self._routed_buttons:
+            self._buttons &= ~self._routed_buttons.pop(button)
+        else:
+            return True
+        input_event.buttons = self._buttons
         return bool(self._dependencies.event_handler_chain.process_event(input_event))
 
     def on_window_mouse_pressed(self, controller, n_press, x, y):
@@ -150,13 +215,16 @@ class WindowInputRouter:
 
     def on_window_mouse_motion(self, controller, x, y):
         if self._dependencies.get_current_mode() == ModeController.MAPPING_MODE:
+            if not self._dependencies.input_available():
+                return False
             input_event = self._dependencies.input_event_factory.create_mouse_motion_event(
                 controller,
                 x,
                 y,
             )
-            if input_event is None:
+            if input_event is None or input_event.buttons & ~self._buttons:
                 return False
+            input_event.buttons = self._buttons
 
             self._dependencies.event_bus.emit(
                 Event(EventType.MOUSE_MOTION, self._dependencies.host, input_event)
@@ -172,7 +240,10 @@ class WindowInputRouter:
         dx: float | None = None,
         dy: float | None = None,
     ):
-        if self._dependencies.get_current_mode() == ModeController.MAPPING_MODE:
+        if (
+            self._dependencies.get_current_mode() == ModeController.MAPPING_MODE
+            and self._dependencies.input_available()
+        ):
             input_event = self._dependencies.input_event_factory.create_scroll_event(
                 controller,
                 dx,
@@ -183,7 +254,10 @@ class WindowInputRouter:
                 return bool(consumed)
 
     def on_window_mouse_zoom(self, controller, zoom, status: str):
-        if self._dependencies.get_current_mode() != ModeController.MAPPING_MODE:
+        if (
+            self._dependencies.get_current_mode() != ModeController.MAPPING_MODE
+            or not self._dependencies.input_available()
+        ):
             return
         input_event = self._dependencies.input_event_factory.create_zoom_event(
             controller,
@@ -210,7 +284,10 @@ class WindowInputRouter:
             self._dependencies.toggle_widget_transparency()
             return True
 
-        if current_mode == ModeController.MAPPING_MODE:
+        if current_mode == ModeController.MAPPING_MODE and self._dependencies.input_available():
+            if self._key_owners.get(keycode) is not self._dependencies.host:
+                return True
+            self._routed_keys.add(keycode)
             input_event = self._dependencies.input_event_factory.create_key_event(
                 InputEventType.KEY_PRESS,
                 controller,
@@ -235,9 +312,15 @@ class WindowInputRouter:
         return False
 
     def on_global_key_release(self, controller, keyval, keycode, state):
+        if keycode not in self._routed_keys:
+            return True
+        self._routed_keys.remove(keycode)
         if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
             self._dependencies.finish_wheel_zoom()
-        if self._dependencies.get_current_mode() != ModeController.MAPPING_MODE:
+        if (
+            self._dependencies.get_current_mode() != ModeController.MAPPING_MODE
+            or not self._dependencies.input_available()
+        ):
             return False
 
         if self._is_mapping_transparency_toggle_key(keyval):

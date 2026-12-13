@@ -811,11 +811,22 @@ class ExtensionDetailPage(NavigationPage):
                 + f"\n{syscalls}"
             )
 
+        user_units = rel.hooks.systemd_user.paths
+        if user_units:
+            body_parts.append(
+                "⚠️ "
+                + _(
+                    "This extension registers the systemd user units below. "
+                    "They can start automatically and run code on the host as your user."
+                )
+                + "\n" + "\n".join(user_units)
+            )
+
         return await confirm_operation(
             self.get_root(),
             heading,
             "\n\n".join(body_parts),
             confirm_label,
-            destructive=bool(plan.conflicts_to_remove),
+            destructive=bool(plan.conflicts_to_remove or user_units),
             release_candidates=self._manager.seccomp_release_candidates(plan),
         )

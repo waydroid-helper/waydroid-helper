@@ -20,9 +20,11 @@ finish-args:
   - --filesystem=xdg-data/waydroid
   - --filesystem=xdg-data/applications:ro
   - --filesystem=xdg-data/waydroid-helper:create
+  - --filesystem=xdg-config/user-dirs.dirs:ro
   - --filesystem=xdg-config/waydroid-helper:create
   - --filesystem=xdg-config/systemd/user/waydroid-monitor.service.d:create
   - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=id.waydro.Session
   - --system-talk-name=id.waydro.Mount
 cleanup:
   - /include
@@ -126,9 +128,9 @@ modules:
         path: ..
         skip: [.git, .build, .flatpak-builder, .venv, venv, AppDir, core, build, dist, casilda, libmanette, __pycache__]
       - type: archive
-        url: https://codeload.github.com/waydroid-helper/casilda/tar.gz/46e8dd89264a9f5fa9568646c0c0748bb136c8ae
+        url: https://codeload.github.com/waydroid-helper/casilda/tar.gz/ae58da1a58a3c5b04362d2e04ce207094baf0815
         dest-filename: casilda.tar.gz
-        sha256: 765e76a1168ebbb5d34604c7abdcd8a845058d485cad3a8dda88f2f1e56ac328
+        sha256: 4b07e047963f2a44a8296797a00c17ef79d274c89834047bc2afa9ea89418d7b
         dest: subprojects/casilda
       - type: archive
         url: https://codeload.github.com/waydroid-helper/libmanette/tar.gz/f04d4ebaac8043dc54570769f441ef421ba7042a

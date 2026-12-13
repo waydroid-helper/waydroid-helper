@@ -293,7 +293,10 @@ class WaydroidCompat(GObject.Object):
     async def clear_package_data(self, packages: list[str]) -> None:
         await self._controller.clear_package_data(packages)
 
-    async def get_gpu_info(self) -> list[tuple[str, str]]:
+    async def get_graphics_info(self, units: tuple[str, ...] = ()) -> dict[str, str]:
+        return await self._controller.get_graphics_info(units)
+
+    async def get_gpu_info(self) -> list[tuple[str, str, str]]:
         return await self._controller.get_gpu_info()
 
     async def upgrade(self, offline: bool = False) -> bool:

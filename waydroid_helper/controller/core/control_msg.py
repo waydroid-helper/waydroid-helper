@@ -21,6 +21,9 @@ def scale_coordinates(
 ) -> tuple[int, int, int, int]:
     """Scale client-space coordinates using the message's explicit resolution."""
     device_w, device_h = device_resolution
+    # Aim, camera pan and pinch already supply device-space coordinates.
+    if device_w == client_w and device_h == client_h and client_w > 0 and client_h > 0:
+        return client_x, client_y, device_w, device_h
     if device_w <= 0 or device_h <= 0:
         device_w, device_h = client_w, client_h
 
@@ -60,24 +63,30 @@ class ControlMsgType(IntEnum):
     START_APP = 16
     RESET_VIDEO = 17
 
-def to_fixed_point_u16(f_val: float) -> int:
-    """优化版本：将浮点数转换为 Q16 格式的定点数，移除分支预测"""
-    # 使用 max/min 进行 clamp，比 if 语句更高效
-    clamped = max(0.0, min(1.0, f_val))
-    return int(clamped * 0xFFFF)
+
+def to_fixed_point_u16(pressure: float) -> int:
+    """Most mapped contacts use full pressure until the final release."""
+    if pressure >= 1.0:
+        return 0xFFFF
+    if pressure <= 0.0:
+        return 0
+    return int(pressure * 0xFFFF)
+
 
 def to_fixed_point_i16(f: float) -> int:
-    """优化版本：移除断言以提高性能，假设输入已经验证"""
-    # 直接计算，假设输入在有效范围内
-    i = int(f * 0x8000)  # 32768 = 2^15
-    # 处理边界情况，避免溢出
-    return min(0x7FFF, max(-0x8000, i))
+    """Saturate scroll axes at the signed 16-bit limits."""
+    if f >= 1.0:
+        return 0x7FFF
+    if f <= -1.0:
+        return -0x8000
+    return int(f * 0x8000)
+
 
 @dataclass
 class ControlMsg(ABC):
     @property
     @abstractmethod
-    def msg_type(self) -> ControlMsgType:
+    def msg_type(self) -> int:
         raise NotImplementedError
 
     @abstractmethod
@@ -124,6 +133,8 @@ class InjectTextMsg(ControlMsg):
 
 @dataclass
 class InjectTouchEventMsg(ControlMsg):
+    WIRE = struct.Struct(">BBQiiHHHII")
+
     action: AMotionEventAction
     pointer_id: int
     position: tuple[int, int, int, int] # x, y, screen_width, screen_height
@@ -131,6 +142,18 @@ class InjectTouchEventMsg(ControlMsg):
     pressure: float
     action_button: AMotionEventButtons | int
     buttons: AMotionEventButtons | int
+
+    def same_stream(self, other: "InjectTouchEventMsg") -> bool:
+        """Only adjacent samples in the same coordinate space may coalesce."""
+        return (
+            self.pointer_id == other.pointer_id
+            and self.action == other.action
+            and self.buttons == other.buttons
+            and self.action_button == other.action_button
+            and self.position[2] == other.position[2]
+            and self.position[3] == other.position[3]
+            and self.device_resolution == other.device_resolution
+        )
 
     @property
     def msg_type(self) -> ControlMsgType:
@@ -150,8 +173,7 @@ class InjectTouchEventMsg(ControlMsg):
         # 预计算压力值以避免重复调用
         pressure_fixed = to_fixed_point_u16(self.pressure)
 
-        return struct.pack(
-            ">BBQiiHHHII",
+        return self.WIRE.pack(
             self.msg_type,
             self.action,
             self.pointer_id,
@@ -202,3 +224,37 @@ class InjectScrollEventMsg(ControlMsg):
             vscroll_fixed,
             self.buttons,
         )
+
+
+@dataclass
+class TouchMoveFrame(ControlMsg):
+    touches: tuple[InjectTouchEventMsg, ...]
+
+    @property
+    def msg_type(self) -> int:
+        return 0x82
+
+    def pack(self, epoch: bytes = b"") -> bytes:
+        payload = bytearray((self.msg_type,))
+        payload.extend(epoch)
+        payload.append(len(self.touches))
+        for touch in self.touches:
+            x, y, _, _ = scale_coordinates(*touch.position, touch.device_resolution)
+            payload.extend(struct.pack(
+                ">QiiH", touch.pointer_id, x, y, to_fixed_point_u16(touch.pressure)
+            ))
+        return bytes(payload)
+
+
+@dataclass
+class TouchDownGroup(ControlMsg):
+    """Reserve and send the two downs of a single pinch together."""
+
+    touches: tuple[InjectTouchEventMsg, InjectTouchEventMsg]
+
+    @property
+    def msg_type(self) -> ControlMsgType:
+        return ControlMsgType.INJECT_TOUCH_EVENT
+
+    def pack(self, epoch: bytes = b"") -> bytes:
+        return b"".join(touch.pack() + epoch for touch in self.touches)

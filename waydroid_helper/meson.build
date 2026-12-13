@@ -107,6 +107,7 @@ extensions_sources = [
     'extensions/downloader.py',
     'extensions/hooks.py',
     'extensions/manager.py',
+    'extensions/systemd_user.py',
 ]
 
 extensions_ui_sources = [

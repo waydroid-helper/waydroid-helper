@@ -379,6 +379,7 @@ class ClickCommand(Command):
 
         # An interrupted macro still owes Android the UP for this click.
         try:
+            await context.runtime_context.wait_for_control()
             await asyncio.sleep(0.05)
         finally:
             await self.release_command.execute(context)
@@ -392,6 +393,7 @@ class SleepCommand(Command):
 
     async def execute(self, context: "Macro") -> None:
         if self.sleep_time > 0:
+            await context.runtime_context.wait_for_control()
             await asyncio.sleep(self.sleep_time)
 
 class ReleaseAllCommand(Command):
@@ -738,7 +740,7 @@ class Macro(BaseWidget):
         # self.pressed_keys: set[str] = set()
         self._cursor_position: tuple[int, int] = (0, 0)
 
-        self.event_bus.subscribe(EventType.MACRO_RELEASE_ALL, self.trigger_release_all)
+        self.event_bus.subscribe(EventType.MACRO_RELEASE_ALL, self.trigger_release_all, subscriber=self)
 
     def get_cursor_position(self) -> tuple[int, int]:
         return self._cursor_position
@@ -776,7 +778,7 @@ class Macro(BaseWidget):
         self.add_config_item(macro_config)
         # self.add_config_change_callback("macro_command", self.on_macro_command_changed)
         self.config_manager.connect("confirmed", self.on_macro_command_changed)
-        self.event_bus.subscribe(EventType.MOUSE_MOTION, self.on_mouse_motion)
+        self.event_bus.subscribe(EventType.MOUSE_MOTION, self.on_mouse_motion, subscriber=self)
 
     def on_mouse_motion(self, event: Event[InputEvent]):
         if event.data.position is None:

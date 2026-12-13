@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from hashlib import sha256
+from math import hypot
 
 import gi
 from gi.repository import Gio
@@ -36,6 +37,11 @@ class ConnectedGamepad:
     analog_triggers: set = field(default_factory=set)
     travel: dict = field(default_factory=dict)
     wait_for_release: set = field(default_factory=set)
+    stick_positions: dict = field(default_factory=lambda: {
+        "left": [0.0, 0.0], "right": [0.0, 0.0],
+    })
+    active_sticks: set = field(default_factory=set)
+    wait_for_center: set = field(default_factory=set)
 
     @property
     def name(self):
@@ -109,7 +115,6 @@ class GamepadInput:
         self.window = window
         self.devices = {}
         self.held = set()
-        self.sticks = {}
         self.monitor = None
         self.on_keycaps_changed = on_keycaps_changed
         self._keycap_pad = None
@@ -222,7 +227,9 @@ class GamepadInput:
             if pad.right_stick:
                 pad.right_stick.reset()
             self._release_triggers(device)
-        for device, _stick in list(self.sticks):
+            pad.wait_for_center.update(
+                name for name, vector in pad.stick_positions.items() if hypot(*vector) > .12
+            )
             self._release_sticks(device)
         for device, name in tuple(self.held):
             self._transition(device, name, False)
@@ -262,10 +269,13 @@ class GamepadInput:
             self._axis_buttons(device, code, value)
 
     def _raw_trigger(self, device, event):
+        axes = self.devices[device].trigger_axes
+        index = event.get_hardware_index()
+        if index not in axes.sources:
+            return
         ok, _, value = event.get_absolute()
         if ok:
-            axes = self.devices[device].trigger_axes
-            for name, travel in axes.raw_values(event.get_hardware_index(), value):
+            for name, travel in axes.raw_values(index, value):
                 self._trigger(device, name, travel)
 
     def _trigger(self, device, name, travel):
@@ -275,7 +285,7 @@ class GamepadInput:
                 pad.wait_for_release.remove(name)
             return
         if (self.window.current_mode != self.window.MAPPING_MODE or not self._accept_input()
-                or not self.window.server.connected_event.is_set()):
+                or not self.window.server.input_available()):
             if travel > .005:
                 pad.wait_for_release.add(name)
             return
@@ -306,44 +316,67 @@ class GamepadInput:
 
     def _axis_buttons(self, device, code, value, releases_only=False):
         for name, strength in zip(self.AXES[code], (-value, value)):
-            if name and (not releases_only or (device, name) in self.held):
-                threshold = 0.35 if (device, name) in self.held else 0.55
-                self._transition(device, name, strength >= threshold)
+            if not name:
+                continue
+            if (device, name) in self.held:
+                if strength < 0.35:
+                    self._transition(device, name, False)
+            elif not releases_only and strength >= 0.55:
+                self._transition(device, name, True)
 
     def _update_stick(self, device, code, value):
         window = self.window
+        pad = self.devices[device]
+        stick = "left" if code < 3 else "right"
+        vector = pad.stick_positions[stick]
+        vector[0 if code in (0, 3) else 1] = value
+        if stick in pad.wait_for_center:
+            if hypot(*vector) <= .12:
+                pad.wait_for_center.discard(stick)
+            return True
         if (
             not self._accept_input()
             or window.current_mode != window.MAPPING_MODE
-            or not window.server.connected_event.is_set()
+            or not window.server.input_available()
         ):
+            if window.current_mode == window.MAPPING_MODE and hypot(*vector) > .12:
+                pad.wait_for_center.add(stick)
             return
-        stick = "left" if code < 3 else "right"
-        vector = self.sticks.setdefault((device, stick), [0.0, 0.0])
-        vector[0 if code in (0, 3) else 1] = value
-        if stick == "right" and self.devices[device].right_stick.update(*vector):
+        pad.active_sticks.add(stick)
+        if stick == "right" and pad.right_stick.update(*vector):
             return True
         window.event_bus.emit(
             Event(EventType.GAMEPAD_STICK, self, (device, stick, *vector))
         )
 
     def _release_sticks(self, device):
-        for stick in ("left", "right"):
-            if self.sticks.pop((device, stick), None) is not None:
-                self.window.event_bus.emit(
-                    Event(EventType.GAMEPAD_STICK, self, (device, stick, 0.0, 0.0))
-                )
+        pad = self.devices.get(device)
+        if pad is None:
+            return
+        for stick in pad.active_sticks:
+            self.window.event_bus.emit(
+                Event(EventType.GAMEPAD_STICK, self, (device, stick, 0.0, 0.0))
+            )
+        pad.active_sticks.clear()
 
     def _transition(self, device, name, pressed):
         token = (device, name)
-        if pressed == (token in self.held) or (pressed and not self._accept_input()):
+        if pressed == (token in self.held):
             return
+        pad = self.devices[device]
+        if pressed:
+            if not self._accept_input():
+                return
+            # Manette can report another digital DOWN for each trigger
+            # sample. After a reset both routes must wait for a full lift.
+            if self.window.current_mode == self.window.MAPPING_MODE and name in pad.wait_for_release:
+                return
         # Multiple pads can hold the same logical binding at once. Emit its
         # release only after the last device lets go or disappears.
         key = self.keys[name]
-        route = self.devices[device].right_stick
+        route = pad.right_stick
         if pressed:
-            self._use_keycaps(self.devices[device])
+            self._use_keycaps(pad)
             first = not any(n == name for _, n in self.held)
             self.held.add(token)
             if not first:
@@ -360,14 +393,14 @@ class GamepadInput:
         if self.window.current_mode == self.window.EDIT_MODE:
             focus = self.window.get_focus()
             if focus and hasattr(focus, "get_widget_behavior"):
-                if getattr(focus, "REQUIRES_ANALOG_TRIGGER", False) and name not in self.devices[device].analog_triggers:
+                if getattr(focus, "REQUIRES_ANALOG_TRIGGER", False) and name not in pad.analog_triggers:
                     return
                 editor = focus.get_widget_behavior(EditableWidgetBehavior)
                 if editor:
                     if editor.capture_external_key(key, pressed):
                         self.window.queue_editor_refresh()
             return
-        if self.window.server.connected_event.is_set():
+        if self.window.server.input_available():
             manager = self.window.key_mapping_manager
             if pressed:
                 previous_owner = route.owner if route else None

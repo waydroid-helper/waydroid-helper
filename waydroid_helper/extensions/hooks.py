@@ -231,7 +231,7 @@ def build_install_execution_plan(
 
 
 def build_uninstall_execution_plan(
-    installed: InstalledPackage, *, restore_seccomp: tuple[str, ...] = ()
+    installed: InstalledPackage, *, restore_seccomp: tuple[str, ...] = (), config_changes: dict[str, str] | None = None
 ) -> ExecutionPlan:
     """Build a unified, minimal-pkexec ExecutionPlan for uninstalling an extension."""
     plan = ExecutionPlan()
@@ -251,14 +251,11 @@ def build_uninstall_execution_plan(
     if hooks.seccomp_allow:
         plan.host_steps.append(seccomp_update_step(set(hooks.seccomp_allow), restore_seccomp))
 
-    if installed.props:
-        plan.host_steps.append(
-            {
-                "action": "set_props",
-                "set": {},
-                "remove": sorted(set(installed.props)),
-            }
-        )
+    if installed.props or config_changes:
+        step: dict[str, Any] = {"action": "set_props", "set": {}, "remove": sorted(set(installed.props))}
+        if config_changes:
+            step["config"] = config_changes
+        plan.host_steps.append(step)
         plan.host_steps.append({"action": "upgrade_offline"})
         plan.props_changed = True
 

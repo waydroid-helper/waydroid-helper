@@ -1655,7 +1655,7 @@ msgid "Choose a shared folder"
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_tools.py:206
-msgid "This folder is outside Android shared storage."
+msgid "This folder is outside the current Android user's shared storage."
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_tools.py:236

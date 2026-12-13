@@ -938,16 +938,16 @@ msgstr ""
 "- release <x,y> [x1,y1] ...: 释放坐标（UP事件）\n"
 "- switch <x,y> [x1,y1] ...: 切换坐标（按下和释放之间切换）\n"
 "- toggle_group <command_group_1> | <command_group_2>: 在两个指令组直接切换，"
-"使用 ';' 来分割指令\n"
+"使用“;”来分隔指令\n"
 "- sleep <milliseconds>: 延迟执行\n"
 "- release_all: 释放所有当前按下的按键\n"
 "- enter_staring: 进入瞄准模式\n"
 "- exit_staring: 退出瞄准模式\n"
 "- swipehold_radius <factor>: 设置滑动半径\n"
 "- swipehold_radius_switch <factor>: 设置滑动半径并切换\n"
-"- 使用'release_actions'分隔按下和释放命令\n"
+"- 使用“release_actions”分隔按下和释放命令\n"
 "- 以#开头的行为注释\n"
-"- 使用'mouse'作为坐标使用当前鼠标位置"
+"- 使用“mouse”表示当前鼠标位置"
 
 #. 组件元数据
 #: waydroid_helper/controller/widgets/components/repeated_click.py:58
@@ -1143,7 +1143,7 @@ msgid ""
 "Interpret mouse inputs as touch inputs. Enter the package names separated by "
 "\",\". Use the wildcard \"*\" to match all Apps"
 msgstr ""
-"将鼠标输入转为触摸输入。以\",\"分隔输入包名，使用通配符\"*\"匹配所有应用"
+"将鼠标输入转为触摸输入。以“,”分隔输入包名，使用通配符“*”匹配所有应用"
 
 #: data/ui/PropsPage.ui:101 data/ui/PropsPage.ui:120
 msgid "Package names"
@@ -1153,7 +1153,7 @@ msgstr "包名"
 msgid ""
 "Make the Apps appear as if connected to WiFi. Enter the package names "
 "separated by \",\". Use the wildcard \"*\" to match all Apps"
-msgstr "使应用连接虚拟 WiFi。以\",\"分隔输入包名，使用通配符\"*\"匹配所有应用"
+msgstr "使应用连接虚拟 WiFi。以“,”分隔输入包名，使用通配符“*”匹配所有应用"
 
 #: data/ui/PropsPage.ui:129
 msgid "Adjust height padding"
@@ -2113,8 +2113,8 @@ msgid "Choose a shared folder"
 msgstr "选择共享文件夹"
 
 #: waydroid_helper/controller/app/emulator_tools.py:206
-msgid "This folder is outside Android shared storage."
-msgstr "所选文件夹位于 Android 共享存储空间之外。"
+msgid "This folder is outside the current Android user's shared storage."
+msgstr "所选文件夹不在当前 Android 用户的共享存储空间内。"
 
 #: waydroid_helper/controller/app/emulator_tools.py:236
 msgid "No shared folder configured."
@@ -2135,7 +2135,7 @@ msgstr "打开模拟器将重启当前 Waydroid 会话，已打开的 Android �
 
 #: waydroid_helper/controller/app/emulator_window.py:367
 msgid "Tap “Allow” in Android’s USB debugging prompt."
-msgstr "请在 Android 的 USB 调试弹窗中点击「允许」。"
+msgstr "请在 Android 的 USB 调试弹窗中点击“允许”。"
 
 #: waydroid_helper/controller/app/emulator_window.py:394
 msgid "Could not connect the Android input controls over ADB."
@@ -2847,3 +2847,67 @@ msgctxt "Controller Widgets"
 msgid ""
 "Time to wait without mouse movement before lifting the virtual camera finger."
 msgstr "鼠标无移动后等待多久自动抬起虚拟视角手指。"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "This extension registers the systemd user units below. They can start automatically and run code on the host as your user."
+msgstr "此扩展会注册以下 systemd 用户单元。这些单元可以自动启动，并用你的用户身份在宿主机上运行代码。"
+
+#: waydroid_helper/extensions/ui/confirmation.py
+msgid "Uninstallation stops and unregisters the systemd user units below."
+msgstr "卸载时会停止并注销以下 systemd 用户单元。"
+
+#: data/ui/PropsPage.ui
+msgid "Android rendering GPU"
+msgstr "Android 渲染显卡"
+
+#: waydroid_helper/props_page.py
+msgid "Graphics details"
+msgstr "图形详情"
+
+#: waydroid_helper/props_page.py
+msgid "GPU unavailable"
+msgstr "显卡不可用"
+
+#: waydroid_helper/props_page.py
+msgid "Select a native GPU to uninstall the graphics extension."
+msgstr "选择原生显卡可卸载当前图形扩展。"
+
+#: waydroid_helper/props_page.py
+msgid "Selecting a GPU with an extension opens the installation dialog."
+msgstr "选择带有扩展的显卡时会打开安装对话框。"
+
+#: waydroid_helper/props_page.py
+msgid "Vendor build: {0}"
+msgstr "Vendor 构建版本：{0}"
+
+#: waydroid_helper/props_page.py
+msgid "Unknown"
+msgstr "未知"
+
+#: waydroid_helper/props_page.py
+msgid "Render node"
+msgstr "渲染节点"
+
+#: waydroid_helper/props_page.py
+msgid "Open Waydroid to see the active Android graphics settings."
+msgstr "启动 Waydroid 后可查看 Android 实际使用的图形设置。"
+
+#: waydroid_helper/props_page.py
+msgid "Waydroid will switch to {0}. Open Android apps will close."
+msgstr "Waydroid 将切换至“{0}”，运行中的 Android 应用会关闭。"
+
+#: waydroid_helper/extensions/systemd_user.py
+msgid "The user unit {0} is already installed outside this extension. Remove it with its original installer first."
+msgstr "用户单元 {0} 已由其他安装程序注册。请先用原安装程序卸载。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Package is missing the following systemd user units. {0}"
+msgstr "扩展包缺少以下 systemd 用户单元：{0}"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Another installed extension owns the following systemd user units. {0}"
+msgstr "以下 systemd 用户单元已由其他扩展注册：{0}"
+
+#: waydroid_helper/extensions/systemd_user.py
+msgid "The systemd user unit {0} already points to {1}."
+msgstr "systemd 用户单元“{0}”已指向“{1}”。"

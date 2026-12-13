@@ -1,81 +1,182 @@
-#!/usr/bin/env python3
-"""ADB and scrcpy-server lifecycle orchestration."""
+"""Own deployment, handshake, and recovery for one mapping window."""
 
 from __future__ import annotations
 
 import asyncio
+import fcntl
+from collections.abc import Callable
+from contextlib import suppress
+from gettext import gettext as _
+from ipaddress import IPv4Address
 
-from waydroid_helper.controller.core.runtime import ScreenGeometry
 from waydroid_helper.controller.core.server import Server
-from waydroid_helper.util import AdbHelper, logger
+from waydroid_helper.models import SessionState
+from waydroid_helper.sdk import WaydroidSDK
+from waydroid_helper.util import AdbHelper, SubprocessJob, logger
+from waydroid_helper.util.host import host_data_dir
 
 
-MAX_RETRY_ATTEMPTS = 5
-RETRY_DELAY_SECONDS = 3
+RETRY_DELAYS = (0.5, 1, 2)
+STABLE_CONNECTION_SECONDS = 5
 
 
 class ScrcpyLifecycleService:
-    """Owns startup and cleanup side effects for one controller window."""
-
     def __init__(
         self,
         server: Server,
         adb_helper: AdbHelper,
-        screen_geometry: ScreenGeometry,
-        autostart: bool = True,
+        *,
+        display: str | None = None,
+        on_unauthorized: Callable[[], None],
+        on_authorization_finished: Callable[[], None],
+        on_unavailable: Callable[[str], None],
     ) -> None:
         self.server = server
         self.adb_helper = adb_helper
-        self.screen_geometry = screen_geometry
-        self.setup_task = asyncio.create_task(self.setup()) if autostart else None
+        self.sdk = WaydroidSDK()
+        self.display = display
+        self.on_unauthorized = on_unauthorized
+        self.on_authorization_finished = on_authorization_finished
+        self.on_unavailable = on_unavailable
+        self.task: asyncio.Task | None = None
 
-    async def setup(self) -> bool:
-        """Push scrcpy-server and start it on the device, with retry logic."""
-        await self.server.wait_started()
+    def start(self):
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._run())
 
-        if not self.server.server:
-            return False
-
-        for attempt in range(MAX_RETRY_ATTEMPTS):
+    async def _run(self):
+        remaining_delays = iter(RETRY_DELAYS)
+        while True:
             try:
-                if not await self.adb_helper.connect():
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
-                    continue
-
-                screen_resolution = await self.adb_helper.get_screen_resolution()
-                if screen_resolution:
-                    self.screen_geometry.set_resolution(*screen_resolution)
-
-                if not await self.adb_helper.push_scrcpy_server():
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
-                    continue
-
-                scid, socket_name = self.adb_helper.generate_scid()
-                if not await self.adb_helper.reverse_tunnel(
-                    socket_name, self.server.port
+                session = await self.sdk.get_session_info()
+                if (
+                    session.state != SessionState.RUNNING or not session.ip_address
+                    or (self.display is not None and session.wayland_display != self.display)
                 ):
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
-                    continue
+                    raise ConnectionError("Waydroid session is unavailable")
+                self.display = session.wayland_display
+                self.adb_helper.serial = f"{IPv4Address(session.ip_address)}:5555"
+                try:
+                    await self.adb_helper.wait_for_authorization(
+                        on_unauthorized=self.on_unauthorized
+                    )
+                finally:
+                    self.on_authorization_finished()
+                directory = host_data_dir() / "waydroid-helper"
+                directory.mkdir(parents=True, exist_ok=True)
+                with (directory / f"input-{session.ip_address}.lock").open("a") as lease:
+                    try:
+                        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        self.on_unavailable(_("Android input is already in use by another mapping window."))
+                        return
+                    if await self._try_control() >= STABLE_CONNECTION_SECONDS:
+                        remaining_delays = iter(RETRY_DELAYS)
+            except Exception as error:
+                logger.warning("Waydroid input setup: %s", error)
 
-                if not await self.adb_helper.start_scrcpy_server(scid):
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
-                    continue
+            delay = next(remaining_delays, None)
+            if delay is None:
+                self.on_unavailable(_("Could not connect the Android input controls over ADB."))
+                return
+            await asyncio.sleep(delay)
 
-                return True
+    async def _try_control(self) -> float:
+        adb = self.adb_helper
+        scid, socket_name = adb.generate_scid()
+        path = f"/data/local/tmp/waydroid-helper-scrcpy-{scid}.jar"
+        deployed = reverse = False
+        ready_at = None
+        job = None
+        phase = "listen"
+        try:
+            async with asyncio.timeout(28):
+                port = await self.server.listen(scid)
+                phase = "deploy scrcpy-server"
+                deployed = True
+                await adb.push_scrcpy_server(path)
+                phase = "set up adb reverse"
+                reverse = True
+                await adb.reverse_tunnel(socket_name, port)
+                phase = "start scrcpy-server"
+                job = await adb.start_scrcpy_server(scid, path)
+                phase = "control handshake"
+                await self._wait_for_handshake(job)
+                if not self.server.handshake_event.is_set():
+                    raise ConnectionError(self.server.disconnect_reason)
+            ready_at = asyncio.get_running_loop().time()
+            self.server.activate()
+            ended = asyncio.create_task(self.server.disconnected_event.wait())
+            try:
+                await asyncio.wait((ended, job.task()), return_when=asyncio.FIRST_COMPLETED)
+                if job.done():
+                    self.server.disconnect_reason = self._exit_reason(job)
+            finally:
+                ended.cancel()
+                await asyncio.gather(ended, return_exceptions=True)
+        except Exception as error:
+            detail = str(error) or type(error).__name__
+            if job is not None and job.stderr_text().strip() and not job.done():
+                detail = f"{detail}: {job.stderr_text().strip()}"
+            logger.warning("Control session %s, %s: %s", scid, phase, detail)
+        finally:
+            connected_for = asyncio.get_running_loop().time() - ready_at if ready_at is not None else 0
+            await self.server.close()
+            if job is not None:
+                await self._stop_job(job)
+            if reverse:
+                await self._remove(adb.remove_reverse_tunnel(socket_name))
+            if deployed and ready_at is None:
+                await self._remove(adb.remove_scrcpy_server(path))
+        return connected_for
 
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Failed to set up scrcpy on attempt %s", attempt + 1)
-                await asyncio.sleep(RETRY_DELAY_SECONDS)
+    async def _wait_for_handshake(self, job):
+        ready = asyncio.create_task(self.server.handshake_event.wait())
+        closed = asyncio.create_task(self.server.disconnected_event.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (ready, closed, job.task()), timeout=10,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if job.done():
+                raise ConnectionError(self._exit_reason(job))
+            if closed in done or self.server.disconnect_reason:
+                raise ConnectionError(self.server.disconnect_reason)
+            if ready not in done or not self.server.handshake_event.is_set():
+                raise TimeoutError("scrcpy-server did not send its handshake")
+        finally:
+            ready.cancel()
+            closed.cancel()
+            await asyncio.gather(ready, closed, return_exceptions=True)
 
-        return False
+    @staticmethod
+    def _exit_reason(job):
+        result = job.task().result()
+        output = result["stderr"].strip() or result["stdout"].strip()
+        return f"scrcpy-server exited ({result['returncode']})" + (f": {output}" if output else "")
 
-    async def close_server(self) -> None:
-        await self.server.close()
+    @staticmethod
+    async def _stop_job(job: SubprocessJob):
+        try:
+            await job.wait(timeout=0.5)
+        except TimeoutError:
+            with suppress(ProcessLookupError):
+                job.process.kill()
+            with suppress(TimeoutError):
+                await job.wait(timeout=2)
+        except OSError as error:
+            logger.debug("Could not reap scrcpy-server: %s", error)
 
-    async def cleanup(self) -> None:
-        if self.setup_task and not self.setup_task.done():
-            self.setup_task.cancel()
-            await asyncio.gather(self.setup_task, return_exceptions=True)
-        await self.adb_helper.remove_reverse_tunnel()
+    @staticmethod
+    async def _remove(operation):
+        try:
+            await operation
+        except Exception as error:
+            logger.debug("ADB control cleanup: %s", error)
+
+    async def close(self):
+        if self.task is not None and not self.task.done():
+            await self.server.wait_reset()
+            if not self.task.cancelling():
+                self.task.cancel()
+            await asyncio.shield(asyncio.gather(self.task, return_exceptions=True))

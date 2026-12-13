@@ -22,7 +22,10 @@ from gettext import gettext as _
 
 from gi.repository import Adw, GLib, GObject, Gtk
 
+from waydroid_helper.compat_widget import MessageDialog
+from waydroid_helper.extensions.ui.confirmation import confirm_and_uninstall
 from waydroid_helper.infobar import InfoBar
+from waydroid_helper.models import PropertyModel
 from waydroid_helper.host_integration import require_host_components
 from waydroid_helper.util import Task, logger, template
 from waydroid_helper.waydroid import PropsState, Waydroid
@@ -65,7 +68,7 @@ class PropsPage(Gtk.Box):
 
     # Removed complex signal management - no longer needed with new architecture!
 
-    def __init__(self, waydroid: Waydroid, **kargs):
+    def __init__(self, waydroid: Waydroid, *, extensions, **kargs):
         super().__init__(**kargs)
 
         default_dir = os.path.join(
@@ -76,6 +79,8 @@ class PropsPage(Gtk.Box):
         with open(os.path.join(data_dir, "data", "devices.json")) as f:
             self.items = json.load(f)
 
+        self._extensions = extensions
+        self._updating_gpu = False
         self.set_property("waydroid", waydroid)
         self._init_bindings()
 
@@ -129,60 +134,124 @@ class PropsPage(Gtk.Box):
         # Set up manual property synchronization (replaces bind_property)
         # self._setup_property_synchronization()
 
+    async def _init_gpu_combo_row(self):
+        try:
+            devices = await self.waydroid.get_gpu_info()
+        except Exception as error:
+            logger.warning("Could not enumerate host GPUs: %s", error)
+            devices = []
+        self._gpu_devices = devices
+        self.gpu_combo_row.connect("notify::selected-item", self._gpu_selected)
+        self.waydroid.subscribe_property("gpu", self._sync_gpu)
+        manager = self._extensions.extension_manager
+        manager.connect("installed-changed", self._sync_gpu)
+        manager.connect("catalog-updated", self._sync_gpu)
+        self._sync_gpu()
+
+        details = Gtk.Button(icon_name="dialog-information-symbolic", valign=Gtk.Align.CENTER)
+        details.add_css_class("flat")
+        details.set_tooltip_text(_("Graphics details"))
+        details.connect("clicked", lambda *_: self._task.create_task(self._show_graphics_info()))
+        self.gpu_combo_row.add_suffix(details)
+
+    def _sync_gpu(self, *_args):
+        manager = self._extensions.extension_manager
+        providers = {
+            ext.gpu_driver: ext for ext in manager.get_extensions()
+            if ext.gpu_driver and manager.recommend_release(ext)
+        }
+        drivers = {ext.id: driver for driver, ext in providers.items()}
+        self._graphics_package = next(
+            (pkg for pkg in manager.list_installed() if pkg.gpu_driver or pkg.extension_id in drivers),
+            None,
+        )
+        package = self._graphics_package
+        active_driver = (package.gpu_driver or drivers.get(package.extension_id)) if package else None
+        options = {}
+        for path, driver, label in self._gpu_devices:
+            provider = providers.get(driver)
+            if package and active_driver == driver:
+                name = provider.name if provider and provider.id == package.extension_id else package.package_name
+                options.setdefault(package.extension_id, f"{label} · {name}")
+            elif provider:
+                options.setdefault(provider.id, f"{label} · {provider.name}")
+            else:
+                options[path] = label
+
+        value = self.waydroid.waydroid_props.get_property("gpu") or ""
+        if package:
+            value = package.extension_id
+            options.setdefault(value, _("GPU unavailable"))
+            subtitle = _("Select a native GPU to uninstall the graphics extension.")
+        elif any(provider.id in options for provider in providers.values()):
+            subtitle = _("Selecting a GPU with an extension opens the installation dialog.")
+        else:
+            subtitle = _("Choose which GPU should be used by Waydroid")
+
+        row = self.gpu_combo_row
+        self._updating_gpu = True
+        try:
+            row.set_gpu_info(list(options.items()))
+            row.set_subtitle(subtitle)
+            if not row.set_selected_value(value):
+                row.set_selected_value("")
+        finally:
+            self._updating_gpu = False
+
+    def _gpu_selected(self, row, _spec):
+        if self._updating_gpu or self.waydroid.waydroid_props.get_property("state") != PropsState.READY:
+            return
+        value = row.get_selected_value()
+        manager = self._extensions.extension_manager
+        package = self._graphics_package
+        current = package.extension_id if package else self.waydroid.waydroid_props.get_property("gpu") or ""
+        if value is None or value == current:
+            return
+        extension = manager.get_extension(value)
+        if extension or package:
+            label = row.get_selected_label()
+            self._sync_gpu()
+            if manager.is_busy():
+                return
+            if extension:
+                release = manager.recommend_release(extension)
+                if release:
+                    page = self._extensions.open_detail_page(extension.id)
+                    page.prompt_install(release.id)
+            elif package:
+                self._task.create_task(confirm_and_uninstall(
+                    self.get_root(), manager, package.extension_id,
+                    message=_("Waydroid will switch to {0}. Open Android apps will close.").format(label),
+                    config_changes={PropertyModel.find_property("gpu").nick: value},
+                ))
+            return
+        self.waydroid.waydroid_props.set_property("gpu", value)
+        self.set_reveal(self.save_waydroid_notification_upgrade, True)
+
+    async def _show_graphics_info(self):
+        package = self._graphics_package
+        units = tuple(os.path.basename(p) for p in package.hooks.systemd_user.paths) if package else ()
+        info = await self.waydroid.get_graphics_info(units)
+        lines = [_("Vendor build: {0}").format(info.get("vendor") or _("Unknown"))]
+        for field, label in (
+            ("ro.hardware.egl", "EGL"),
+            ("ro.hardware.vulkan", "Vulkan"),
+            ("gralloc.gbm.device", _("Render node")),
+        ):
+            if info.get(field):
+                lines.append(f"{label}: {info[field]}")
+        for unit in units:
+            if info.get(unit):
+                lines.append(f"{unit}: {info[unit]}")
+        if not info.get("ro.hardware.egl"):
+            lines.append(_("Open Waydroid to see the active Android graphics settings."))
+        dialog = MessageDialog(heading=_("Graphics details"), body="\n".join(lines), parent=self.get_root())
+        dialog.add_response(Gtk.ResponseType.OK, _("OK"))
+        dialog.present()
+
     async def init_extra(self):
         tasks = []
-        update_gpu_combo_row = False
         update_device_combo_row = False
-
-        def on_gpu_property_changed(value):
-            """
-            model to ui
-            """
-            nonlocal update_gpu_combo_row
-            update_gpu_combo_row = True
-            try:
-                # 相同 index 的 selected-item 不会重复触发
-                self.gpu_combo_row.set_selected_value(value)
-            finally:
-                update_gpu_combo_row = False
-
-        def on_waydroid_combo_row_selected_item(
-            comborow: GpuComboRow, GParamObject: GObject.ParamSpec, name: str
-        ):
-            """
-            ui to model
-            """
-            nonlocal update_gpu_combo_row
-            if (
-                self.waydroid.waydroid_props.get_property("state") != PropsState.READY
-                or update_gpu_combo_row
-            ):
-                return
-
-            new_value = comborow.get_selected_value()
-
-            self.waydroid.waydroid_props.set_property(name, new_value)
-
-            self.set_reveal(self.save_waydroid_notification_upgrade, True)
-
-        async def init_gpu_combo_row():
-            try:
-                devices = await self.waydroid.get_gpu_info()
-            except Exception as error:
-                logger.warning("Could not enumerate host GPUs: %s", error)
-                devices = []
-            self.gpu_combo_row.set_gpu_info(devices)
-            self.gpu_combo_row.connect(
-                "notify::selected-item",
-                partial(
-                    on_waydroid_combo_row_selected_item,
-                    name=self.gpu_combo_row.get_name(),
-                ),
-            )
-            on_gpu_property_changed(
-                self.waydroid.waydroid_props.get_property(self.gpu_combo_row.get_name())
-            )
-            self.waydroid.subscribe_property("gpu", on_gpu_property_changed)
 
         # waydroid prop to selected
         def on_device_info_changed(*_args):
@@ -248,7 +317,7 @@ class PropsPage(Gtk.Box):
             self.waydroid.subscribe_property("ro-product-brand", on_device_info_changed)
             self.waydroid.subscribe_property("ro-product-model", on_device_info_changed)
 
-        tasks.append(init_gpu_combo_row())
+        tasks.append(self._init_gpu_combo_row())
         tasks.append(init_device_combo_row())
         await asyncio.gather(*tasks)
 

@@ -151,9 +151,11 @@ class KeyboardDefault(KeyboardBase):
         inject_mode: KeyInjectMode = KeyInjectMode.MIXED,
     ) -> None:
         self.event_bus = event_bus
-        self.last_key: int | None = None
-        self.key_repeat: int = 0
+        self._pressed: dict[int, tuple[AKeyCode, int]] = {}
         self.inject_mode = inject_mode
+
+    def reset(self) -> None:
+        self._pressed.clear()
 
     def convert_action(self, event: InputEvent) -> AKeyEventAction:
         if event.event_type == InputEventType.KEY_PRESS:
@@ -237,31 +239,33 @@ class KeyboardDefault(KeyboardBase):
             result = self.__text_processor(event)
         return result
 
-    def get_reapeat(self, keyval: int | None, action: AKeyEventAction) -> int:
-        if keyval is None:
-            return 0
-        if action == AKeyEventAction.DOWN:
-            if self.last_key == keyval:
-                self.key_repeat += 1
-            else:
-                self.last_key = keyval
-                self.key_repeat = 0
-        else:
-            self.last_key = None
-            self.key_repeat = 0
-        return self.key_repeat
-
     def __key_processor(self, event: InputEvent) -> bool:
-        action = self.convert_action(event)
-        key_code = self.convert_keycode(event)
-        if key_code is None:
+        identity = event.keycode or event.keyval
+        if identity is None:
             return False
+        action = self.convert_action(event)
+        if action == AKeyEventAction.UP:
+            pressed = self._pressed.pop(identity, None)
+            if pressed is None:
+                return False
+            key_code, _ = pressed
+            repeat = 0
+        elif identity in self._pressed:
+            key_code, repeat = self._pressed[identity]
+            repeat += 1
+            self._pressed[identity] = key_code, repeat
+        else:
+            key_code = self.convert_keycode(event)
+            if key_code is None:
+                return False
+            repeat = 0
+            self._pressed[identity] = key_code, repeat
         metastate = self.convert_mod(event.modifier_state)
 
         msg = InjectKeycodeMsg(
             action,
             key_code,
-            self.get_reapeat(event.keyval, action),
+            repeat,
             metastate,
         )
         self.event_bus.emit(Event[InjectKeycodeMsg](EventType.CONTROL_MSG, self, msg))

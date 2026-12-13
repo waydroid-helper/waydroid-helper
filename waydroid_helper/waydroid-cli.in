@@ -74,15 +74,14 @@ function get_android_id {
 }
 
 function get_gpu_info {
+    local render device driver pci_addr label
     for render in /dev/dri/renderD*; do
-        pci_path=$(readlink -f /sys/class/drm/$(basename "$render")/device)
-        pci_addr=$(basename "$pci_path")
-        gpu_info=$(lspci -nn -s "$pci_addr" | grep '\[03')
-
-        if [ -n "$gpu_info" ]; then
-            short_name=$(echo "$gpu_info" | sed -E 's/.*]:\s*(.*)\s*\[.*$/\1/')
-            echo "$render : $short_name"
-        fi
+        [[ -c $render ]] || continue
+        device="/sys/class/drm/${render##*/}/device"
+        driver=$(basename "$(readlink -f "$device/driver")")
+        pci_addr=$(basename "$(readlink -f "$device")")
+        label=$(lspci -nn -s "$pci_addr" 2>/dev/null | sed -nE 's/^.*\[03[[:xdigit:]]{2}\]: (.*) \[[[:xdigit:]]{4}:[[:xdigit:]]{4}\].*$/\1/p')
+        printf '%s:%s:%s\n' "$render" "$driver" "${label:-$driver ($render)}"
     done
 }
 
@@ -409,6 +408,11 @@ def apply_step(step, journal=None):
                 parser.read_file(fh)
         if not parser.has_section("properties"):
             parser.add_section("properties")
+        for key, value in step.get("config", {}).items():
+            if value:
+                parser["waydroid"][key] = value
+            else:
+                parser["waydroid"].pop(key, None)
         props = parser["properties"]
         for key in step.get("remove", []):
             props.pop(key, None)

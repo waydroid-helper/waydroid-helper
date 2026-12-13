@@ -1101,7 +1101,7 @@ msgid ""
 "Interpret mouse inputs as touch inputs. Enter the package names separated by "
 "\",\". Use the wildcard \"*\" to match all Apps"
 msgstr ""
-"將滑鼠輸入轉換為觸控輸入。以\",\"分隔包名輸入，使用通用符號\"*\"匹配所有應用"
+"將滑鼠輸入轉換為觸控輸入。以“,”分隔包名輸入，使用通用符號“*”匹配所有應用"
 "程式"
 
 #: data/ui/PropsPage.ui:101 data/ui/PropsPage.ui:120
@@ -1113,7 +1113,7 @@ msgid ""
 "Make the Apps appear as if connected to WiFi. Enter the package names "
 "separated by \",\". Use the wildcard \"*\" to match all Apps"
 msgstr ""
-"使應用程式認為已連線至 WiFi。以\",\"分隔包名輸入，使用通用符號\"*\"匹配所有應"
+"使應用程式認為已連線至 WiFi。以“,”分隔包名輸入，使用通用符號“*”匹配所有應"
 "用程式"
 
 #: data/ui/PropsPage.ui:129
@@ -1416,7 +1416,7 @@ msgstr "設定電腦輸入法…"
 
 #: waydroid_helper/controller/app/emulator_window.py:367
 msgid "Tap “Allow” in Android’s USB debugging prompt."
-msgstr "請在 Android 的 USB 偵錯提示中點選「允許」。"
+msgstr "請在 Android 的 USB 偵錯提示中點選“允許”。"
 
 #: waydroid_helper/controller/app/gamepad_preview.py:41
 #, python-format
@@ -1571,7 +1571,7 @@ msgstr "開啟控制項設定填寫巨集指令，再綁定執行巨集的按鍵
 
 #: waydroid_helper/controller/widgets/components/recorded_action.py:54
 msgid "Bind a recording made or imported from the Input recording menu"
-msgstr "使用「操作錄製」選單錄製或匯入操作，然後在此綁定"
+msgstr "使用“操作錄製”選單錄製或匯入操作，然後在此綁定"
 
 #: waydroid_helper/controller/widgets/components/repeated_click.py:56
 msgctxt "Controller Widgets"
@@ -1722,3 +1722,67 @@ msgctxt "Controller Widgets"
 msgid ""
 "Time to wait without mouse movement before lifting the virtual camera finger."
 msgstr "滑鼠無移動後等待多久自動抬起虛擬視角手指。"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "This extension registers the systemd user units below. They can start automatically and run code on the host as your user."
+msgstr "此擴充功能會註冊以下 systemd 使用者單元。這些單元可以自動啟動，並用你的使用者身分在宿主機上執行程式碼。"
+
+#: waydroid_helper/extensions/ui/confirmation.py
+msgid "Uninstallation stops and unregisters the systemd user units below."
+msgstr "解除安裝時會停止並取消註冊以下 systemd 使用者單元。"
+
+#: data/ui/PropsPage.ui
+msgid "Android rendering GPU"
+msgstr "Android 算繪顯示卡"
+
+#: waydroid_helper/props_page.py
+msgid "Graphics details"
+msgstr "圖形詳細資訊"
+
+#: waydroid_helper/props_page.py
+msgid "GPU unavailable"
+msgstr "顯示卡無法使用"
+
+#: waydroid_helper/props_page.py
+msgid "Select a native GPU to uninstall the graphics extension."
+msgstr "選擇原生顯示卡可解除安裝目前的圖形擴充功能。"
+
+#: waydroid_helper/props_page.py
+msgid "Selecting a GPU with an extension opens the installation dialog."
+msgstr "選擇帶有擴充功能的顯示卡時會開啟安裝對話方塊。"
+
+#: waydroid_helper/props_page.py
+msgid "Vendor build: {0}"
+msgstr "Vendor 建置版本：{0}"
+
+#: waydroid_helper/props_page.py
+msgid "Unknown"
+msgstr "未知"
+
+#: waydroid_helper/props_page.py
+msgid "Render node"
+msgstr "算繪節點"
+
+#: waydroid_helper/props_page.py
+msgid "Open Waydroid to see the active Android graphics settings."
+msgstr "啟動 Waydroid 後可檢視 Android 實際使用的圖形設定。"
+
+#: waydroid_helper/props_page.py
+msgid "Waydroid will switch to {0}. Open Android apps will close."
+msgstr "Waydroid 將切換至“{0}”，執行中的 Android 應用程式將關閉。"
+
+#: waydroid_helper/extensions/systemd_user.py
+msgid "The user unit {0} is already installed outside this extension. Remove it with its original installer first."
+msgstr "使用者單元 {0} 已由其他安裝程式註冊。請先使用原安裝程式解除安裝。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Package is missing the following systemd user units. {0}"
+msgstr "擴充功能套件缺少以下 systemd 使用者單元：{0}"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Another installed extension owns the following systemd user units. {0}"
+msgstr "以下 systemd 使用者單元已由其他擴充功能註冊：{0}"
+
+#: waydroid_helper/extensions/systemd_user.py
+msgid "The systemd user unit {0} already points to {1}."
+msgstr "systemd 使用者單元“{0}”已指向“{1}”。"

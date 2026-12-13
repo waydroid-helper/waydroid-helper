@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
@@ -88,6 +89,34 @@ class SourceSpec:
 
 
 @dataclass(frozen=True)
+class SystemdUserHooks:
+    link: tuple[str, ...] = ()
+    enable: tuple[str, ...] = ()
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        return self.link + self.enable
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> SystemdUserHooks:
+        if not isinstance(raw, dict) or raw.keys() - {"link", "enable"}:
+            raise ValueError("systemd_user expects link and enable lists")
+        units = []
+        for action in ("link", "enable"):
+            paths = raw.get(action, [])
+            if not isinstance(paths, list) or not all(
+                isinstance(path, str) and re.fullmatch(r"host/[A-Za-z0-9_.-]+\.(service|socket)", path)
+                for path in paths
+            ):
+                raise ValueError(f"systemd_user.{action} expects paths to service or socket units under host/")
+            units.append(tuple(paths))
+        hooks = cls(*units)
+        if len(hooks.paths) != len(set(hooks.paths)):
+            raise ValueError("systemd_user unit paths must be unique")
+        return hooks
+
+
+@dataclass(frozen=True)
 class HooksSpec:
     props: dict[str, str] = field(default_factory=dict)
     pre_install: list[dict[str, Any]] = field(default_factory=list)
@@ -98,6 +127,7 @@ class HooksSpec:
     post_remove: list[dict[str, Any]] = field(default_factory=list)
     notices: dict[str, str] = field(default_factory=dict)
     seccomp_allow: tuple[str, ...] = ()
+    systemd_user: SystemdUserHooks = field(default_factory=SystemdUserHooks)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> HooksSpec:
@@ -115,6 +145,7 @@ class HooksSpec:
             post_remove=list(raw.get("post_remove") or []),
             notices={str(k): str(v) for k, v in (raw.get("notices") or {}).items()},
             seccomp_allow=tuple(syscalls),
+            systemd_user=SystemdUserHooks.from_dict(raw.get("systemd_user", {})),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -128,6 +159,10 @@ class HooksSpec:
             "post_remove": list(self.post_remove),
             "notices": dict(self.notices),
             "seccomp_allow": list(self.seccomp_allow),
+            "systemd_user": {
+                "link": list(self.systemd_user.link),
+                "enable": list(self.systemd_user.enable),
+            },
         }
 
     def phase_steps(self, phase: str) -> list[dict[str, Any]]:
@@ -200,6 +235,7 @@ class Extension:
     legacy_variant_map: dict[str, str] = field(default_factory=dict)
     variants: tuple[Variant, ...] = ()
     releases: tuple[Release, ...] = ()
+    gpu_driver: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Extension:
@@ -210,6 +246,7 @@ class Extension:
             summary=str(data.get("summary") or ""),
             description=str(data.get("description") or data.get("summary") or ""),
             homepage=str(data.get("homepage") or ""),
+            gpu_driver=str(data.get("gpu_driver") or ""),
             tags=tuple(str(t) for t in (data.get("tags") or [])),
             provides=tuple(str(p) for p in (data.get("provides") or [])),
             conflicts=tuple(str(c) for c in (data.get("conflicts") or [])),
@@ -357,6 +394,7 @@ class InstalledPackage:
     hooks: HooksSpec = field(default_factory=HooksSpec)
     installed_at: int = field(default_factory=lambda: int(time.time()))
     legacy_dir_name: str | None = None
+    gpu_driver: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -373,6 +411,7 @@ class InstalledPackage:
             "hooks": self.hooks.to_dict(),
             "installed_at": self.installed_at,
             "legacy_dir_name": self.legacy_dir_name,
+            "gpu_driver": self.gpu_driver,
         }
 
     @classmethod
@@ -389,6 +428,7 @@ class InstalledPackage:
             conflicts=[str(c) for c in (data.get("conflicts") or [])],
             hooks=HooksSpec.from_dict(data.get("hooks")),
             installed_at=int(data.get("installed_at") or 0),
+            gpu_driver=str(data.get("gpu_driver") or ""),
             legacy_dir_name=str(data["legacy_dir_name"]) if data.get("legacy_dir_name") else None,
         )
 

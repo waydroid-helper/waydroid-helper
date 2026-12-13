@@ -72,7 +72,7 @@ class DefaultEventHandler(InputEventHandler):
 
     def can_handle(self, event: InputEvent) -> bool:
         """默认处理器可以处理所有事件"""
-        return self.enabled
+        return True
 
     def handle_event(self, event: InputEvent) -> bool:
         """处理默认事件"""
@@ -85,6 +85,8 @@ class DefaultEventHandler(InputEventHandler):
                 event.event_type in self._MOUSE_EVENT_TYPES
                 and self.pointer_input_ownership.blocks_default_mouse_input()
             ):
+                if event.event_type == InputEventType.MOUSE_RELEASE:
+                    self.mouse_handler.click_processor(event)
                 logger.debug(
                     "Default mouse input %s suppressed while pointer is owned by %s",
                     event.event_type,

@@ -71,7 +71,6 @@ class Aim(BaseWidget):
         "Controller Widgets",
         "FPS staple: drag to game's view area, pair with Fire for mouse-aim shooting. Resize box to match in-game rotation zone.",
     )
-    IS_REENTRANT = True  # 支持可重入，实现长按瞄准功能
 
     # 固定圆形区域大小
     CIRCLE_SIZE = 50
@@ -663,7 +662,7 @@ class Aim(BaseWidget):
             self._cancel_idle_timer()
 
     def _schedule_reset_after_up_flush(self, generation: int) -> bool:
-        scheduler = self.runtime_context.schedule_after_control_flush
+        scheduler = self.runtime_context.schedule_after_control_barrier
         if scheduler is None:
             return False
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from gi.repository import GLib
 from gi.repository.GObject import ParamSpec
 
-from waydroid_helper.util.android_image import get_image_android_version
+from waydroid_helper.util.android_image import get_image_android_version, get_image_vendor_build
 from waydroid_helper.util.host import host_app_file, host_command
 from waydroid_helper.util import SubprocessError, SubprocessJob, SubprocessManager, logger
 from waydroid_helper.models import SessionState
@@ -163,8 +163,8 @@ class WaydroidSDK:
             shell=False, env={"LC_ALL": "C"},
         ).get()
 
-    async def get_gpu_info(self) -> list[tuple[str, str]]:
-        """Return (render node, label) pairs from the unprivileged host helper."""
+    async def get_gpu_info(self) -> list[tuple[str, str, str]]:
+        """Return render nodes, kernel drivers and display labels."""
         command = host_command(
             "/bin/bash", host_app_file(os.environ["WAYDROID_CLI_PATH"]), "get_gpu_info",
             env={"LC_ALL": "C"},
@@ -174,13 +174,25 @@ class WaydroidSDK:
         ).get()
         devices = []
         for line in result["stdout"].splitlines():
-            path, separator, label = line.partition(":")
-            if separator:
-                path, label = path.strip(), label.strip()
-                if path and label:
-                    devices.append((path, label))
+            fields = line.split(":", 2)
+            if len(fields) == 3 and fields[0].startswith("/dev/dri/"):
+                devices.append((fields[0], fields[1], fields[2]))
         return devices
-    
+
+    async def user_unit_states(self, names: tuple[str, ...]) -> dict[str, str]:
+        result = await self._subprocess.submit(
+            shlex.join(host_command(
+                "systemctl", "--user", "show", "-p", "Id,SubState",
+                *names,
+            )), shell=False, timeout=5,
+        ).get()
+        units = {}
+        for block in result["stdout"].strip().split("\n\n"):
+            fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            if "Id" in fields and "SubState" in fields:
+                units[fields["Id"]] = fields["SubState"]
+        return units
+
     async def restart_container(self, wait: bool = False) -> bool:
         """"""
         try:
@@ -480,21 +492,20 @@ class ConfigManager:
             logger.error(f"Failed to save config: {e}")
             return False
     
-    async def get_android_version(self) -> str:
-        """Get Android version from system image"""
-        if not self._config_cache:
-            if not self.load_config():
-                return ""
-        
-        try:
-            system_image_path = os.path.join(
-                self._config_cache.get("waydroid", "images_path"), "system.img"
-            )
-            return await get_image_android_version(system_image_path, self._subprocess)
-        except Exception as e:
-            logger.error(f"Failed to get Android version: {e}")
+    def _image_path(self, image: str) -> str:
+        if not self._config_cache and not self.load_config():
             return ""
-    
+        directory = self._config_cache.get(
+            "waydroid", "images_path", fallback="/var/lib/waydroid/images"
+        )
+        return os.path.join(directory, image)
+
+    async def get_android_version(self) -> str:
+        return await get_image_android_version(self._image_path("system.img"), self._subprocess)
+
+    async def get_vendor_build(self) -> str:
+        return await get_image_vendor_build(self._image_path("vendor.img"), self._subprocess)
+
     # def reset_privileged_properties(self):
     #     """Reset all privileged properties to defaults (in memory only)"""
     #     if not self._config_cache:

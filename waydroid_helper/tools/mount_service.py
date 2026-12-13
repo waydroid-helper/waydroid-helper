@@ -3,6 +3,8 @@ import json
 import os
 import pwd
 import re
+import select
+import signal
 import stat
 import subprocess
 import tempfile
@@ -212,6 +214,7 @@ class MountManager:
         self.runner = runner
         self.authorizer = authorizer or self._default_authorize
         self.passwd_lookup = passwd_lookup
+        self.on_mounts_changed: Callable[[int], None] | None = None
         if mnt_id_lookup is not None:
             self._mnt_id_lookup: Callable[[int], int] | None = mnt_id_lookup
         elif mountinfo_path == MOUNTINFO_PATH:
@@ -304,6 +307,10 @@ class MountManager:
             except OSError:
                 pass
             raise
+        # SetMounts can persist a partial update before reporting an unmount
+        # error. Notify observers of every committed configuration change.
+        if self.on_mounts_changed is not None:
+            self.on_mounts_changed(caller_uid)
 
     def _canonicalize_absolute(self, raw_path: str, label: str) -> str:
         path = str(raw_path)
@@ -795,10 +802,25 @@ class MountManager:
         return self._unmount_if_bindfs(target_str)
 
 
+# One request per line. Android commands must not consume the next request.
+_USER_QUERY = """
+while read -r request; do
+    user=
+    if [ "$(getprop sys.boot_completed)" = 1 ]; then
+        user=$(cmd activity get-current-user </dev/null 2>/dev/null) || user=
+    fi
+    echo "$user"
+done
+"""
+
+
 class MountService(dbus.service.Object):
     def __init__(self, manager: MountManager | None = None):
         self.bus = dbus.SystemBus()
         self.manager = manager or MountManager()
+        self.manager.on_mounts_changed = self.MountsChanged
+        self._user_query: subprocess.Popen[bytes] | None = None
+        self._idle_source = 0
         bus_name = dbus.service.BusName("id.waydro.Mount", bus=self.bus)
         dbus.service.Object.__init__(self, bus_name, "/org/waydro/Mount")
 
@@ -829,9 +851,7 @@ class MountService(dbus.service.Object):
     )
     def AddMount(self, source, target, sender=None):
         caller_uid = self._caller_uid(sender)
-        result = self.manager.add_mount(caller_uid, sender, str(source), str(target))
-        self.MountsChanged(dbus.UInt32(caller_uid))
-        return result
+        return self.manager.add_mount(caller_uid, sender, str(source), str(target))
 
     @dbus.service.method(
         "id.waydro.Mount",
@@ -841,9 +861,7 @@ class MountService(dbus.service.Object):
     )
     def RemoveMount(self, source, target, sender=None):
         caller_uid = self._caller_uid(sender)
-        result = self.manager.remove_mount(caller_uid, sender, str(source), str(target))
-        self.MountsChanged(dbus.UInt32(caller_uid))
-        return result
+        return self.manager.remove_mount(caller_uid, sender, str(source), str(target))
 
     @dbus.service.method(
         "id.waydro.Mount",
@@ -854,9 +872,7 @@ class MountService(dbus.service.Object):
     def SetMounts(self, mounts, sender=None):
         caller_uid = self._caller_uid(sender)
         pairs = [(str(source), str(target)) for source, target in mounts]
-        result = self.manager.set_mounts(caller_uid, sender, pairs)
-        self.MountsChanged(dbus.UInt32(caller_uid))
-        return result
+        return self.manager.set_mounts(caller_uid, sender, pairs)
 
     @dbus.service.method(
         "id.waydro.Mount",
@@ -895,30 +911,60 @@ class MountService(dbus.service.Object):
             pass
         return ""
 
+    def _close_user_query(self) -> bool:
+        self._idle_source = 0
+        proc, self._user_query = self._user_query, None
+        if proc is not None:
+            proc.stdin.close()
+            proc.stdout.close()
+            try:
+                proc.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                # Terminate the waiting lxc-attach along with the Waydroid CLI.
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        return GLib.SOURCE_REMOVE
+
     @dbus.service.method("id.waydro.Mount", in_signature="", out_signature="s")
     def GetCurrentUser(self):
+        if self._idle_source:
+            GLib.source_remove(self._idle_source)
+            self._idle_source = 0
         try:
-            boot_check = subprocess.run(
-                ["waydroid", "shell", "--", "sh", "-c", "getprop sys.boot_completed"],
-                capture_output=True,
-                text=True,
-                timeout=5,
+            # Starting a shell in a frozen container would thaw it until shell exit.
+            container = self.bus.get_object(
+                "id.waydro.Container", "/ContainerManager", introspect=False
             )
-            boot_completed = boot_check.stdout.strip()
-            if boot_completed != "1":
-                return ""
-            result = subprocess.run(
-                ["waydroid", "shell", "--", "sh", "-c", "am get-current-user"],
-                capture_output=True,
-                text=True,
-                timeout=5,
+            session = container.GetSession(
+                dbus_interface="id.waydro.ContainerManager", timeout=2
             )
-            output = result.stdout.strip()
-            if "Can't find service: activity" in output:
+            if session.get("state") != "RUNNING":
+                self._close_user_query()
                 return ""
-            return output
-        except Exception:
-            return ""
+
+            proc = self._user_query
+            if proc is None or proc.poll() is not None:
+                self._close_user_query()
+                proc = subprocess.Popen(
+                    ["waydroid", "shell", "--", "sh", "-c", _USER_QUERY],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    bufsize=0,
+                    start_new_session=True,
+                )
+                self._user_query = proc
+
+            proc.stdin.write(b"\n")
+            if select.select([proc.stdout], [], [], 2)[0]:
+                reply = proc.stdout.readline()
+                if reply:
+                    self._idle_source = GLib.timeout_add_seconds(6, self._close_user_query)
+                    value = reply.strip()
+                    return value.decode("ascii") if value.isdigit() else ""
+        except (OSError, dbus.DBusException):
+            pass
+        self._close_user_query()
+        return ""
 
 
 def start():
