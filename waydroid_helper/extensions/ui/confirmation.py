@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 from gettext import gettext as _
 
 from gi.repository import Gtk
 
 from waydroid_helper.compat_widget import MessageDialog
 from waydroid_helper.extensions.manager import ExtensionManager
-from waydroid_helper.host_integration import show_host_install_dialog
+from waydroid_helper.ui.host_integration import show_host_install_dialog
 from waydroid_helper.util import logger
 from waydroid_helper.util.host import MissingHostComponents
 
@@ -46,26 +45,13 @@ async def confirm_operation(
             Gtk.ResponseType.CANCEL if destructive else Gtk.ResponseType.OK
         )
 
-    future: asyncio.Future[tuple[str, ...] | None] = asyncio.get_running_loop().create_future()
-
-    def on_response(_dialog: MessageDialog, response: Gtk.ResponseType | str) -> None:
-        # GTK sends numeric response IDs; Libadwaita sends their nicknames.
-        # Pass only the names shown in this dialog so that later changes to the
-        # installation plan cannot implicitly authorize restoring other rules.
-        if response in (Gtk.ResponseType.OK, Gtk.ResponseType.OK.value_nick):
-            choice = ()
-        elif release_candidates and response in (
-            Gtk.ResponseType.APPLY, Gtk.ResponseType.APPLY.value_nick
-        ):
-            choice = release_candidates
-        else:
-            choice = None
-        if not future.done():
-            future.set_result(choice)
-
-    dialog.connect("response", on_response)
-    dialog.present()
-    return await future
+    response = await dialog.wait_response()
+    if response == Gtk.ResponseType.OK:
+        return ()
+    if response == Gtk.ResponseType.APPLY:
+        # Only the names shown to the user can be approved for restoration.
+        return release_candidates
+    return None
 
 
 def show_error(parent: Gtk.Window | None, heading: str, message: str) -> None:

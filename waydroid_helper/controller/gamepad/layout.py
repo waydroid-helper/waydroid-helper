@@ -3,7 +3,8 @@
 from math import hypot
 import re
 
-from .gamepad_hardware import DEVICE_IDS
+from .hardware import DEVICE_IDS
+from waydroid_helper.util.numeric import clamp
 
 # Keys in the SVGs follow SDL's physical button positions. libmanette emits
 # Linux input codes, even when it applied an SDL mapping internally.
@@ -161,7 +162,7 @@ class TriggerAxes:
                 travel = 0
             elif inverted:
                 travel = 1 - travel
-            yield name, max(0.0, min(1.0, travel))
+            yield name, clamp(travel, 0.0, 1.0)
 
     def available(self, device, mapped):
         if mapped:

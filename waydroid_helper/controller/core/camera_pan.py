@@ -13,6 +13,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
+from waydroid_helper.util.numeric import clamp
 
 
 DEFAULT_BATCH_INTERVAL_S = 0.008  # 8 ms (~125 Hz)
@@ -89,20 +90,20 @@ class PanBounds:
         max_dev_x = float(dev_w - 1)
         max_dev_y = float(dev_h - 1)
 
-        min_x = max(0.0, min(max_dev_x, left * scale_x))
-        min_y = max(0.0, min(max_dev_y, top * scale_y))
+        min_x = clamp(left * scale_x, 0.0, max_dev_x)
+        min_y = clamp(top * scale_y, 0.0, max_dev_y)
         # Valid integer device pixel coordinates are [0, dev_w - 1] and [0, dev_h - 1].
-        max_x = max(0.0, min(max_dev_x, right * scale_x))
-        max_y = max(0.0, min(max_dev_y, bottom * scale_y))
+        max_x = clamp(right * scale_x, 0.0, max_dev_x)
+        max_y = clamp(bottom * scale_y, 0.0, max_dev_y)
         if max_x < min_x or max_y < min_y:
             return None
 
-        ratio_x = max(0.0, min(1.0, float(anchor_ratio_x)))
-        ratio_y = max(0.0, min(1.0, float(anchor_ratio_y)))
+        ratio_x = clamp(float(anchor_ratio_x), 0.0, 1.0)
+        ratio_y = clamp(float(anchor_ratio_y), 0.0, 1.0)
         raw_anchor_x = (rect_x + rect_w * ratio_x) * scale_x
         raw_anchor_y = (rect_y + rect_h * ratio_y) * scale_y
-        anchor_x = max(min_x, min(max_x, raw_anchor_x))
-        anchor_y = max(min_y, min(max_y, raw_anchor_y))
+        anchor_x = clamp(raw_anchor_x, min_x, max_x)
+        anchor_y = clamp(raw_anchor_y, min_y, max_y)
 
         return cls(
             min_x=min_x,
@@ -121,8 +122,8 @@ class PanBounds:
         return host_dx * self.scale_x, host_dy * self.scale_y
 
     def quantize(self, x: float, y: float) -> tuple[int, int]:
-        px = max(0, min(self.device_width - 1, round(x)))
-        py = max(0, min(self.device_height - 1, round(y)))
+        px = clamp(round(x), 0, self.device_width - 1)
+        py = clamp(round(y), 0, self.device_height - 1)
         return px, py
 
 
@@ -170,9 +171,9 @@ def clip_segment_to_bounds(
     elif dy < 0.0 and end_y < bounds.min_y:
         t = min(t, max(0.0, (bounds.min_y - y) / dy))
 
-    t = max(0.0, min(1.0, t))
-    hit_x = max(bounds.min_x, min(bounds.max_x, x + dx * t))
-    hit_y = max(bounds.min_y, min(bounds.max_y, y + dy * t))
+    t = clamp(t, 0.0, 1.0)
+    hit_x = clamp(x + dx * t, bounds.min_x, bounds.max_x)
+    hit_y = clamp(y + dy * t, bounds.min_y, bounds.max_y)
     rem_x = dx - (hit_x - x)
     rem_y = dy - (hit_y - y)
 
@@ -459,8 +460,8 @@ class CameraPanSession:
         if not self.recenter:
             # Without edge recentering, clamp each axis independently so pushing
             # diagonally against one wall still lets the free axis pan.
-            clamped_x = max(bounds.min_x, min(bounds.max_x, cur_x + dx))
-            clamped_y = max(bounds.min_y, min(bounds.max_y, cur_y + dy))
+            clamped_x = clamp(cur_x + dx, bounds.min_x, bounds.max_x)
+            clamped_y = clamp(cur_y + dy, bounds.min_y, bounds.max_y)
             self._current_pos = (clamped_x, clamped_y)
             self._emit_move_if_changed(clamped_x, clamped_y, bounds)
             return FlushResult()

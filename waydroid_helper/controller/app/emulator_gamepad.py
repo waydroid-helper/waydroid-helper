@@ -7,7 +7,7 @@ from math import hypot
 import gi
 from gi.repository import Gio
 
-from waydroid_helper.gamepad_layout import TriggerAxes, artwork_for_device, button_labels_for, physical_button_code
+from waydroid_helper.controller.gamepad.layout import TriggerAxes, artwork_for_device, button_labels_for, physical_button_code
 from waydroid_helper.controller.core.event_bus import Event, EventType, GamepadTrigger
 from waydroid_helper.controller.core.handler.event_handlers import (
     InputEvent,

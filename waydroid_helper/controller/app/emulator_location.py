@@ -8,7 +8,7 @@ from gettext import gettext as _
 from gi.repository import GLib
 
 from waydroid_helper.sdk import PropertyManager
-from waydroid_helper.controller.app.emulator_display import device_command
+from waydroid_helper.util.adb_helper import device_command
 
 
 @dataclass(frozen=True)

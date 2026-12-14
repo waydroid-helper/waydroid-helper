@@ -49,7 +49,6 @@ class ModelController(GObject.Object):
         self.config_manager = ConfigManager()
 
         # Task management
-        self._task = Task()
         self._status_update_lock = asyncio.Lock()
         self._session_owned: bool | None = None
         self._status_retry = 0
@@ -75,9 +74,9 @@ class ModelController(GObject.Object):
         if not owner:
             self.property_model.set_property("boot-completed", False)
         if initial:
-            self._task.create_task(self._initial_status_check())
+            Task.create_task(self._initial_status_check())
         else:
-            self._task.create_task(self._update_session_status())
+            Task.create_task(self._update_session_status())
 
     def _retry_status(self):
         if not self._status_retry:
@@ -106,15 +105,15 @@ class ModelController(GObject.Object):
 
     def _schedule_status_update(self) -> bool:
         self._status_retry = 0
-        self._task.create_task(self._update_session_status())
+        Task.create_task(self._update_session_status())
         return GLib.SOURCE_REMOVE
 
     def _schedule_error_recovery(self) -> bool:
         # External initialization can complete without starting a session.
         if self.session_model.get_property("state") == SessionState.UNINITIALIZED:
-            self._task.create_task(self._update_session_status())
+            Task.create_task(self._update_session_status())
         else:
-            self._task.create_task(self._run_error_recovery())
+            Task.create_task(self._run_error_recovery())
         return GLib.SOURCE_CONTINUE
 
     async def _run_error_recovery(self):

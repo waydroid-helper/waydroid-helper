@@ -2,52 +2,26 @@ import asyncio
 import os
 import re
 from enum import IntEnum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import dbus
-import gi
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
 from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
-from waydroid_helper.compat_widget import MessageDialog, SharedFolderDialog
-from waydroid_helper.host_integration import (
+from waydroid_helper.util.task import Task
+from waydroid_helper.compat_widget import MessageDialog
+from .shared_folder_dialog import SharedFolderDialog
+from .host_integration import (
     require_host_components,
     show_host_install_dialog,
 )
 from waydroid_helper.util import SubprocessManager, logger
 from waydroid_helper.util.host import FLATPAK, host_config_dir
+from waydroid_helper.util.mount import call_mount_service, extract_android_user_id
 
-MOUNT_BUS_NAME = "id.waydro.Mount"
-MOUNT_OBJECT_PATH = "/org/waydro/Mount"
-MOUNT_INTERFACE_NAME = "id.waydro.Mount"
 POLKIT_DBUS_TIMEOUT = 300
-
-
-def _extract_android_user_id(target: str) -> str | None:
-    if not target or "\0" in target:
-        return None
-    parts = PurePosixPath(os.path.abspath(target)).parts
-    for idx in range(2, len(parts) - 4):
-        if parts[idx : idx + 3] == ("waydroid", "data", "media"):
-            candidate = parts[idx + 3]
-            if candidate.isascii() and candidate.isdigit():
-                return candidate
-    return None
-
-
-def _call_mount_service(method_name: str, *args, timeout: float = 25.0):
-    bus = dbus.SystemBus(private=True)
-    try:
-        obj = bus.get_object(MOUNT_BUS_NAME, MOUNT_OBJECT_PATH)
-        iface = dbus.Interface(obj, MOUNT_INTERFACE_NAME)
-        method = getattr(iface, method_name)
-        return method(*args, timeout=timeout)
-    finally:
-        bus.close()
 
 
 def _format_dbus_error(error: Exception) -> str:
@@ -166,7 +140,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         self._migration_row: Adw.ActionRow | None = None
         self._subprocess: SubprocessManager = SubprocessManager()
 
-        asyncio.create_task(self.load_mounts())
+        Task.create_task(self.load_mounts())
 
     def _legacy_override_path(self) -> str:
         drop_in_dir = (
@@ -203,7 +177,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         )
 
     def _on_add_button_clicked(self, button: Gtk.Button):
-        asyncio.create_task(self._add_folder())
+        Task.create_task(self._add_folder())
 
     async def _add_folder(self):
         if not await require_host_components(self.get_root(), shared_folders=True):
@@ -215,12 +189,12 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         self.dialog.present()
 
     def _on_dialog_saved(self, dialog: SharedFolderDialog, source: str, target: str):
-        asyncio.create_task(self._save_folder(source, target))
+        Task.create_task(self._save_folder(source, target))
         return True
 
     async def get_current_user(self) -> str:
         try:
-            return str(await asyncio.to_thread(_call_mount_service, "GetCurrentUser")).strip()
+            return str(await asyncio.to_thread(call_mount_service, "GetCurrentUser")).strip()
         except Exception as e:
             logger.debug(f"Could not query current Waydroid user: {e}")
             return ""
@@ -234,12 +208,12 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         uid = dbus.UInt32(os.getuid())
         gid = dbus.UInt32(os.getgid())
         for source, target in pairs:
-            android_uid = _extract_android_user_id(os.path.realpath(target))
+            android_uid = extract_android_user_id(os.path.realpath(target))
             if android_uid != current_user:
                 continue
             try:
                 result = await asyncio.to_thread(
-                    _call_mount_service, "BindMount", source, target, uid, gid
+                    call_mount_service, "BindMount", source, target, uid, gid
                 )
                 if int(result["returncode"]) != 0:
                     logger.warning(
@@ -253,7 +227,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         expanded_target = os.path.expanduser(target)
         try:
             result = await asyncio.to_thread(
-                _call_mount_service,
+                call_mount_service,
                 "AddMount",
                 expanded_source,
                 expanded_target,
@@ -278,7 +252,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         self._on_list_updated(None, 0, 0, 0)
 
     async def _refresh_mounts_from_service(self) -> list[tuple[str, str]]:
-        raw_mounts = await asyncio.to_thread(_call_mount_service, "ListMounts")
+        raw_mounts = await asyncio.to_thread(call_mount_service, "ListMounts")
         pairs = [(str(source), str(target)) for source, target in raw_mounts]
         self._set_list_items(pairs)
         return pairs
@@ -308,7 +282,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         self.add(row)
 
     def _on_migrate_clicked(self, button: Gtk.Button) -> None:
-        asyncio.create_task(self._migrate_legacy_folders())
+        Task.create_task(self._migrate_legacy_folders())
 
     async def _cleanup_legacy_override_file(self) -> None:
         drop_in_file = Path(self._legacy_override_path())
@@ -347,7 +321,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
 
         try:
             await asyncio.to_thread(
-                _call_mount_service,
+                call_mount_service,
                 "SetMounts",
                 merged,
                 timeout=POLKIT_DBUS_TIMEOUT,
@@ -439,7 +413,7 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
             except Exception as e:
                 logger.error(e)
 
-        asyncio.create_task(_restart_service())
+        Task.create_task(_restart_service())
 
     def _create_shared_folder_row(self, item: SharedFolder) -> SharedFolderRow:
         row = SharedFolderRow(item)
@@ -447,14 +421,14 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
         return row
 
     def _on_folder_removed(self, row: SharedFolderRow, folder: SharedFolder):
-        asyncio.create_task(self._remove_folder(folder))
+        Task.create_task(self._remove_folder(folder))
 
     async def _remove_folder(self, folder: SharedFolder):
         if not await require_host_components(self.get_root(), shared_folders=True):
             return
         try:
             await asyncio.to_thread(
-                _call_mount_service,
+                call_mount_service,
                 "RemoveMount",
                 folder.source,
                 folder.target,

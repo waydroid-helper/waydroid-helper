@@ -1,13 +1,13 @@
 """Header controls for the embedded Android display."""
 
-import asyncio
 import re
 from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from waydroid_helper.controller.android.keycodes import AKeyCode
-from waydroid_helper.controller.app.emulator_display import device_command
+from waydroid_helper.util.adb_helper import device_command
+from waydroid_helper.util.task import Task
 from waydroid_helper.controller.app.emulator_tabs import EmulatorTabs
 from waydroid_helper.controller.app.mapping_panel import MappingPanel, MappingEditorBar
 
@@ -237,7 +237,7 @@ class EmulatorToolbar:
         action(recording, "import-input", _("Import recording"), window.recorder.load)
         action(recording, "export-input", _("Export recording"), window.recorder.export)
         model.append_submenu(_("Input recording"), recording)
-        action(model, "location", _("Virtual location"), lambda: asyncio.create_task(tools.virtual_location()))
+        action(model, "location", _("Virtual location"), lambda: Task.create_task(tools.virtual_location()))
 
         utilities = Gio.Menu()
         action(utilities, "screenshot", _("Screenshot"), tools.screenshot)

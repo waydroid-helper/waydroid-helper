@@ -1,10 +1,5 @@
-import gi
-
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.weak_ref import connect_weakly
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk, GObject  # type: ignore
 from gettext import gettext as _

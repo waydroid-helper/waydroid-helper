@@ -1,13 +1,22 @@
 # pyright: reportUnknownArgumentType=false, reportUnknownParameterType=false, reportMissingParameterType=false
 import asyncio
-from dataclasses import dataclass, field
-from collections import deque
 import os
-import sys
 import shlex
+import sys
+from collections import deque
+from collections.abc import Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field
 from typing import TypedDict
 
-from .host import APPIMAGE_DIR, adb_environment, host_environment, system_command
+from .host import APPIMAGE_DIR, FLATPAK, adb_environment, host_environment, system_command
+
+Command = str | Sequence[str]
+
+
+def _command_text(command: Command) -> str:
+    """Keep job labels printable without round-tripping argv through the shell."""
+    return command if isinstance(command, str) else shlex.join(command)
 
 
 _APPIMAGE_PATH = os.environ.get("APPIMAGE") if APPIMAGE_DIR else None
@@ -22,7 +31,7 @@ async def launch_helper(*args: str) -> asyncio.subprocess.Process:
         launcher = [sys.executable]
     else:
         launcher = [sys.executable, os.path.abspath(sys.argv[0])]
-    env = host_environment() if APPIMAGE_DIR else os.environ.copy()
+    env = host_environment()
     env.pop("WAYDROID_HELPER_EMULATOR", None)
     return await asyncio.create_subprocess_exec(*launcher, *args, env=env)
 
@@ -168,7 +177,7 @@ class SubprocessJob:
 
 class SubprocessManager:
     _instance = None # pyright: ignore[reportUnannotatedClassAttribute]
-    _semaphore: asyncio.Semaphore | None = None
+    _semaphore: asyncio.Semaphore
 
     def __new__(cls, *args, **kwargs):
         if cls._instance is None:
@@ -176,155 +185,140 @@ class SubprocessManager:
             cls._semaphore = asyncio.Semaphore(10)
         return cls._instance
 
-    def is_running_in_flatpak(self):
-        return "container" in os.environ
+    def is_running_in_flatpak(self) -> bool:
+        return FLATPAK
 
     async def _spawn_process_unlocked(
         self,
-        command: str,
+        command: Command,
         flag: bool = False,
         env: dict[str, str] | None = None,
         shell: bool = False,
+        *,
+        stdin: int | None = None,
+        stderr: int = asyncio.subprocess.PIPE,
+        system_path: bool = True,
     ) -> asyncio.subprocess.Process:
-        if self._semaphore is None:
-            raise RuntimeError("Semaphore is not initialized")
-
+        # Only a string explicitly marked as shell input may contain shell syntax.
+        # Preserve argv boundaries for script bodies, empty properties and paths
+        # chosen through file portals. Never split an already tokenized command.
         if shell:
+            if not isinstance(command, str):
+                raise TypeError("shell=True requires a command string")
             return await asyncio.create_subprocess_shell(
-                command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=host_environment(env, system_path=True),
-                preexec_fn=os.setsid if flag else None,
+                command, stdin=stdin, stdout=asyncio.subprocess.PIPE, stderr=stderr,
+                env=host_environment(env, system_path=system_path),
+                start_new_session=flag,
             )
-        argv = shlex.split(command)
-        if argv[0] == "adb":
-            env_vars = adb_environment(env)
-        else:
-            env_vars = host_environment(env, system_path=True)
+        argv = shlex.split(command) if isinstance(command, str) else list(command)
+        if not argv:
+            raise ValueError("Command cannot be empty")
+        env_vars = (
+            adb_environment(env) if argv[0] == "adb"
+            else host_environment(env, system_path=system_path)
+        )
         return await asyncio.create_subprocess_exec(
             *system_command(argv, env=env),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env_vars,
-            preexec_fn=os.setsid if flag else None,
+            stdin=stdin, stdout=asyncio.subprocess.PIPE, stderr=stderr,
+            env=env_vars, start_new_session=flag,
         )
 
-    async def _spawn_process(
+    async def spawn(
         self,
-        command: str,
+        command: Command,
+        *,
         flag: bool = False,
         env: dict[str, str] | None = None,
         shell: bool = False,
+        stdin: int | None = None,
+        stderr: int = asyncio.subprocess.PIPE,
+        system_path: bool = True,
     ) -> asyncio.subprocess.Process:
-        if self._semaphore is None:
-            raise RuntimeError("Semaphore is not initialized")
+        """Open a stream owned by the caller, who must drain and reap the child.
 
+        Limit concurrent launches only. A long-lived ADB pipe or an extension
+        transaction can need another command to finish before it can exit.
+        Holding a slot for the whole protocol could deadlock nested commands.
+        """
         async with self._semaphore:
             return await self._spawn_process_unlocked(
-                command=command,
-                flag=flag,
-                env=env,
-                shell=shell,
+                command, flag, env, shell, stdin=stdin, stderr=stderr, system_path=system_path,
             )
 
     async def start(
         self,
-        command: str,
+        command: Command,
         flag: bool = False,
         key: str | None = None,
         env: dict[str, str] | None = None,
         shell: bool = False,
     ) -> SubprocessJob:
-        process = await self._spawn_process(
-            command=command,
-            flag=flag,
-            env=env,
-            shell=shell,
-        )
-        job = SubprocessJob(
-            command=command,
-            key=key if key else command,
-            process=process,
-        )
+        label = _command_text(command)
+        process = await self.spawn(command, flag=flag, env=env, shell=shell)
+        job = SubprocessJob(command=label, key=key or label, process=process)
         job.start_capture()
         return job
 
-    async def _run_and_collect(
+    async def run_bytes(
         self,
-        command: str,
+        command: Command,
+        *,
         flag: bool = False,
-        key: str | None = None,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
         shell: bool = False,
-    ) -> SubprocessResult:
-        if self._semaphore is None:
-            raise RuntimeError("Semaphore is not initialized")
-
+        system_path: bool = True,
+    ) -> tuple[int, bytes, bytes]:
+        """Collect a finite command without decoding binary output or interpreting status."""
         async with self._semaphore:
             process = await self._spawn_process_unlocked(
-                command=command,
-                flag=flag,
-                env=env,
-                shell=shell,
+                command, flag, env, shell, system_path=system_path,
             )
             try:
-                if timeout is None:
-                    stdout, stderr = await process.communicate()
-                else:
-                    stdout, stderr = await asyncio.wait_for(
-                        process.communicate(),
-                        timeout=timeout,
-                    )
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+            except (TimeoutError, asyncio.CancelledError):
+                # The child can exit between checking its status and kill().
+                # Finish draining the pipes as well, since a paused StreamReader
+                # can otherwise prevent asyncio from completing process.wait().
                 if process.returncode is None:
-                    process.kill()
-                await process.wait()
+                    with suppress(ProcessLookupError):
+                        process.kill()
+                await process.communicate()
                 raise
-
-            result :SubprocessResult= {
-                "command": command,
-                "key": key if key else command,
-                "returncode": process.returncode if process.returncode is not None else 1,
-                "stdout": stdout.decode(),
-                "stderr": stderr.decode(),
-                "process": None,  # 进程已完成，不需要跟踪
-            }
-            # print(
-            #     json.dumps(
-            #         result,
-            #         sort_keys=True,
-            #         indent=4,
-            #         separators=(", ", ": "),
-            #         ensure_ascii=False,
-            #     )
-            # )
-            if result["returncode"] != 0:
-                raise SubprocessError(result["returncode"], result["stderr"])
-
-            return result
+            assert process.returncode is not None
+            return process.returncode, stdout, stderr
 
     def submit(
         self,
-        command: str,
+        command: Command,
         flag: bool = False,
         key: str | None = None,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
         shell: bool = False,
     ) -> SubprocessJob:
+        # Snapshot mutable argument lists before handing execution to the loop.
+        if not isinstance(command, str):
+            command = tuple(command)
+        label = _command_text(command)
+
+        async def collect() -> SubprocessResult:
+            code, stdout, stderr = await self.run_bytes(
+                command, flag=flag, env=env, timeout=timeout, shell=shell,
+            )
+            if code:
+                raise SubprocessError(code, stderr)
+            return {
+                "command": label,
+                "key": key or label,
+                "returncode": code,
+                "stdout": stdout.decode(errors="replace"),
+                "stderr": stderr.decode(errors="replace"),
+                "process": None,
+            }
+
         return SubprocessJob(
-            command=command,
-            key=key if key else command,
-            _result_task=asyncio.create_task(
-                self._run_and_collect(
-                    command=command,
-                    flag=flag,
-                    key=key,
-                    env=env,
-                    timeout=timeout,
-                    shell=shell,
-                )
-            ),
+            command=label,
+            key=key or label,
+            _result_task=asyncio.create_task(collect()),
         )

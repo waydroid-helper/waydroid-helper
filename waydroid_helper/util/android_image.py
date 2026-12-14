@@ -1,7 +1,5 @@
 """Read build properties from the installed Waydroid system and vendor images."""
 
-import shlex
-
 from . import host
 from .log import logger
 from .subprocess_manager import SubprocessError, SubprocessManager
@@ -36,7 +34,7 @@ async def _image_property(
         property_file, *_DEBUGFS_DIRECTORIES,
     )
     try:
-        result = await subprocess.submit(shlex.join(command), timeout=10).get()
+        result = await subprocess.submit(command, timeout=10).get()
         for line in result["stdout"].splitlines():
             name, _, value = line.partition("=")
             if name == key and value.strip():

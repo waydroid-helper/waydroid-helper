@@ -1,17 +1,15 @@
 import asyncio
-import math
 import time
 from enum import Enum
 from gettext import pgettext
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+from waydroid_helper.util.task import Task
 from waydroid_helper.controller.widgets.base import control_art as art
 
 if TYPE_CHECKING:
     from cairo import Context, Surface
-    from gi.repository import Gtk
     from waydroid_helper.controller.platform import PlatformBase
-    from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
 from waydroid_helper.controller.android.input import (AMotionEventAction,
                                                       AMotionEventButtons)
@@ -31,6 +29,7 @@ from waydroid_helper.controller.widgets.config import (
     create_switch_config,
 )
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 
 
 class FireDragState(Enum):
@@ -45,6 +44,7 @@ class FireDragState(Enum):
 class Fire(BaseWidget):
     MAPPING_MODE_WIDTH = 30
     MAPPING_MODE_HEIGHT = 30
+    EDIT_REGION_NAME = "按键映射"
     WIDGET_NAME = pgettext("Controller Widgets", "Fire")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -121,7 +121,7 @@ class Fire(BaseWidget):
         self.aim_triggered = False
         self._active_aim_source = None
         if self._drag_state in {FireDragState.ACTIVATING, FireDragState.ACTIVE}:
-            asyncio.create_task(self._release_after_aim_released())
+            Task.create_task(self._release_after_aim_released())
         elif self.pointer_id_manager.get_allocated_id(self) is not None:
             w, h = self.screen_geometry.get_host_resolution()
             self._send_touch_event(
@@ -328,12 +328,6 @@ class Fire(BaseWidget):
         self.event_bus.emit(Event(EventType.AIM_RESUME_REQUEST, self, payload))
         return bool(payload["handled"])
 
-    def _set_root_cursor(self, cursor_name: str) -> None:
-        root = self.get_root()
-        if root:
-            root = cast("Gtk.Window", root)
-            root.set_cursor_from_name(cursor_name)
-
     def _adopt_pointer_session_for_drag(self, pointer_platform: Any) -> bool:
         """Route an already-locked Aim pointer session to Fire.
 
@@ -371,7 +365,7 @@ class Fire(BaseWidget):
     def _on_platform_pointer_unlocked(self) -> None:
         if self._drag_state in {FireDragState.ACTIVATING, FireDragState.ACTIVE}:
             logger.debug("Compositor unlocked Fire drag-shot pointer; exiting aiming session")
-            asyncio.create_task(self._release_after_compositor_unlock())
+            Task.create_task(self._release_after_compositor_unlock())
 
     async def _release_after_compositor_unlock(self) -> None:
         if not await self._claim_drag_release():
@@ -490,9 +484,9 @@ class Fire(BaseWidget):
         # Drag shot has no widget/radius limit; this clamp only keeps the
         # serialized touch coordinates inside the valid Android surface.
         if w > 0:
-            x = max(0.0, min(float(w - 1), x))
+            x = clamp(x, 0.0, float(w - 1))
         if h > 0:
-            y = max(0.0, min(float(h - 1), y))
+            y = clamp(y, 0.0, float(h - 1))
         return x, y
 
     async def _activate_drag_shot(self) -> None:
@@ -773,7 +767,7 @@ class Fire(BaseWidget):
         if self._drag_shot_enabled:
             state = self._drag_state
             if state in {FireDragState.ACTIVATING, FireDragState.ACTIVE}:
-                asyncio.create_task(self._release_drag_shot())
+                Task.create_task(self._release_drag_shot())
             # Drag-shot owns the complete press lifecycle. Even if activation
             # ended before this callback arrived, the release must not fall
             # through to the ordinary Fire path and emit an unmatched UP.
@@ -857,25 +851,3 @@ class Fire(BaseWidget):
             self._drag_pos = None
             self._drag_device_resolution = None
             self._last_sent_drag_px = None
-
-    def get_editable_regions(self) -> list["EditableRegion"]:
-        """获取可编辑区域列表 - 支持多区域编辑的widget应重写此方法"""
-        return [
-            {
-                "id": "default",
-                "name": "按键映射",
-                "bounds": (0, 0, self.width, self.height),
-                "get_keys": lambda: self.final_keys.copy(),
-                "set_keys": lambda keys: setattr(
-                    self, "final_keys", set(keys) if keys else set()
-                ),
-            }
-        ]
-
-    @property
-    def center_x(self):
-        return self.x + self.width / 2
-
-    @property
-    def center_y(self):
-        return self.y + self.height / 2

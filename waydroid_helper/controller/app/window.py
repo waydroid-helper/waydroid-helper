@@ -18,6 +18,7 @@ gi.require_version("Gdk", "4.0")
 from gi.events import GLibEventLoopPolicy
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
+from waydroid_helper.util.task import Task
 from waydroid_helper.compat_widget import PropertyAnimationTarget
 from waydroid_helper.config.models import RootConfig
 from waydroid_helper.controller.app.input_event_factory import (
@@ -430,7 +431,7 @@ class MappingWindow(Adw.Window):
     def request_shutdown(self):
         if not self._is_closing:
             self._is_closing = True
-            asyncio.create_task(self._shutdown())
+            Task.create_task(self._shutdown())
 
     async def _shutdown(self):
         try:

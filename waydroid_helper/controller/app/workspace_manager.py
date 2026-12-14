@@ -13,6 +13,7 @@ from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
 from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.decorators.resize_geometry import ResizeGeometryCalculator
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 
 
 class WorkspaceHost(Protocol):
@@ -303,8 +304,8 @@ class WorkspaceManager:
             window_width = self.fixed.get_allocated_width()
             window_height = self.fixed.get_allocated_height()
             
-            new_x = max(0, min(new_x, window_width - widget_bounds[2]))
-            new_y = max(0, min(new_y, window_height - widget_bounds[3]))
+            new_x = clamp(new_x, 0, window_width - widget_bounds[2])
+            new_y = clamp(new_y, 0, window_height - widget_bounds[3])
         
         self.host.fixed_move(self.dragging_widget, new_x, new_y)
         

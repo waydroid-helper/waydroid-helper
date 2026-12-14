@@ -14,4 +14,7 @@ services = {"mount": "mount_service.py", "monitor": "monitor_service.py"}
 if len(sys.argv) != 2 or sys.argv[1] not in services:
     raise SystemExit("Expected mount or monitor")
 service = Path(__file__).resolve().with_name(services[sys.argv[1]])
+# Python -I excludes the script directory. Only add the administrator-installed
+# directory next to this launcher, never a path from the working directory.
+sys.path.insert(0, str(service.parent))
 runpy.run_path(str(service))["start"]()

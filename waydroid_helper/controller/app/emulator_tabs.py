@@ -3,7 +3,7 @@
 from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk
-from waydroid_helper.util.host import FLATPAK, host_data_dir
+from waydroid_helper.util.host import APP_ID, FLATPAK, host_data_dir, waydroid_data_dir
 
 try:
     from gi.repository.GioUnix import DesktopAppInfo
@@ -29,7 +29,7 @@ def _app_metadata(package):
                     return title, gicon
         except GLib.Error:
             pass
-        icon_path = data / "waydroid/data/icons" / f"{package}.png"
+        icon_path = waydroid_data_dir() / "icons" / f"{package}.png"
         if icon_path.is_file():
             return title, Gio.FileIcon.new(Gio.File.new_for_path(str(icon_path)))
         return title, None
@@ -61,7 +61,7 @@ class EmulatorTabs:
         self.home_page.set_tooltip(_("Android Home"))
         self.home_page.set_icon(
             Gio.ThemedIcon.new_from_names(
-                ["waydroid", "com.jaoushingan.WaydroidHelper"]
+                ["waydroid", APP_ID]
             )
         )
         self.tab_bar = Adw.TabBar(

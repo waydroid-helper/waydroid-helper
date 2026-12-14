@@ -9,6 +9,7 @@ from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.base.touch_control import TouchControl
 from waydroid_helper.controller.widgets.decorators import Editable, Resizable
 from waydroid_helper.controller.widgets.decorators.resize_geometry import ResizeStrategy
+from waydroid_helper.util.numeric import clamp
 
 
 @Editable
@@ -30,7 +31,7 @@ class GamepadSkillCasting(TouchControl):
         return self.width / 2
 
     def get_edit_chrome_radius(self):
-        return max(5, min(24, self.radius - 4))
+        return clamp(self.radius - 4, 5, 24)
 
     def draw_widget_content(self, cr, width, height):
         cx, cy = width / 2, height / 2

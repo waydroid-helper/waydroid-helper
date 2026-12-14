@@ -8,25 +8,15 @@ import asyncio
 from waydroid_helper.controller.widgets.base import control_art as art
 from enum import Enum
 from gettext import gettext as _, pgettext
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from cairo import Context, Surface
-    from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
-
-from waydroid_helper.controller.android.input import (
-    AMotionEventAction,
-    AMotionEventButtons,
-)
+from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core import (
-    Event,
     EventType,
     KeyCombination,
     ControllerRuntimeContext,
 )
-from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.handler.event_handlers import InputEvent
-from waydroid_helper.controller.widgets.base.touch_control import TouchControl
+from waydroid_helper.controller.widgets.base.touch_control import TouchControl, emit_primary_touch
 from waydroid_helper.controller.core.key_system import bound_trigger
 from waydroid_helper.controller.widgets.base.trigger_repeat import TriggerRepeat
 from waydroid_helper.controller.widgets.config import (
@@ -36,6 +26,7 @@ from waydroid_helper.controller.widgets.config import (
 )
 from waydroid_helper.controller.widgets.decorators import Editable
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 
 
 class OperatingMethod(Enum):
@@ -50,6 +41,7 @@ class RepeatedClick(TouchControl):
     """重复点击组件 - 圆形半透明蓝色按钮"""
 
     # 组件元数据
+    EDIT_REGION_NAME = "按键映射"
     WIDGET_NAME = pgettext("Controller Widgets", "Repeated Click")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -66,25 +58,7 @@ class RepeatedClick(TouchControl):
 
     @property
     def MAPPING_MODE_WIDTH(self):
-        """根据文字长度计算映射模式宽度，与draw_mapping_mode_background的逻辑保持一致"""
-        if self.text:
-            # 估算文字宽度：对于12px的Arial字体
-            # 英文数字字符平均约7-8px，为保险起见用8px
-            # 中文字符约12px，这里简化统一按8px估算（略保守）
-            estimated_text_width = len(self.text) * 8
-
-            # 加上左右内边距 (padding_x = 8 * 2 = 16)
-            padding_x = 8
-            rect_width = estimated_text_width + 2 * padding_x
-
-            # 确保最小宽度 24，与draw_mapping_mode_background一致
-            rect_width = max(rect_width, 24)
-
-            # 为了保险起见，再加4px缓冲，确保不会被截断
-            return rect_width + 4
-        else:
-            # 无文字时的默认宽度，与draw_mapping_mode_background的default保持一致
-            return 24 + 4  # 24是最小宽度，+4是缓冲
+        return self._mapping_label_width()
 
     def __init__(
         self,
@@ -137,7 +111,7 @@ class RepeatedClick(TouchControl):
         sample = event.data
         if self.mapping_mode and sample.name == self._variable_trigger():
             try:
-                peak = max(1, min(100, int(self.get_config_value("clicks_per_second"))))
+                peak = clamp(int(self.get_config_value("clicks_per_second")), 1, 100)
             except (ValueError, TypeError):
                 return
             self.trigger_repeat.update(sample.device, sample.travel, peak)
@@ -206,46 +180,18 @@ class RepeatedClick(TouchControl):
         finally:
             self.pointer_id_manager.release(self)
 
-    def _send_touch_event(
-        self,
-        action: AMotionEventAction,
-        pointer_id: int,
-        root_width: int,
-        root_height: int,
-        pressure: float = 1.0,
-    ) -> None:
-        """发送触摸事件的辅助方法"""
-        msg = InjectTouchEventMsg(
-            action=action,
-            pointer_id=pointer_id,
-            position=(int(self.center_x), int(self.center_y), root_width, root_height),
-            device_resolution=self.screen_geometry.get_device_resolution_for_client(
-                root_width,
-                root_height,
-            ),
-            pressure=pressure,
-            action_button=AMotionEventButtons.PRIMARY,
-            buttons=(
-                AMotionEventButtons.PRIMARY if action == AMotionEventAction.DOWN else 0
-            ),
-        )
-        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
-
     async def _send_click_sequence(
         self, root_width: int, root_height: int, pointer_id: int
     ) -> None:
         """发送一次完整的点击序列（DOWN + UP）"""
-        self._send_touch_event(
-            AMotionEventAction.DOWN, pointer_id, root_width, root_height, 1.0
-        )
+        size = root_width, root_height
+        emit_primary_touch(self, AMotionEventAction.DOWN, pointer_id, self.center, size=size)
         # An IME transition can cancel this task between DOWN and UP.
         # Finish the same contact before the outer task recycles its pointer ID.
         try:
             await asyncio.sleep(0.001)
         finally:
-            self._send_touch_event(
-                AMotionEventAction.UP, pointer_id, root_width, root_height, 0.0
-            )
+            emit_primary_touch(self, AMotionEventAction.UP, pointer_id, self.center, size=size)
 
     def stop_gesture(self):
         self.trigger_repeat.stop()
@@ -267,7 +213,7 @@ class RepeatedClick(TouchControl):
             except ValueError:
                 logger.warning("Invalid repeated click rate")
                 return True
-            self._click_task = asyncio.create_task(self._repeat_click(1 / max(1, min(rate, 100))))
+            self._click_task = asyncio.create_task(self._repeat_click(1 / clamp(rate, 1, 100)))
         return True
 
     def on_key_released(
@@ -284,29 +230,8 @@ class RepeatedClick(TouchControl):
             except ValueError:
                 logger.warning("Invalid repeated click count")
                 return True
-            self._click_task = asyncio.create_task(self._repeat_click(1 / 20, max(1, min(count, 999))))
+            self._click_task = asyncio.create_task(self._repeat_click(1 / 20, clamp(count, 1, 999)))
         return True
-
-    def get_editable_regions(self) -> list["EditableRegion"]:
-        return [
-            {
-                "id": "default",
-                "name": "按键映射",
-                "bounds": (0, 0, self.width, self.height),
-                "get_keys": lambda: self.final_keys.copy(),
-                "set_keys": lambda keys: setattr(
-                    self, "final_keys", set(keys) if keys else set()
-                ),
-            }
-        ]
-
-    @property
-    def center_x(self):
-        return self.x + self.width / 2
-
-    @property
-    def center_y(self):
-        return self.y + self.height / 2
 
     def setup_config(self) -> None:
         """设置配置项"""

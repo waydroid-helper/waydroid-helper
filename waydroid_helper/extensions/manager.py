@@ -4,20 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from gettext import gettext as _
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import GLib, GObject
+from gi.repository import GObject
 
 from waydroid_helper.extensions.downloader import ExtensionDownloader
 from waydroid_helper.extensions.hooks import (
@@ -51,13 +47,16 @@ from waydroid_helper.extensions.resolver import (
     recommend_release,
     recommend_variant,
 )
+from waydroid_helper.extensions.runner import CommandRunner, default_command_runner
 from waydroid_helper.extensions.systemd_user import SystemdUserTransaction
 from waydroid_helper.models import SessionState as WaydroidState
 from waydroid_helper.util.arch import host as detect_host_arch
 from waydroid_helper.util.host import (
-    FLATPAK, check_host_components, host_command, host_data_dir, host_environment, system_command,
+    app_cache_dir, check_host_components, cli_path, host_command,
+    privileged_command, waydroid_data_dir,
 )
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.task import Task
 
@@ -72,43 +71,6 @@ ANDROID_VERSION_TO_SDK: dict[str, str] = {
     "14": "34",
     "15": "35",
 }
-
-LineHandler = Callable[[str], Awaitable[bool] | None]
-CommandRunner = Callable[
-    [list[str], dict[str, str] | None, LineHandler | None],
-    Awaitable[int],
-]
-
-
-async def default_command_runner(
-    argv: list[str],
-    env: dict[str, str] | None = None,
-    on_line: LineHandler | None = None,
-) -> int:
-    proc = await asyncio.create_subprocess_exec(
-        *system_command(argv, env=env),
-        stdin=asyncio.subprocess.PIPE if "run_tx" in argv else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        env=host_environment(env, system_path=not FLATPAK),
-    )
-    assert proc.stdout is not None
-    try:
-        async for raw_line in proc.stdout:
-            line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
-            answer = on_line(line) if on_line else None
-            if answer is not None:
-                accepted = await answer
-                assert proc.stdin is not None
-                proc.stdin.write(b"ok\n" if accepted else b"abort\n")
-                await proc.stdin.drain()
-        return await proc.wait()
-    finally:
-        if proc.stdin is not None:
-            proc.stdin.close()
-        if proc.returncode is None:
-            # EOF tells the worker to roll back, including when this task is cancelled.
-            await proc.communicate()
 
 
 class ExtensionManager(GObject.Object):
@@ -148,12 +110,9 @@ class ExtensionManager(GObject.Object):
         if waydroid is not None:
             self.set_property("waydroid", waydroid)
 
-        project_name = os.getenv("PROJECT_NAME", "waydroid-helper")
         self.repository = ExtensionRepository(storage_dir, remote_base=remote_base)
         self.storage_dir = self.repository.storage_dir
-        self.cache_dir = Path(
-            cache_dir or os.path.join(GLib.get_user_cache_dir(), project_name)
-        )
+        self.cache_dir = Path(cache_dir) if cache_dir else app_cache_dir()
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -168,13 +127,12 @@ class ExtensionManager(GObject.Object):
         # _fetch_lock serializes remote metadata fetches so slow network I/O never blocks _lock.
         self._fetch_lock = asyncio.Lock()
         self._lock = asyncio.Lock()
-        self._task = Task()
         self._active_op: tuple[str, str, str] | None = None
         self._last_progress: dict[str, tuple[str, str, float]] = {}
-        self._operation_logs: dict[str, list[str]] = {}
+        self._operation_logs: dict[str, deque[str]] = {}
 
         if auto_init:
-            self._task.create_task(self.initialize())
+            Task.create_task(self.initialize())
 
     @property
     def current_android_version(self) -> str:
@@ -193,7 +151,7 @@ class ExtensionManager(GObject.Object):
         return self._active_op is not None
 
     def get_operation_logs(self, extension_id: str) -> list[str]:
-        return list(self._operation_logs.get(extension_id, []))
+        return list(self._operation_logs.get(extension_id, ()))
 
     def get_last_progress(self, extension_id: str) -> tuple[str, str, float] | None:
         return self._last_progress.get(extension_id)
@@ -241,6 +199,13 @@ class ExtensionManager(GObject.Object):
                     self.state = ExtensionManagerState.ERROR
                     self.emit("installed-changed")
 
+    async def _record_refresh_failure(self, error: Exception) -> None:
+        logger.error("Failed to refresh v2 extension catalog: %s", error)
+        async with self._lock:
+            self.error_message = str(error)
+            if self.state != ExtensionManagerState.READY:
+                self.state = ExtensionManagerState.ERROR
+
     async def refresh_catalog(self) -> bool:
         async with self._fetch_lock:
             try:
@@ -249,11 +214,7 @@ class ExtensionManager(GObject.Object):
                     await self._commit_catalog(catalog)
                 return True
             except Exception as exc:
-                logger.error(f"Failed to refresh v2 extension catalog: {exc}")
-                async with self._lock:
-                    self.error_message = str(exc)
-                    if self.state != ExtensionManagerState.READY:
-                        self.state = ExtensionManagerState.ERROR
+                await self._record_refresh_failure(exc)
                 return False
 
     # --- Query helpers ---
@@ -362,11 +323,7 @@ class ExtensionManager(GObject.Object):
             try:
                 catalog = await self.repository.fetch_remote_index()
             except Exception as exc:
-                logger.error(f"Failed to refresh v2 extension catalog: {exc}")
-                async with self._lock:
-                    self.error_message = str(exc)
-                    if self.state != ExtensionManagerState.READY:
-                        self.state = ExtensionManagerState.ERROR
+                await self._record_refresh_failure(exc)
                 message = _("Could not refresh the extension catalog.")
                 raise RuntimeError(f"{message}\n{exc}") from exc
 
@@ -424,30 +381,55 @@ class ExtensionManager(GObject.Object):
         message: str,
         fraction: float,
     ) -> None:
-        clamped = max(0.0, min(1.0, fraction))
+        clamped = clamp(fraction, 0.0, 1.0)
         self._last_progress[extension_id] = (stage, message, clamped)
         self.emit("operation-progress", extension_id, release_id, stage, message, clamped)
 
     def _emit_log(self, extension_id: str, line: str) -> None:
-        buf = self._operation_logs.setdefault(extension_id, [])
-        buf.append(line)
-        if len(buf) > 1000:
-            del buf[: len(buf) - 1000]
+        self._operation_logs[extension_id].append(line)
         self.emit("operation-log", extension_id, line)
 
-    def _fail_operation(self, extension_id: str, release_id: str, error: Exception) -> None:
-        self._emit_log(extension_id, f"ERROR: {error}")
-        last = self.get_last_progress(extension_id)
-        self._emit_progress(extension_id, release_id, "failed", _("Operation failed: {0}").format(error),
-                            last[2] if last else 0.0)
-        self._active_op = None
-        self.emit("operation-failed", extension_id, release_id, str(error))
+    @contextmanager
+    def _operation(self, plan: OperationPlan, release_id: str) -> Iterator[None]:
+        """Publish one operation lifecycle while the caller holds the operation lock.
 
-    def _cli_path(self) -> str:
-        return os.environ.get("WAYDROID_CLI_PATH", "waydroid-cli")
-
-    def _waydroid_data_dir(self) -> Path:
-        return host_data_dir() / "waydroid" / "data"
+        The transaction owns rollback and unwinds before this context exits.
+        Observers of a terminal signal can therefore read the final installed
+        records and immediately offer another action, even after cancellation.
+        """
+        extension_id = plan.extension.id
+        kind = plan.kind.value
+        self._operation_logs[extension_id] = deque(maxlen=1000)
+        self._last_progress.pop(extension_id, None)
+        self._active_op = (extension_id, release_id, kind)
+        try:
+            self.emit("operation-started", extension_id, release_id, kind)
+            self._emit_log(extension_id, f"Starting {kind} for {extension_id}@{release_id}")
+            yield
+        except (Exception, asyncio.CancelledError) as error:
+            if isinstance(error, asyncio.CancelledError):
+                message = _("Operation cancelled")
+            else:
+                logger.exception("Operation failed for %s@%s", extension_id, release_id)
+                message = _("Operation failed: {0}").format(error)
+            self._emit_log(extension_id, message)
+            last = self.get_last_progress(extension_id)
+            self._emit_progress(extension_id, release_id, "failed", message, last[2] if last else 0.0)
+            self._active_op = None
+            self.emit("operation-failed", extension_id, release_id, str(error) or message)
+            raise
+        else:
+            message = _("Uninstalled") if plan.kind == OperationKind.UNINSTALL else _("Completed")
+            self._emit_progress(extension_id, release_id, "completed", message, 1.0)
+            self._emit_log(extension_id, f"Successfully completed {kind}.")
+            self._active_op = None
+            self.emit("installed-changed")
+            self.emit(
+                "operation-completed", extension_id, release_id, kind,
+                json.dumps(plan.notices, ensure_ascii=False),
+            )
+        finally:
+            self._active_op = None
 
     async def _set_session(self, running: bool) -> None:
         waydroid = self.waydroid
@@ -459,7 +441,7 @@ class ExtensionManager(GObject.Object):
         change = waydroid.start_session if running else waydroid.stop_session
         if not await change():
             raise RuntimeError(_("Could not start Waydroid") if running else _("Could not stop Waydroid"))
-        if waydroid.state != target and not await wait_for_state(waydroid, target):
+        if not await wait_for_state(waydroid, target):
             raise RuntimeError(_("Timed out waiting for the Waydroid session"))
 
     async def _prepare_runtime(self) -> None:
@@ -488,7 +470,7 @@ class ExtensionManager(GObject.Object):
                 checkpoints[len(steps)] = phase
             for step in batch:
                 if step["action"] == "rm_apk":
-                    paths = resolve_installed_apk_data_paths(step["apks"], self._waydroid_data_dir())
+                    paths = resolve_installed_apk_data_paths(step["apks"], waydroid_data_dir())
                     if paths:
                         steps.append({"action": "rm_data", "paths": paths})
                 steps.append(step)
@@ -620,7 +602,7 @@ class ExtensionManager(GObject.Object):
             json.dump({"steps": steps, "checkpoints": checkpoints}, plan)
             plan.flush()
             try:
-                rc = await self._run_command(["pkexec", self._cli_path(), "run_tx", plan.name], None, on_line)
+                rc = await self._run_command(privileged_command("run_tx", plan.name), None, on_line)
                 if phase_error:
                     raise phase_error
                 if rc == 126 and not current_phase and not last_error:
@@ -664,12 +646,11 @@ class ExtensionManager(GObject.Object):
                 if c.extension_id in self.installed
             ]
             await check_host_components()
-            self._active_op = (extension_id, release.id, plan.kind.value)
-            self._operation_logs[extension_id] = []
-            self.emit("operation-started", extension_id, release.id, plan.kind.value)
-
-            work_dir = None
-            try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            with (
+                self._operation(plan, release.id),
+                tempfile.TemporaryDirectory(prefix="extension-build-", dir=self.cache_dir) as work_dir,
+            ):
                 # Stage 1: Streaming download & checksum verification (0% -> 35%).
                 self._emit_progress(
                     extension_id,
@@ -677,10 +658,6 @@ class ExtensionManager(GObject.Object):
                     "downloading",
                     _("Downloading {0} {1}...").format(plan.extension.name, release.version),
                     0.02,
-                )
-                self._emit_log(
-                    extension_id,
-                    f"Starting {plan.kind.value} for {extension_id}@{release.id}",
                 )
 
                 def on_dl_progress(fname: str, downloaded: int, total: int) -> None:
@@ -698,9 +675,7 @@ class ExtensionManager(GObject.Object):
                         frac = 0.20
                     self._emit_progress(extension_id, release.id, "downloading", msg, frac)
 
-                self.cache_dir.mkdir(parents=True, exist_ok=True)
-                work_dir = tempfile.TemporaryDirectory(prefix="extension-build-", dir=self.cache_dir)
-                startdir = Path(work_dir.name)
+                startdir = Path(work_dir)
                 await self.downloader.download_release(
                     extension_id, release, self.arch, startdir, on_progress=on_dl_progress
                 )
@@ -715,7 +690,7 @@ class ExtensionManager(GObject.Object):
                     0.38,
                 )
                 build_argv = [
-                    self._cli_path(),
+                    cli_path(),
                     "call_package",
                     str(startdir),
                     release.package_name,
@@ -782,28 +757,7 @@ class ExtensionManager(GObject.Object):
                     host_progress_range=(0.55, 0.97),
                 )
 
-                self._emit_progress(
-                    extension_id, release.id, "completed", _("Completed"), 1.0
-                )
-                self._emit_log(extension_id, f"Successfully completed {plan.kind.value}.")
-                self._active_op = None
-                self.emit("installed-changed")
-                self.emit(
-                    "operation-completed",
-                    extension_id,
-                    release.id,
-                    plan.kind.value,
-                    json.dumps(list(plan.notices), ensure_ascii=False),
-                )
-                return plan
-            except Exception as exc:
-                logger.error(f"Operation failed for {extension_id}@{release.id}: {exc}")
-                self._fail_operation(extension_id, release.id, exc)
-                raise
-            finally:
-                self._active_op = None
-                if work_dir is not None:
-                    work_dir.cleanup()
+            return plan
 
     async def uninstall_extension(
         self, extension_id: str, *, restore_seccomp: tuple[str, ...] = (), config_changes: dict[str, str] | None = None
@@ -819,16 +773,7 @@ class ExtensionManager(GObject.Object):
             if exec_plan.pre_runtime_steps or exec_plan.host_steps or exec_plan.post_runtime_steps:
                 await check_host_components()
 
-            self._active_op = (extension_id, inst.release_id, OperationKind.UNINSTALL.value)
-            self._operation_logs[extension_id] = []
-            self.emit(
-                "operation-started",
-                extension_id,
-                inst.release_id,
-                OperationKind.UNINSTALL.value,
-            )
-
-            try:
+            with self._operation(plan, inst.release_id):
                 self._emit_progress(
                     extension_id,
                     inst.release_id,
@@ -836,11 +781,6 @@ class ExtensionManager(GObject.Object):
                     _("Uninstalling {0}...").format(plan.extension.name),
                     0.10,
                 )
-                self._emit_log(
-                    extension_id,
-                    f"Starting uninstall for {extension_id}@{inst.release_id}",
-                )
-
                 await self._execute_plan_transactions(
                     extension_id,
                     inst.release_id,
@@ -849,24 +789,4 @@ class ExtensionManager(GObject.Object):
                     removed=[inst],
                     host_progress_range=(0.20, 0.85),
                 )
-
-                self._emit_progress(
-                    extension_id, inst.release_id, "completed", _("Uninstalled"), 1.0
-                )
-                self._emit_log(extension_id, "Uninstallation completed.")
-                self._active_op = None
-                self.emit("installed-changed")
-                self.emit(
-                    "operation-completed",
-                    extension_id,
-                    inst.release_id,
-                    OperationKind.UNINSTALL.value,
-                    json.dumps(list(plan.notices), ensure_ascii=False),
-                )
-                return plan
-            except Exception as exc:
-                logger.error(f"Uninstall failed for {extension_id}: {exc}")
-                self._fail_operation(extension_id, inst.release_id, exc)
-                raise
-            finally:
-                self._active_op = None
+            return plan

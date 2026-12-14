@@ -5,11 +5,6 @@ from __future__ import annotations
 from gettext import gettext as _
 from typing import TYPE_CHECKING, Any, final
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
 from gi.repository import Adw, GObject, Gtk
 
 from waydroid_helper.compat_widget import NavigationView, Spinner
@@ -20,7 +15,7 @@ from waydroid_helper.extensions.ui.confirmation import confirm_and_uninstall
 from waydroid_helper.extensions.ui.detail_page import ExtensionDetailPage
 from waydroid_helper.extensions.ui.installed_view import InstalledView
 from waydroid_helper.extensions.ui.styles import ensure_extension_styles
-from waydroid_helper.util import Task
+from waydroid_helper.util import Task, connect_weakly
 
 if TYPE_CHECKING:
     from waydroid_helper.waydroid import Waydroid
@@ -47,7 +42,6 @@ class ExtensionsPage(Gtk.Box):
 
         self._navigation_view = navigation_view
         self.set_property("waydroid", waydroid)
-        self._task = Task()
         self._updating_switcher = False
 
         self.extension_manager = manager or ExtensionManager(waydroid=waydroid)
@@ -113,7 +107,7 @@ class ExtensionsPage(Gtk.Box):
         self._browse_view = BrowseView(
             self.extension_manager,
             on_open_detail=self.open_detail_page,
-            on_retry=lambda: self._task.create_task(self.refresh()),
+            on_retry=lambda: Task.create_task(self.refresh()),
         )
 
         self._inner_stack.add_named(self._installed_view, "installed")
@@ -126,9 +120,9 @@ class ExtensionsPage(Gtk.Box):
         self._initial_tab_chosen = False
         self._select_tab("browse")
 
-        self.extension_manager.connect("notify::state", self._on_manager_state_changed)
-        self.extension_manager.connect("catalog-updated", self._on_data_changed)
-        self.extension_manager.connect("installed-changed", self._on_data_changed)
+        connect_weakly(self.extension_manager, "notify::state", self._on_manager_state_changed)
+        connect_weakly(self.extension_manager, "catalog-updated", self._on_data_changed)
+        connect_weakly(self.extension_manager, "installed-changed", self._on_data_changed)
 
         # Sync if already initialized synchronously.
         self._sync_state()
@@ -207,7 +201,7 @@ class ExtensionsPage(Gtk.Box):
         page.prompt_install(release.id)
 
     def _on_quick_uninstall(self, extension_id: str) -> None:
-        self._task.create_task(
+        Task.create_task(
             confirm_and_uninstall(self.get_root(), self.extension_manager, extension_id)
         )
 

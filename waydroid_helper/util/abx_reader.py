@@ -1,5 +1,7 @@
 import base64
 import struct
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 
 class AbxDecodeError(Exception):
@@ -28,31 +30,38 @@ class DataType:
     TYPE_BOOLEAN_TRUE = 12 << 4
     TYPE_BOOLEAN_FALSE = 13 << 4
 
-class XMLElement:
-    def __init__(self, tag):
-        self.tag = tag
-        self.text = ""
-        self.attrib = {}
-        self.children = []
-
-    def add_child(self, child):
-        self.children.append(child)
 
 class AbxReader:
-    def __init__(self, filename):
-        self.stream = open(filename, "rb")
-        self.interned_strings = []
-        self.MAGIC = b'ABX\0'
+    MAGIC = b"ABX\0"
 
-    def read(self, is_multi_root=False):
-        if self.stream.read(4) != self.MAGIC:
-            raise AbxDecodeError("Invalid magic number")
+    def __init__(self, filename: str | Path):
+        self.filename = filename
+
+    def read(self, is_multi_root=False, *, allow_text=False) -> ET.Element:
+        """Read one file into an ElementTree, accepting plain XML when requested.
+
+        Android may store the same metadata file as either ABX or UTF-8 XML.
+        Inspect and parse the same open file so a concurrent replacement cannot
+        change its format between the check and the read. Each document has its
+        own string table, including when this reader is reused after an error.
+        """
+        with open(self.filename, "rb") as stream:
+            if stream.read(len(self.MAGIC)) != self.MAGIC:
+                if not allow_text:
+                    raise AbxDecodeError("Invalid magic number")
+                stream.seek(0)
+                return ET.fromstring(stream.read().decode("utf-8", errors="replace"))
+            self.stream = stream
+            self.interned_strings: list[str] = []
+            return self._read_document(is_multi_root)
+
+    def _read_document(self, is_multi_root: bool) -> ET.Element:
         self.skip_header_extension()
 
         element_stack = []
         root = None
         if is_multi_root:
-            root = XMLElement("root")
+            root = ET.Element("root")
             element_stack.append(root)
 
         while True:
@@ -73,11 +82,11 @@ class AbxReader:
                 if data_type != DataType.TYPE_STRING_INTERNED:
                     raise AbxDecodeError("Invalid START_TAG type")
                 tag = self.read_interned_string()
-                element = XMLElement(tag)
+                element = ET.Element(tag)
                 if not element_stack:
                     root = element
                 else:
-                    element_stack[-1].add_child(element)
+                    element_stack[-1].append(element)
                 element_stack.append(element)
             elif xml_type == XmlType.END_TAG:
                 tag = self.read_interned_string()
@@ -92,16 +101,21 @@ class AbxReader:
                     continue
                 if not element_stack:
                     raise AbxDecodeError("Unexpected TEXT")
-                element_stack[-1].text += value
+                element = element_stack[-1]
+                element.text = (element.text or "") + value
             elif xml_type == XmlType.ATTRIBUTE:
                 name = self.read_interned_string()
                 value = self.read_value_by_type(data_type)
-                element_stack[-1].attrib[name] = value
+                if not element_stack:
+                    raise AbxDecodeError("Unexpected ATTRIBUTE")
+                element_stack[-1].set(name, value)
             else:
                 # Skip unknown
                 self.read_value_by_type(data_type)
 
-        if not root:
+        if len(element_stack) > int(is_multi_root):
+            raise AbxDecodeError("Unclosed elements at end of file")
+        if root is None:
             raise AbxDecodeError("No root element found")
 
         return root
@@ -142,7 +156,7 @@ class AbxReader:
 
     def skip_header_extension(self):
         while True:
-            token = self.stream.read(1)[0]
+            token = self.read_byte()
             xml_type = token & 0x0F
             data_type = token & 0xF0
             if xml_type == XmlType.START_DOCUMENT:
@@ -151,7 +165,10 @@ class AbxReader:
             self.read_value_by_type(data_type)
 
     def read_byte(self):
-        return self.stream.read(1)[0]
+        data = self.stream.read(1)
+        if not data:
+            raise AbxDecodeError("Unexpected end of file")
+        return data[0]
 
     def read_short(self):
         return struct.unpack(">H", self.stream.read(2))[0]
@@ -173,45 +190,22 @@ class AbxReader:
         return self.stream.read(length).decode("utf-8")
 
     def read_interned_string(self):
-        reference = struct.unpack(">h", self.stream.read(2))[0]
-        if reference == -1:
+        reference = self.read_short()
+        if reference == 0xFFFF:
             value = self.read_string_raw()
             self.interned_strings.append(value)
             return value
+        if reference >= len(self.interned_strings):
+            raise AbxDecodeError(f"Unknown string reference {reference}")
         return self.interned_strings[reference]
 
     def to_xml_string(self, element=None, indent=0):
         if element is None:
             element = self.read()
 
-        lines = []
-        if indent == 0:
-            lines.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
+        # Let the XML serializer escape attributes and text from the guest.
+        return ET.tostring(element, encoding="unicode", xml_declaration=indent == 0)
 
-        ind = " " * indent
-        attrs = " ".join(f'{k}="{v}"' for k, v in element.attrib.items())
-        tag_open = f"{ind}<{element.tag}"
-        if attrs:
-            tag_open += f" {attrs}"
 
-        if not element.children and not element.text:
-            tag_open += "/>"
-            lines.append(tag_open)
-        else:
-            tag_open += ">"
-            if element.text:
-                tag_open += element.text
-                if not element.children:
-                    tag_open += f"</{element.tag}>"
-                    lines.append(tag_open)
-                else:
-                    lines.append(tag_open)
-            else:
-                lines.append(tag_open)
-
-            for child in element.children:
-                lines.append(self.to_xml_string(child, indent + 2))
-
-            if element.children:
-                lines.append(f"{ind}</{element.tag}>")
-        return "\n".join(lines) if indent == 0 else "\n".join(lines)
+def read_android_xml(path: str | Path) -> ET.Element:
+    return AbxReader(path).read(allow_text=True)

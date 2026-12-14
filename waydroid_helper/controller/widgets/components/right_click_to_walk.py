@@ -8,20 +8,18 @@ from gi.repository import GLib
 
 from waydroid_helper.controller.widgets.base import control_art as art
 
-from waydroid_helper.controller.android.input import (AMotionEventAction,
-                                                      AMotionEventButtons)
+from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
     EventType,
     KeyCombination,
 )
-from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
+from waydroid_helper.controller.widgets.base.touch_control import PositionedTouchControl
 from waydroid_helper.controller.core.handler.event_handlers import (
     InputEvent,
     InputEventType,
 )
-from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
 from waydroid_helper.controller.widgets.decorators import (Resizable,
                                                            ResizableDecorator)
 
@@ -33,7 +31,7 @@ class JoystickState(Enum):
 
 
 @Resizable(resize_strategy=ResizableDecorator.RESIZE_CENTER)
-class RightClickToWalk(BaseWidget):
+class RightClickToWalk(PositionedTouchControl):
     """Right click widget for work or context menu actions"""
 
     CENTER_MAPPING_HINT = True
@@ -190,29 +188,6 @@ class RightClickToWalk(BaseWidget):
         self.stop_gesture()
         super().on_delete()
 
-    def _emit_touch_event(
-        self, action: AMotionEventAction, *, replaceable: bool = False
-    ):
-        pos = self._current_position
-        w, h = self.screen_geometry.get_host_resolution()
-        device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
-        pressure = 1.0 if action != AMotionEventAction.UP else 0.0
-        buttons = AMotionEventButtons.PRIMARY if action != AMotionEventAction.UP else 0
-        pointer_id = self.pointer_id_manager.get_allocated_id(self)
-        if pointer_id is None:
-            return
-
-        msg = InjectTouchEventMsg(
-            action=action,
-            pointer_id=pointer_id,
-            position=(int(pos[0]), int(pos[1]), w, h),
-            device_resolution=device_resolution,
-            pressure=pressure,
-            action_button=AMotionEventButtons.PRIMARY,
-            buttons=buttons,
-        )
-        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg, replaceable=replaceable))
-
     def _update_target(self, position: tuple[int, int]) -> None:
         width, height = self.screen_geometry.get_host_resolution()
         dx, dy = position[0] - width / 2, position[1] - height / 2
@@ -269,11 +244,3 @@ class RightClickToWalk(BaseWidget):
         elif self._joystick_state == JoystickState.HOLDING:
             self._start_hold_timer()
         return True
-
-    @property
-    def center_x(self):
-        return self.x + self.width / 2
-
-    @property
-    def center_y(self):
-        return self.y + self.height / 2

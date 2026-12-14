@@ -31,17 +31,6 @@ class TimedGesture(TouchControl):
             )
         )
 
-    def get_editable_regions(self):
-        return [
-            dict(
-                id="default",
-                name=self.WIDGET_NAME,
-                bounds=(0, 0, self.width, self.height),
-                get_keys=lambda: self.final_keys.copy(),
-                set_keys=self.set_default_keys,
-            )
-        ]
-
     def draw_widget_content(self, cr, width, height):
         super().draw_widget_content(cr, width, height)
         cr.set_source_rgba(0.56, 0.87, 1, 0.98)

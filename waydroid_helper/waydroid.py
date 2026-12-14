@@ -11,7 +11,7 @@ from typing import Any
 
 from gi.repository import GLib, GObject
 
-from waydroid_helper.util import SubprocessError, SubprocessManager, Task, logger
+from waydroid_helper.util import Task, logger
 
 CONFIG_PATH = os.environ.get("WAYDROID_CONFIG", "/var/lib/waydroid/waydroid.cfg")
 
@@ -25,57 +25,47 @@ PropsState = ModelState
 
 
 # 有一说一, 将来直接通过 app_process 跑一个 java 服务器比 subprocess 更好
-class PersistPropsCompat(GObject.Object):
-    """Compatibility wrapper for persist properties"""
+class _PropertyAdapter(GObject.Object):
+    """Expose one model state while forwarding ordinary values to the shared model."""
 
     state = GObject.Property(type=object)
+    state_property = "state"
+    local_properties = ("state",)
+    binding_flags = GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL
 
-    def __init__(self, controller: ModelController):
+    def __init__(self, controller: ModelController, *, defer_binding: bool = True):
         super().__init__()
-        self._controller: ModelController = controller
-        self.set_property("state", PropsState.UNINITIALIZED)
-
-        # Bind to model state - use GLib.idle_add to ensure proper initialization
-        GLib.idle_add(self._setup_state_binding)
-
-        # Set up property bindings for all persist properties
-        self._setup_property_bindings()
+        self._controller = controller
+        # The original persistent and privileged adapters become ready on the
+        # next main-loop iteration. Configuration values are needed immediately
+        # by consumers that construct their controls before GTK starts running.
+        if defer_binding:
+            self.state = PropsState.UNINITIALIZED
+            GLib.idle_add(self._setup_state_binding)
+        else:
+            self._setup_state_binding()
 
     def _setup_state_binding(self):
-        """Set up state binding after initialization"""
-        _ = self._controller.property_model.bind_property(
-            "state",
-            self,
-            "state",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
+        self._controller.property_model.bind_property(
+            self.state_property, self, "state", self.binding_flags
         )
 
-    def _setup_property_bindings(self):
-        """Set up property bindings - simplified approach"""
-        # Instead of dynamic GObject properties, we'll handle property access
-        # through get_property/set_property overrides
-        pass
-
     def get_property(self, property_name: str) -> Any:
-        """Get property value from model"""
-        if property_name == "state":
+        if property_name.replace("_", "-") in self.local_properties:
             return super().get_property(property_name)
-
         return self._controller.property_model.get_property(property_name)
 
     def set_property(self, property_name: str, value: Any):
-        """Set property value in model"""
-        if property_name == "state":
+        if property_name.replace("_", "-") in self.local_properties:
             super().set_property(property_name, value)
-            return
-
-        self._controller.property_model.set_property(property_name, value)
+        else:
+            self._controller.property_model.set_property(property_name, value)
 
     async def fetch(self):
-        """Fetch properties (compatibility method)"""
-        # This is handled automatically by the controller
-        pass
+        """Retained for callers that used to load properties manually."""
 
+
+class PersistPropsCompat(_PropertyAdapter):
     async def reset(self):
         """Reset properties (compatibility method)"""
         await self._controller.reset_persist_properties()
@@ -89,68 +79,20 @@ class PersistPropsCompat(GObject.Object):
         return await self._controller.refresh_persist_property(name)
 
 
-class PrivilegedPropsCompat(GObject.Object):
-    """Compatibility wrapper for privileged properties"""
-
-    state = GObject.Property(type=object)
+class PrivilegedPropsCompat(_PropertyAdapter):
+    state_property = "privileged-state"
+    local_properties = ("state", "android-version")
     android_version = GObject.Property(type=str, default="")
 
-    def __init__(self, controller: ModelController):
-        super().__init__()
-        self._controller = controller
-        self.set_property("state", PropsState.UNINITIALIZED)
-
-        # Bind to model states - use GLib.idle_add to ensure proper initialization
-        GLib.idle_add(self._setup_state_binding)
-
-        # Set up property bindings for all privileged properties
-        self._setup_property_bindings()
-
     def _setup_state_binding(self):
-        """Set up state binding after initialization"""
-        # Privileged props bind to privileged_state, not the main state
-        _ = self._controller.property_model.bind_property(
-            "privileged-state",
-            self,
-            "state",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
+        super()._setup_state_binding()
+        self._controller.session_model.bind_property(
+            "android-version", self, "android-version", self.binding_flags
         )
-        _ = self._controller.session_model.bind_property(
-            "android-version",
-            self,
-            "android_version",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-
-    def _setup_property_bindings(self):
-        """Set up property bindings - simplified approach"""
-        # Instead of dynamic GObject properties, we'll handle property access
-        # through get_property/set_property overrides
-        pass
-
-    def get_property(self, property_name: str) -> Any:
-        """Get property value from model"""
-        if property_name in ("state", "android_version"):
-            return super().get_property(property_name)
-
-        return self._controller.property_model.get_property(property_name)
-
-    def set_property(self, property_name: str, value: Any):
-        """Set property value in model"""
-        if property_name in ("state", "android_version"):
-            super().set_property(property_name, value)
-            return
-
-        self._controller.property_model.set_property(property_name, value)
 
     def set_device_info(self, data: dict[str, Any]):
         """Set device info (compatibility method)"""
-        self._controller._task.create_task(self._controller.set_device_info(data))
-
-    async def fetch(self):
-        """Fetch properties (compatibility method)"""
-        # This is handled automatically by the controller
-        pass
+        Task.create_task(self._controller.set_device_info(data))
 
     async def reset(self):
         """Reset properties (compatibility method)"""
@@ -168,37 +110,11 @@ class PrivilegedPropsCompat(GObject.Object):
         await self._controller.restore_privileged_properties()
 
 
-class WaydroidPropsCompat(GObject.Object):
-    """Compatibility wrapper for waydroid config properties"""
-
-    state = GObject.Property(type=object)
+class WaydroidPropsCompat(_PropertyAdapter):
+    state_property = "waydroid-state"
 
     def __init__(self, controller: ModelController):
-        super().__init__()
-        self._controller: ModelController = controller
-
-        # Connect to model changes
-        _ = self._controller.property_model.bind_property(
-            "waydroid-state",
-            self,
-            "state",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-
-    def set_property(self, property_name: str, value: Any):
-        """Set property value in model"""
-        if property_name == "state":
-            super().set_property(property_name, value)
-            return
-
-        self._controller.property_model.set_property(property_name, value)
-
-    # Compatibility methods for accessing properties
-    def get_property(self, property_name: str):
-        if property_name in ("state"):
-            return super().get_property(property_name)
-
-        return self._controller.property_model.get_property(property_name)
+        super().__init__(controller, defer_binding=False)
 
 
 class WaydroidCompat(GObject.Object):
@@ -322,10 +238,7 @@ class WaydroidCompat(GObject.Object):
 
     async def save_privileged_props(self):
         """Save privileged properties"""
-        success = await self._controller.save_all_privileged_properties()
-        if success:
-            return await self._controller.upgrade(offline=True)
-        return False
+        return await self.privileged_props.save()
 
     async def restore_privileged_props(self):
         """Restore privileged properties"""

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -14,7 +13,7 @@ from waydroid_helper.extensions.models import (
     OperationKind,
     Release,
 )
-from waydroid_helper.util.abx_reader import AbxReader
+from waydroid_helper.util.abx_reader import read_android_xml
 from waydroid_helper.util.log import logger
 
 ANDROID_RUNTIME_ACTIONS = {"rm_apk", "clear_apk_data"}
@@ -50,26 +49,18 @@ def resolve_hook_steps(
 
     for step in raw_steps:
         for action, args in step.items():
-            if action == "rm_overlay_rw":
+            if action in ("rm_overlay_rw", "rm_data"):
                 paths = [expand_hook_vars(str(p), var_map) for p in args]
                 if paths:
-                    host_steps.append({"action": "rm_overlay_rw", "paths": paths})
-            elif action == "rm_data":
-                paths = [expand_hook_vars(str(p), var_map) for p in args]
-                if paths:
-                    host_steps.append({"action": "rm_data", "paths": paths})
+                    host_steps.append({"action": action, "paths": paths})
             elif action == "cp_to_data":
                 src = expand_hook_vars(str(args["src"]), var_map)
                 dest = expand_hook_vars(str(args["dest"]), var_map)
                 host_steps.append({"action": "cp_to_data", "src": src, "dest": dest})
-            elif action == "rm_apk":
+            elif action in ANDROID_RUNTIME_ACTIONS:
                 apks = [expand_hook_vars(str(a), var_map) for a in args]
                 if apks:
-                    runtime_steps.append({"action": "rm_apk", "apks": apks})
-            elif action == "clear_apk_data":
-                apks = [expand_hook_vars(str(a), var_map) for a in args]
-                if apks:
-                    runtime_steps.append({"action": "clear_apk_data", "apks": apks})
+                    runtime_steps.append({"action": action, "apks": apks})
             else:
                 logger.warning(f"Ignoring unknown hook action: {action}")
 
@@ -86,17 +77,9 @@ def resolve_installed_apk_data_paths(
         return []
 
     try:
-        with packages_xml.open("rb") as fh:
-            header = fh.read(4)
-            if header == b"ABX\0":
-                content = AbxReader(str(packages_xml)).to_xml_string()
-            else:
-                fh.seek(0)
-                content = fh.read().decode("utf-8", errors="replace")
-
         remaining = set(apks)
         paths: list[str] = []
-        tree = ET.fromstring(content)
+        tree = read_android_xml(packages_xml)
         for package in tree.findall("package"):
             name = package.get("name")
             code_path = package.get("codePath", "")

@@ -6,7 +6,7 @@ from contextlib import suppress
 from gettext import gettext as _
 from pathlib import Path
 
-from waydroid_helper.util.host import adb_environment
+from waydroid_helper.util.adb_helper import open_device_process
 from waydroid_helper.util.log import logger
 
 
@@ -50,17 +50,8 @@ class AndroidTasks:
             f'head -c {len(dex)} > "$dex" && chmod 444 "$dex" && '
             'CLASSPATH="$dex" app_process / org.waydroid.helper.TaskMonitor'
         )
-        proc = await asyncio.create_subprocess_exec(
-            "adb",
-            "-s",
-            self.serial,
-            "shell",
-            "-T",
-            script,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=adb_environment(),
+        proc = await open_device_process(
+            self.serial, "shell", "-T", script, stdin=asyncio.subprocess.PIPE,
         )
         errors = asyncio.create_task(self._log_errors(proc.stderr))
         try:

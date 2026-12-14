@@ -8,7 +8,6 @@ import asyncio
 import math
 from enum import Enum
 from gettext import pgettext
-from typing import TYPE_CHECKING
 
 from waydroid_helper.controller.core.utils import timed_steps
 from waydroid_helper.controller.widgets.base import control_art as art
@@ -18,28 +17,24 @@ from waydroid_helper.controller.widgets.components.cancel_casting import \
 from waydroid_helper.util.log import logger
 from gi.repository import Gtk
 
-if TYPE_CHECKING:
-    from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
-
-from waydroid_helper.controller.android.input import (AMotionEventAction,
-                                                      AMotionEventButtons)
+from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
     EventType,
     KeyCombination,
 )
-from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
+from waydroid_helper.controller.widgets.base.touch_control import PositionedTouchControl
 from waydroid_helper.controller.core.handler.event_handlers import (
     InputEvent,
     InputEventType,
 )
-from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
 from waydroid_helper.controller.widgets.config import (create_dropdown_config,
                                                        create_slider_config,
                                                        create_switch_config)
 from waydroid_helper.controller.widgets.decorators import (Editable, Resizable,
                                                            ResizableDecorator)
+from waydroid_helper.util.numeric import clamp
 
 class SkillState(Enum):
     """技能释放状态枚举"""
@@ -61,10 +56,11 @@ class CastTiming(Enum):
 
 @Editable
 @Resizable(resize_strategy=ResizableDecorator.RESIZE_CENTER)
-class SkillCasting(BaseWidget):
+class SkillCasting(PositionedTouchControl):
     """技能释放按钮组件 - 圆形半透明按钮"""
 
     # 组件元数据
+    EDIT_REGION_NAME = "按键映射"
     WIDGET_NAME = pgettext("Controller Widgets", "Skill Casting")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -91,25 +87,7 @@ class SkillCasting(BaseWidget):
 
     @property
     def MAPPING_MODE_WIDTH(self):
-        """根据文字长度计算映射模式宽度，与draw_mapping_mode_background的逻辑保持一致"""
-        if self.text:
-            # 估算文字宽度：对于12px的Arial字体
-            # 英文数字字符平均约7-8px，为保险起见用8px
-            # 中文字符约12px，这里简化统一按8px估算（略保守）
-            estimated_text_width = len(self.text) * 8
-
-            # 加上左右内边距 (padding_x = 8 * 2 = 16)
-            padding_x = 8
-            rect_width = estimated_text_width + 2 * padding_x
-
-            # 确保最小宽度 24，与draw_mapping_mode_background一致
-            rect_width = max(rect_width, 24)
-
-            # 为了保险起见，再加4px缓冲，确保不会被截断
-            return rect_width + 4
-        else:
-            # 无文字时的默认宽度，与draw_mapping_mode_background的default保持一致
-            return 24 + 4  # 24是最小宽度，+4是缓冲
+        return self._mapping_label_width()
 
     def __init__(
         self,
@@ -453,7 +431,7 @@ class SkillCasting(BaseWidget):
             self.event_bus.emit(Event(EventType.WIDGET_SELECTION_OVERLAY, self, circle_data))
 
     def get_edit_chrome_radius(self):
-        return max(5, min(24, min(self.width, self.height) / 2 - 4))
+        return clamp(min(self.width, self.height) / 2 - 4, 5, 24)
 
     def _radius_track(self):
         """Leave the center and resize handles usable in small saved layouts."""
@@ -493,7 +471,7 @@ class SkillCasting(BaseWidget):
     def _set_radius_at(self, y):
         _, top, bottom = self._radius_track()
         cfg = self._radius_config
-        fraction = max(0, min(1, (bottom - y) / (bottom - top)))
+        fraction = clamp((bottom - y) / (bottom - top), 0, 1)
         value = cfg.min_value + fraction * (cfg.max_value - cfg.min_value)
         self.set_config_value(cfg.key, round(round(value / cfg.step) * cfg.step, 1))
 
@@ -617,47 +595,3 @@ class SkillCasting(BaseWidget):
         target_y = widget_center_y - nz * widget_radius
 
         return (target_x, target_y)
-
-    def _emit_touch_event(
-        self, action: AMotionEventAction, *, replaceable: bool = False
-    ) -> None:
-        pos = self._current_position
-        w, h = self.screen_geometry.get_host_resolution()
-        device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
-        pressure = 1.0 if action != AMotionEventAction.UP else 0.0
-        buttons = AMotionEventButtons.PRIMARY if action != AMotionEventAction.UP else 0
-        pointer_id = self.pointer_id_manager.get_allocated_id(self)
-        if pointer_id is None:
-            return
-
-        msg = InjectTouchEventMsg(
-            action=action,
-            pointer_id=pointer_id,
-            position=(int(pos[0]), int(pos[1]), w, h),
-            device_resolution=device_resolution,
-            pressure=pressure,
-            action_button=AMotionEventButtons.PRIMARY,
-            buttons=buttons,
-        )
-        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg, replaceable=replaceable))
-
-    def get_editable_regions(self) -> list["EditableRegion"]:
-        return [
-            {
-                "id": "default",
-                "name": "按键映射",
-                "bounds": (0, 0, self.width, self.height),
-                "get_keys": lambda: self.final_keys.copy(),
-                "set_keys": lambda keys: setattr(
-                    self, "final_keys", set(keys) if keys else set()
-                ),
-            }
-        ]
-
-    @property
-    def center_x(self):
-        return self.x + self.width / 2
-
-    @property
-    def center_y(self):
-        return self.y + self.height / 2

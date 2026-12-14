@@ -2,8 +2,6 @@ from typing import cast
 import gi
 from gettext import gettext as _
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Adw, GObject, Gio, Pango
 
@@ -30,10 +28,10 @@ class GpuComboRow(Adw.ComboRow):
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._on_factory_setup)
         factory.connect("bind", self._on_factory_bind)
-        
+
         self.set_model(self.store)
         self.set_factory(factory)
-        
+
 
     def _on_factory_setup(self, factory, list_item):
         """设置每个列表项的UI"""
@@ -46,7 +44,7 @@ class GpuComboRow(Adw.ComboRow):
         """绑定数据到每个列表项"""
         item = list_item.get_item()
         label = list_item.get_child()
-        
+
         if item and label:
             label.set_text(item.label)
 

@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
-import asyncio
 from gettext import gettext as _, pgettext
 
 from gi.repository import Adw, Gdk, Gtk
 
+from waydroid_helper.util.task import Task
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
+from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.components.gamepad_skill_casting import GamepadSkillCasting
+from waydroid_helper.util.numeric import clamp
 
 
 class WidgetSettingsPopoverPresenter:
@@ -78,7 +80,7 @@ class WidgetSettingsPopoverPresenter:
 
         popover.connect(
             "closed",
-            lambda p: asyncio.create_task(on_popover_closed_with_mask(p)),
+            lambda p: Task.create_task(on_popover_closed_with_mask(p)),
         )
 
     def _disable_window_controllers(self):
@@ -105,7 +107,7 @@ class WidgetSettingsPopoverPresenter:
     def _install_autohide_workaround(self, popover: Gtk.Popover, widget) -> None:
         def workaround_popover_auto_hide(controller, n_press, x, y):
             if popover.get_visible() and popover.get_autohide():
-                if x < 0 or y < 0 or x > popover.get_width() or y > popover.get_height():
+                if not is_point_in_rect(x, y, 0, 0, popover.get_width(), popover.get_height()):
                     popover.popdown()
 
         click_controller = Gtk.GestureClick()
@@ -170,8 +172,8 @@ class WidgetSettingsPopoverPresenter:
                 if button is not None:
                     width, height = widget.screen_geometry.get_host_resolution()
                     self.window.create_widget_at_position(
-                        button, max(0, min(width - button.width, .8 * width - button.width / 2)),
-                        max(0, min(height - button.height, (height - button.height) / 2)),
+                        button, clamp(.8 * width - button.width / 2, 0, width - button.width),
+                        clamp((height - button.height) / 2, 0, height - button.height),
                     )
             elif not row.get_active() and current is not None:
                 self.window.workspace_manager.delete_specific_widget(current)

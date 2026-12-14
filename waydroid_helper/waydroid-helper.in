@@ -97,7 +97,8 @@ def start_gui(emulator=False):
         # the emulator-only preference before importing GTK, leaving an
         # explicit command-line environment override available for debugging.
         from gi.repository import Gio
-        renderer = Gio.Settings.new('com.jaoushingan.WaydroidHelper').get_string('emulator-window-renderer')
+        from waydroid_helper.util.host import APP_ID
+        renderer = Gio.Settings.new(APP_ID).get_string('emulator-window-renderer')
         if renderer != 'auto':
             os.environ.setdefault('GSK_RENDERER', renderer)
 

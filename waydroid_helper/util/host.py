@@ -3,10 +3,12 @@
 import asyncio
 import configparser
 import os
-import re
 import shlex
 import shutil
 from pathlib import Path
+
+from .mount import call_mount_service
+from .version import app_version, version_meets
 
 FLATPAK = Path("/.flatpak-info").is_file()
 APP_ID = "com.jaoushingan.WaydroidHelper"
@@ -19,57 +21,38 @@ class MissingHostComponents(Exception):
     pass
 
 
-def app_version() -> str:
-    env_version = os.environ.get("WAYDROID_HELPER_VERSION", "").strip()
-    if env_version and not env_version.startswith("@"):
-        return env_version
-    try:
-        from waydroid_helper.build_features import VERSION
-
-        version = str(VERSION).strip()
-        if version and not version.startswith("@"):
-            return version
-    except Exception:
-        pass
-    return ""
+def cli_path() -> str:
+    return os.environ.get("WAYDROID_CLI_PATH", "waydroid-cli")
 
 
-def _version_key(version: str) -> tuple[tuple[int, ...], int, str] | None:
-    text = version.strip()
-    if not text or text.startswith("@"):
-        return None
-    match = re.match(r"^(\d+(?:\.\d+)*)(?:[-+.]?(.*))?$", text)
-    if not match:
-        return None
-    nums = [int(part) for part in match.group(1).split(".")]
-    while len(nums) > 1 and nums[-1] == 0:
-        nums.pop()
-    suffix = (match.group(2) or "").strip()
-    return tuple(nums), 1 if not suffix else 0, suffix
+def privileged_command(action: str, *args: str) -> list[str]:
+    """Build argv before system_command selects the trusted host CLI in Flatpak."""
+    return ["pkexec", cli_path(), action, *args]
 
 
-def _version_meets(found: str, required: str) -> bool:
-    found_key = _version_key(found)
-    if found_key is None:
-        return False
-    required_key = _version_key(required)
-    if required_key is None:
-        return True
-    return found_key >= required_key
+def package_data_dir(*, fallback: Path | None = None) -> Path:
+    return Path(os.getenv("PKGDATADIR") or fallback or Path("/usr/share") / project_name())
+
+
+def project_name() -> str:
+    return os.getenv("PROJECT_NAME", "waydroid-helper")
+
+
+def app_cache_dir() -> Path:
+    """Keep scratch files inside the app's writable environment in all packages."""
+    from gi.repository import GLib
+
+    return Path(os.getenv("XDG_CACHE_HOME") or GLib.get_user_cache_dir()) / project_name()
 
 
 def _probe_mount_service(required_version: str) -> bool:
     import dbus
 
-    bus = dbus.SystemBus(private=True)
     try:
-        obj = bus.get_object("id.waydro.Mount", "/org/waydro/Mount", introspect=False)
-        mount = dbus.Interface(obj, "id.waydro.Mount")
-        return _version_meets(str(mount.GetVersion(timeout=10)), required_version)
+        version = call_mount_service("GetVersion", timeout=10, introspect=False)
     except dbus.DBusException:
         return False
-    finally:
-        bus.close()
+    return version_meets(str(version), required_version)
 
 
 async def check_host_components(*, shared_folders=False):
@@ -81,13 +64,13 @@ async def check_host_components(*, shared_folders=False):
         probe = "systemctl --user is-enabled waydroid-monitor.service >/dev/null 2>&1"
     else:
         probe = 'v=$(/usr/bin/waydroid-cli --version 2>/dev/null) && printf "%s\\n" "$v"'
-    proc = await asyncio.create_subprocess_exec(
-        *host_command("sh", "-c", f"test -r {policy} && {probe} || echo missing"),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    from .subprocess_manager import SubprocessManager
+
+    code, out, err = await SubprocessManager().run_bytes(
+        host_command("sh", "-c", f"test -r {policy} && {probe} || echo missing"),
+        system_path=False,
     )
-    out, err = await proc.communicate()
-    if proc.returncode:
+    if code:
         raise RuntimeError(err.decode(errors="replace").strip())
     output = out.decode(errors="replace").strip()
     if output == "missing":
@@ -95,7 +78,7 @@ async def check_host_components(*, shared_folders=False):
     if shared_folders:
         if not await asyncio.to_thread(_probe_mount_service, required_version):
             raise MissingHostComponents()
-    elif not _version_meets(output, required_version):
+    elif not version_meets(output, required_version):
         raise MissingHostComponents()
 
 
@@ -213,6 +196,22 @@ def host_data_dir() -> Path:
     return Path(GLib.get_user_data_dir())
 
 
+def app_data_dir() -> Path:
+    return host_data_dir() / project_name()
+
+
+def waydroid_data_dir() -> Path:
+    return host_data_dir() / "waydroid/data"
+
+
+def android_media_dir(user: str) -> Path:
+    return waydroid_data_dir() / "media" / user
+
+
+def app_config_dir() -> Path:
+    return host_config_dir() / project_name()
+
+
 def host_config_dir() -> Path:
     if FLATPAK or APPIMAGE_DIR:
         return Path(
@@ -228,8 +227,7 @@ def host_config_dir() -> Path:
 def system_command(argv: list[str], env: dict[str, str] | None = None) -> list[str]:
     if not FLATPAK:
         return argv
-    cli = os.environ.get("WAYDROID_CLI_PATH")
-    if argv[:2] == ["pkexec", cli]:
+    if argv[:2] == ["pkexec", cli_path()]:
         # The authenticated executable must be the administrator-installed
         # helper, even for a user-installed or locally overridden Flatpak.
         return host_command("pkexec", "/usr/bin/waydroid-cli", *argv[2:], env=env)

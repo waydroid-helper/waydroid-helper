@@ -22,6 +22,7 @@ from waydroid_helper.controller.core.handler.event_handlers import (
 from waydroid_helper.controller.core.runtime import ScreenGeometry
 from waydroid_helper.controller.core.pinch import PINCH_LOOKUP_TIMEOUT, PinchContacts
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 
 
 class MouseBase(ABC):
@@ -158,7 +159,7 @@ class MouseDefault(MouseBase):
                 sensitivity = 0.01 if event.scroll_is_surface else 0.1
                 previous = self._zoom_scale if self._zoom_source == "wheel" else 1.0
                 log_scale = math.log(previous) - dy * sensitivity
-                self._update_zoom("wheel", math.exp(max(-8, min(8, log_scale))), event.position)
+                self._update_zoom("wheel", math.exp(clamp(log_scale, -8, 8)), event.position)
             return True
 
         x, y = event.position or (self._current_x, self._current_y)

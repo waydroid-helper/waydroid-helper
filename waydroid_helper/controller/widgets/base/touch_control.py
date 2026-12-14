@@ -1,10 +1,58 @@
 """Shared drawing and contact lifetime for controls that synthesize gestures."""
 
-from waydroid_helper.controller.android.input import AMotionEventAction
+from waydroid_helper.controller.android.input import AMotionEventAction, AMotionEventButtons
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg, TouchDownGroup, TouchMoveFrame
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
-from waydroid_helper.controller.widgets.base import control_art as art
+from waydroid_helper.util.numeric import clamp
+
+
+def emit_primary_touch(
+    control: BaseWidget,
+    action: AMotionEventAction,
+    pointer_id: int | None,
+    position: tuple[float, float],
+    *,
+    size: tuple[int, int] | None = None,
+    replaceable: bool = False,
+) -> bool:
+    """Send a primary-button touch for a contact already owned by the caller.
+
+    The caller decides when to acquire and recycle its ID. A repeating click
+    reserves one ID for the burst, while macros reserve one per position. In
+    particular, an unmatched release must never allocate a new pointer.
+    """
+    if pointer_id is None:
+        return False
+    w, h = size or control.screen_geometry.get_host_resolution()
+    x, y = position
+    up = action == AMotionEventAction.UP
+    message = InjectTouchEventMsg(
+        action=action,
+        pointer_id=pointer_id,
+        position=(int(x), int(y), w, h),
+        device_resolution=control.screen_geometry.get_device_resolution_for_client(w, h),
+        pressure=0.0 if up else 1.0,
+        action_button=AMotionEventButtons.PRIMARY,
+        buttons=0 if up else AMotionEventButtons.PRIMARY,
+    )
+    control.event_bus.emit(Event(EventType.CONTROL_MSG, control, message, replaceable=replaceable))
+    return True
+
+
+class PositionedTouchControl(BaseWidget):
+    """A control whose single contact follows a moving point in host coordinates."""
+
+    _current_position: tuple[float, float]
+
+    def _emit_touch_event(
+        self, action: AMotionEventAction, position: tuple[float, float] | None = None,
+        *, replaceable: bool = False,
+    ) -> None:
+        emit_primary_touch(
+            self, action, self.pointer_id_manager.get_allocated_id(self),
+            self._current_position if position is None else position, replaceable=replaceable,
+        )
 
 
 class TouchControl(BaseWidget):
@@ -37,10 +85,6 @@ class TouchControl(BaseWidget):
         )
         self.contacts = {}
 
-    @property
-    def center(self):
-        return self.x + self.width / 2, self.y + self.height / 2
-
     def touch(self, finger, action, x, y, *, replaceable=False):
         message = self._prepare_touch(finger, action, x, y, replaceable=replaceable)
         if message is None:
@@ -69,7 +113,7 @@ class TouchControl(BaseWidget):
         # Each finger owns a distinct pool slot until its final UP. A MOVE or
         # cleanup after pool exhaustion must never create a new Android contact.
         w, h = self.screen_geometry.get_host_resolution()
-        x, y = max(0, min(w - 1, round(x))), max(0, min(h - 1, round(y)))
+        x, y = clamp(round(x), 0, w - 1), clamp(round(y), 0, h - 1)
         if replaceable and action == AMotionEventAction.MOVE and self.contacts.get(finger) == (x, y):
             return None
         owner = (self, finger)

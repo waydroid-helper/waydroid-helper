@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from enum import Enum
 from gettext import gettext as _, pgettext
-from typing import TYPE_CHECKING, Callable, TypedDict, cast
+from typing import TYPE_CHECKING, Callable
 
 from waydroid_helper.controller.widgets.base import control_art as art
 
@@ -14,16 +14,15 @@ if TYPE_CHECKING:
     from gi.repository import Gtk
     from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
-from waydroid_helper.controller.android.input import (AMotionEventAction,
-                                                      AMotionEventButtons)
+from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     KeyCombination,
 )
-from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
+from waydroid_helper.controller.widgets.base.touch_control import PositionedTouchControl
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.core.utils import timed_steps
-from waydroid_helper.controller.widgets import BaseWidget
+from waydroid_helper.util.numeric import clamp
 from waydroid_helper.controller.widgets.config import (
     create_dropdown_config,
     create_slider_config,
@@ -37,19 +36,11 @@ class MovementMode(Enum):
     INSTANT = "instant"
     PAN = "pan"
 
-class DirectionalPadEditableRegion(TypedDict):
-    """可编辑区域信息"""
-
-    center: tuple[float, float]
-    size: float
-    key: KeyCombination | None
-    name: str
-
 
 # 使用带参数的 Resizable 装饰器，设置中心缩放策略
 @Resizable(resize_strategy=ResizableDecorator.RESIZE_CENTER)
 @Editable(max_keys=1)
-class DirectionalPad(BaseWidget):
+class DirectionalPad(PositionedTouchControl):
     """方向键组件"""
 
     CENTER_MAPPING_HINT = True
@@ -91,28 +82,12 @@ class DirectionalPad(BaseWidget):
             min_height=60,
             runtime_context=runtime_context,
         )
-        self.direction_keys: dict[str, KeyCombination | None] = {
-            "up": None,
-            "down": None,
-            "left": None,
-            "right": None,
-        }
-        self._set_default_keys()
-        if direction_keys is not None:
-            self.direction_keys = {
-                "up": direction_keys["up"],
-                "down": direction_keys["down"],
-                "left": direction_keys["left"],
-                "right": direction_keys["right"],
-            }
-
-        # 收集所有按键到 final_keys 中（用于兼容性和显示）
-        all_keys: set[KeyCombination] = set()
-        for key_combo in self.direction_keys.values():
-            if key_combo:
-                all_keys.add(key_combo)
-        
-        self.set_default_keys(all_keys)
+        self.direction_keys: dict[str, KeyCombination | None] = dict.fromkeys(self.DIRECTIONS)
+        if direction_keys is None:
+            self._set_default_keys()
+        else:
+            self.direction_keys = {direction: direction_keys[direction] for direction in self.DIRECTIONS}
+        self._update_final_keys()
 
         self.pressed_directions: dict[str, bool] = {
             direction: False for direction in self.DIRECTIONS
@@ -129,31 +104,6 @@ class DirectionalPad(BaseWidget):
         self._move_interval: float = 0.02  # 20ms in seconds
         self._move_steps_total: int = 6
 
-        self._target_points_map: dict[
-            tuple[bool, bool, bool, bool], Callable[[], tuple[float, float]]
-        ] = {
-            (True, False, False, False): lambda: self.top_with_factor,  # Up
-            (False, True, False, False): lambda: self.left_with_factor,  # Left
-            (False, False, True, False): lambda: self.bottom_with_factor,  # Down
-            (False, False, False, True): lambda: self.right_with_factor,  # Right
-            (True, True, False, False): lambda: self.top_left_with_factor,
-            (True, False, False, True): lambda: self.top_right_with_factor,
-            (False, True, True, False): lambda: self.bottom_left_with_factor,
-            (False, False, True, True): lambda: self.bottom_right_with_factor,
-            # 3-key combos resolve to the middle key's axis
-            (True, True, True, False): lambda: self.left_with_factor,
-            (True, True, False, True): lambda: self.top_with_factor,
-            (True, False, True, True): lambda: self.right_with_factor,
-            (False, True, True, True): lambda: self.bottom_with_factor,
-            # 4-key combo returns to center
-            (True, True, True, True): lambda: self.center,
-        }
-
-        # 初始化编辑区域字典
-        self.edit_regions: dict[str, DirectionalPadEditableRegion] = {}
-
-        # 移动模式设置
-        # self._movement_mode: MovementMode = MovementMode.SMOOTH
         movement_mode_config = create_dropdown_config(
             key="movement_mode",
             label=pgettext("Controller Widgets", "Operating Method"),
@@ -218,8 +168,8 @@ class DirectionalPad(BaseWidget):
             x = self._current_position[0] + (target[0] - cx) * step
             y = self._current_position[1] + (target[1] - cy) * step
             self._current_position = (
-                min(max(x, self.x), self.x + self.width),
-                min(max(y, self.y), self.y + self.height),
+                clamp(x, self.x, self.x + self.width),
+                clamp(y, self.y, self.y + self.height),
             )
             self._emit_touch_event(AMotionEventAction.MOVE)
             if self._current_position != (x, y):
@@ -239,11 +189,17 @@ class DirectionalPad(BaseWidget):
 
     def _get_target_position(self) -> tuple[float, float]:
         """根据当前按键状态获取目标位置"""
-        key_state = tuple(
-            self.pressed_directions[d] for d in ["up", "left", "down", "right"]
-        )
-        key_state = cast(tuple[bool, bool, bool, bool], key_state)
-        return self._target_points_map.get(key_state, lambda: self.center)()
+        # Opposite directions cancel, including three- and four-key chords.
+        # Cardinal motion uses the full width or height. Diagonal motion stays
+        # on the inscribed circle, matching the original layout on non-square pads.
+        keys = self.pressed_directions
+        dx = keys["right"] - keys["left"]
+        dy = keys["down"] - keys["up"]
+        rx, ry = self.width / 2, self.height / 2
+        if dx and dy:
+            rx = ry = 0.7071 * min(rx, ry)
+        factor = self.swipehold_radius_factor
+        return self.center_x + dx * rx * factor, self.center_y + dy * ry * factor
 
     def _move_to(self, target: tuple[float, float], smooth: bool = False):
         self._cancel_movement_task()
@@ -291,70 +247,30 @@ class DirectionalPad(BaseWidget):
                 if key:
                     self.direction_keys[direction] = KeyCombination([key])
 
-    def _update_edit_regions(self):
-        """更新四个方向的编辑区域"""
-        # 计算方向按钮的位置（与绘制逻辑保持一致）
-        center_x = self.width / 2
-        center_y = self.height / 2
-        radius = min(self.width, self.height) / 2 - 8
-        inner_radius = radius * 0.3
-        button_radius = (radius + inner_radius) / 2
-        button_size = (radius - inner_radius) / 2
-
-        # 方向位置计算
-        direction_positions = {
-            "up": (center_x, center_y - button_radius),
-            "down": (center_x, center_y + button_radius),
-            "left": (center_x - button_radius, center_y),
-            "right": (center_x + button_radius, center_y),
+    @staticmethod
+    def _button_centers(x: float, y: float, distance: float) -> dict[str, tuple[float, float]]:
+        return {
+            "up": (x, y - distance),
+            "down": (x, y + distance),
+            "left": (x - distance, y),
+            "right": (x + distance, y),
         }
 
-        # 存储编辑区域信息
-        self.edit_regions = {}
-        for direction in self.DIRECTIONS:
-            self.edit_regions[direction] = {
-                "center": direction_positions[direction],
-                "size": button_size,
-                "key": self.direction_keys[direction],
-                "name": f"{direction}方向",
-            }
-
     def get_editable_regions(self) -> list[EditableRegion]:
-        """重写：返回四个方向的可编辑区域"""
-        self._update_edit_regions()
-        regions: list[EditableRegion] = []
-
-        for direction in self.DIRECTIONS:
-            region_info = self.edit_regions.get(direction)
-            if not region_info:
-                continue
-
-            center = region_info.get("center")
-            size = region_info.get("size")
-            name = region_info.get("name", direction)
-
-            if center and size:
-                center_x, center_y = center
-
-                # 计算圆形区域的边界矩形
-                bounds = (
-                    int(center_x - size),
-                    int(center_y - size),
-                    int(size * 2),
-                    int(size * 2),
-                )
-
-                regions.append(
-                    {
-                        "id": direction,
-                        "name": name,
-                        "bounds": bounds,
-                        "get_keys": self._make_key_getter(direction),
-                        "set_keys": self._make_key_setter(direction),
-                    }
-                )
-
-        return regions
+        radius = min(self.width, self.height) / 2 - 8
+        inner = radius * 0.3
+        size = (radius - inner) / 2
+        centers = self._button_centers(self.width / 2, self.height / 2, (radius + inner) / 2)
+        return [
+            {
+                "id": direction,
+                "name": f"{direction}方向",
+                "bounds": (int(x - size), int(y - size), int(size * 2), int(size * 2)),
+                "get_keys": self._make_key_getter(direction),
+                "set_keys": self._make_key_setter(direction),
+            }
+            for direction, (x, y) in centers.items()
+        ]
 
     def _make_key_getter(self, direction: str):
         """为指定方向创建按键获取函数"""
@@ -384,11 +300,7 @@ class DirectionalPad(BaseWidget):
 
     def _update_final_keys(self):
         """更新总的按键列表（用于兼容性）"""
-        all_keys: set[KeyCombination] = set()
-        for key_combo in self.direction_keys.values():
-            if key_combo:
-                all_keys.add(key_combo)
-        self.final_keys: set[KeyCombination] = all_keys
+        self.set_default_keys({key for key in self.direction_keys.values() if key is not None})
 
     def get_all_key_mappings(self) -> dict[KeyCombination, str]:
         """获取所有按键映射的字典，用于注册到window系统"""
@@ -419,16 +331,8 @@ class DirectionalPad(BaseWidget):
         art.disc(cr, center_x, center_y, radius * 0.22, art.BODY)
         art.compass(cr, center_x, center_y, inner_radius + 1)
 
-        # 方向位置计算
-        direction_positions = {
-            "up": (center_x, center_y - button_radius),
-            "down": (center_x, center_y + button_radius),
-            "left": (center_x - button_radius, center_y),
-            "right": (center_x + button_radius, center_y),
-        }
-
-        for direction in self.DIRECTIONS:
-            x, y = direction_positions[direction]
+        centers = self._button_centers(center_x, center_y, button_radius)
+        for direction, (x, y) in centers.items():
             key = self.direction_keys[direction]
 
             # 只绘制按键文字，不绘制按钮背景和边框
@@ -449,29 +353,6 @@ class DirectionalPad(BaseWidget):
             if key == key_combination:
                 return direction
         return None
-
-    def _emit_touch_event(
-        self, action: AMotionEventAction, position: tuple[float, float] | None = None
-    ):
-        pos = position if position is not None else self._current_position
-        w, h = self.screen_geometry.get_host_resolution()
-        device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
-        pressure = 1.0 if action != AMotionEventAction.UP else 0.0
-        buttons = AMotionEventButtons.PRIMARY if action != AMotionEventAction.UP else 0
-        pointer_id = self.pointer_id_manager.get_allocated_id(self)
-        if pointer_id is None:
-            return
-
-        msg = InjectTouchEventMsg(
-            action=action,
-            pointer_id=pointer_id,
-            position=(int(pos[0]), int(pos[1]), w, h),
-            device_resolution=device_resolution,
-            pressure=pressure,
-            action_button=AMotionEventButtons.PRIMARY,
-            buttons=buttons,
-        )
-        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
 
     def on_key_triggered(self, key_combination: KeyCombination | None = None, event: "InputEvent | None" = None) -> bool:
         """当映射的按键被触发时的行为 - 根据按键确定方向"""
@@ -532,84 +413,6 @@ class DirectionalPad(BaseWidget):
         art.disc(cr, x, y, radius, art.BODY, art.OUTLINE)
         art.cross_pad(cr, x, y, radius * .84)
         art.compass(cr, x, y, radius * .22)
-
-    @property
-    def center(self) -> tuple[float, float]:
-        return (self.x + self.width / 2, self.y + self.height / 2)
-
-    @property
-    def left(self):
-        return (self.x, self.y + self.height / 2)
-
-    @property
-    def right(self):
-        return (self.x + self.width, self.y + self.height / 2)
-
-    @property
-    def top(self):
-        return (self.x + self.width / 2, self.y)
-
-    @property
-    def bottom(self):
-        return (self.x + self.width / 2, self.y + self.height)
-
-    @property
-    def top_left(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2
-        return (self.center[0] - 0.7071 * r, self.center[1] - 0.7071 * r)
-
-    @property
-    def top_right(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2
-        return (self.center[0] + 0.7071 * r, self.center[1] - 0.7071 * r)
-
-    @property
-    def bottom_left(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2
-        return (self.center[0] - 0.7071 * r, self.center[1] + 0.7071 * r)
-
-    @property
-    def bottom_right(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2
-        return (self.center[0] + 0.7071 * r, self.center[1] + 0.7071 * r)
-
-     # 乘了系数的左
-    @property
-    def left_with_factor(self):
-        return (self.center[0]-self.width/2*self.swipehold_radius_factor, self.center[1])
-
-    @property
-    def right_with_factor(self):
-        return (self.center[0]+self.width/2*self.swipehold_radius_factor, self.center[1])
-
-    @property
-    def top_with_factor(self):
-        return (self.center[0], self.center[1]-self.height/2*self.swipehold_radius_factor)
-
-    @property
-    def bottom_with_factor(self):
-        return (self.center[0], self.center[1]+self.height/2*self.swipehold_radius_factor)
-
-    @property
-    def top_left_with_factor(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2 * self.swipehold_radius_factor
-        return (self.center[0] - 0.7071 * r, self.center[1] - 0.7071 * r)
-
-    @property
-    def top_right_with_factor(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2 * self.swipehold_radius_factor
-        return (self.center[0] + 0.7071 * r, self.center[1] - 0.7071 * r)
-
-    @property
-    def bottom_left_with_factor(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2 * self.swipehold_radius_factor
-        return (self.center[0] - 0.7071 * r, self.center[1] + 0.7071 * r)
-
-    @property
-    def bottom_right_with_factor(self) -> tuple[float, float]:
-        r = min(self.width, self.height) / 2 * self.swipehold_radius_factor
-        return (self.center[0] + 0.7071 * r, self.center[1] + 0.7071 * r)
-
 
     def on_delete(self):
         """清理资源"""

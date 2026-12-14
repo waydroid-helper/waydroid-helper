@@ -1,146 +1,85 @@
-# pyright: reportUnknownMemberType=false
-# pyright: reportUnknownParameterType=false
-# pyright: reportMissingParameterType=false
-# pyright: reportRedeclaration=false
-# pyright: reportUnknownVariableType=false
-# pyright: reportUnknownArgumentType=false
-# pyright: reportAny=false
-# pyright: reportCallIssue=false
-# pyright: reportMissingSuperCall=false
-# pyright: reportGeneralTypeIssues=false
-# pyright: reportUntypedBaseClass=false
+"""Present a confirmation and normalize responses across GTK and Libadwaita."""
 
+import asyncio
+from collections.abc import Callable
 
-import gi
+from gi.repository import Adw, Gtk
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
+from . import ADW_VERSION
 
-
-from gi.repository import Adw, GLib, GObject, Gtk
-
-GTK_VERSION = Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()
-ADW_VERSION = Adw.get_major_version(), Adw.get_minor_version(), Adw.get_micro_version()
-GLIB_VERSION = GLib.MAJOR_VERSION, GLib.MINOR_VERSION, GLib.MICRO_VERSION
-
-
-base_dialog = Gtk.MessageDialog
-if ADW_VERSION >= (1, 2, 0) and ADW_VERSION < (1, 5, 0):
-    base_dialog = Adw.MessageDialog
-elif ADW_VERSION >= (1, 5, 0):
+if ADW_VERSION >= (1, 5, 0):
     base_dialog = Adw.AlertDialog
+elif ADW_VERSION >= (1, 2, 0):
+    base_dialog = Adw.MessageDialog
+else:
+    base_dialog = Gtk.MessageDialog
 
 
-class DialogMeta(type(GObject.Object)):
-    def __new__(mcs, name, bases, attrs):
-        # final class
-        for base in bases:
-            if isinstance(base, DialogMeta):
-                raise TypeError(
-                    "type '{0}' is not an acceptable base type".format(base.__name__)
-                )
-
-        if base_dialog == Gtk.MessageDialog:
-
-            def __init__(self, heading, body, parent, modal=True):
-                super(self.__class__, self).__init__(
-                    text=heading,
-                    secondary_text=body,
-                    transient_for=parent,
-                    modal=modal,
-                )
-                self.__parent = parent
-                self.connect_after(
-                    "response", lambda w, r: super(self.__class__, self).destroy()
-                )
-
-            def add_response(self, id: Gtk.ResponseType, label: str):
-                super(self.__class__, self).add_button(label, id)
-
-            def set_response_appearance(self, id: Gtk.ResponseType, css_class: str):
-                button = super(self.__class__, self).get_widget_for_response(id)
-                button.add_css_class(css_class)
-
-            def set_default_response(self, id: Gtk.ResponseType):
-                super(self.__class__, self).set_default_response(id)
-
-            def present(self):
-                super(self.__class__, self).present()
-
-        elif base_dialog == Adw.MessageDialog:
-
-            def __init__(self, heading, body, parent, modal=True):
-                super(self.__class__, self).__init__(transient_for=parent, modal=modal)
-                self.set_heading(heading)
-                self.set_body(body)
-                self.__parent = parent
-
-            def add_response(self, id: Gtk.ResponseType, label: str):
-                super(self.__class__, self).add_response(id.value_nick, label)
-
-            def set_response_appearance(self, id: Gtk.ResponseType, css_class: str):
-                appearance_map = {
-                    "destructive-action": Adw.ResponseAppearance.DESTRUCTIVE,
-                    "suggested-action": Adw.ResponseAppearance.SUGGESTED,
-                }
-                super(self.__class__, self).set_response_appearance(
-                    id.value_nick,
-                    appearance_map.get(css_class, Adw.ResponseAppearance.DEFAULT),
-                )
-
-            def set_default_response(self, id: Gtk.ResponseType):
-                super(self.__class__, self).set_default_response(id.value_nick)
-
-            def present(self):
-                super(self.__class__, self).present()
-
-        else:  # Adw.AlertDialog
-
-            def __init__(self, heading, body, parent, modal=True):
-                super(self.__class__, self).__init__(heading=heading, body=body)
-                self.__parent = parent
-
-            def add_response(self, id: Gtk.ResponseType, label: str):
-                super(self.__class__, self).add_response(id.value_nick, label)
-
-            def set_response_appearance(self, id: Gtk.ResponseType, css_class: str):
-                appearance_map = {
-                    "destructive-action": Adw.ResponseAppearance.DESTRUCTIVE,
-                    "suggested-action": Adw.ResponseAppearance.SUGGESTED,
-                }
-                super(self.__class__, self).set_response_appearance(
-                    id.value_nick,
-                    appearance_map.get(css_class, Adw.ResponseAppearance.DEFAULT),
-                )
-
-            def set_default_response(self, id: Gtk.ResponseType):
-                super(self.__class__, self).set_default_response(id.value_nick)
-
-            def present(self):
-                super(self.__class__, self).present(self.__parent)
-
-        attrs["__init__"] = __init__
-        attrs["add_response"] = add_response
-        attrs["set_response_appearance"] = set_response_appearance
-        attrs["set_default_response"] = set_default_response
-        attrs["present"] = present
-        return super().__new__(mcs, name, bases, attrs)
-
-
-class MessageDialog(base_dialog, metaclass=DialogMeta):
-    def __init__(
-        self, heading: str, body: str, parent: Gtk.Window | None, modal: bool = True
-    ):
-        pass
+class MessageDialog(base_dialog):
+    def __init__(self, heading: str, body: str, parent: Gtk.Window | None, modal: bool = True):
+        if ADW_VERSION >= (1, 5, 0):
+            super().__init__(heading=heading, body=body)
+        elif ADW_VERSION >= (1, 2, 0):
+            super().__init__(transient_for=parent, modal=modal, heading=heading, body=body)
+        else:
+            super().__init__(text=heading, secondary_text=body, transient_for=parent, modal=modal)
+            self.connect_after("response", lambda dialog, _response: dialog.destroy())
+        self._parent = parent
+        self._responses = {}
 
     def add_response(self, id: Gtk.ResponseType, label: str) -> None:
-        pass
+        if ADW_VERSION < (1, 2, 0):
+            super().add_button(label, id)
+        else:
+            super().add_response(id.value_nick, label)
+        self._responses[id.value_nick] = self._responses[id] = id
 
     def set_response_appearance(self, id: Gtk.ResponseType, css_class: str) -> None:
-        pass
+        if ADW_VERSION < (1, 2, 0):
+            super().get_widget_for_response(id).add_css_class(css_class)
+            return
+        appearance = {
+            "destructive-action": Adw.ResponseAppearance.DESTRUCTIVE,
+            "suggested-action": Adw.ResponseAppearance.SUGGESTED,
+        }
+        super().set_response_appearance(
+            id.value_nick, appearance.get(css_class, Adw.ResponseAppearance.DEFAULT)
+        )
 
     def set_default_response(self, id: Gtk.ResponseType) -> None:
-        pass
+        super().set_default_response(id if ADW_VERSION < (1, 2, 0) else id.value_nick)
+
+    def set_extra_child(self, child: Gtk.Widget) -> None:
+        if ADW_VERSION < (1, 2, 0):
+            self.get_message_area().append(child)
+        else:
+            super().set_extra_child(child)
 
     def present(self) -> None:
-        pass
+        if ADW_VERSION >= (1, 5, 0):
+            super().present(self._parent)
+        else:
+            super().present()
+
+    def on_response(self, callback: Callable[["MessageDialog", Gtk.ResponseType], None]) -> int:
+        # GTK emits integers and Adwaita emits nicknames. Only accept responses
+        # offered by this dialog. Dismissal must always resolve a pending choice.
+        def respond(dialog, response):
+            callback(dialog, dialog._responses.get(response, Gtk.ResponseType.CLOSE))
+
+        return self.connect("response", respond)
+
+    async def wait_response(self) -> Gtk.ResponseType:
+        choice = asyncio.get_running_loop().create_future()
+
+        def respond(_dialog, response):
+            if not choice.done():
+                choice.set_result(response)
+
+        token = self.on_response(respond)
+        try:
+            self.present()
+            return await choice
+        finally:
+            if self.handler_is_connected(token):
+                self.disconnect(token)

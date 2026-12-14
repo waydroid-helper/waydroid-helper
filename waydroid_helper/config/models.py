@@ -6,6 +6,7 @@ from typing import Any
 from gi.repository import Gio, GLib, GObject
 
 from .file_manager import ConfigManager
+from waydroid_helper.util.host import APP_ID
 from waydroid_helper.util.log import logger
 
 
@@ -42,7 +43,7 @@ class SettingsBinding:
 
 
 class RootConfig(GObject.Object):
-    SETTINGS_SCHEMA_ID = "com.jaoushingan.WaydroidHelper"
+    SETTINGS_SCHEMA_ID = APP_ID
     MIGRATION_KEY = "key-mapping-config-migrated"
     CAGE_SETTINGS = (
         SettingsBinding("enabled", "cage-enabled", "b"),

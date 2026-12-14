@@ -4,8 +4,8 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gtk
 
-from waydroid_helper.gamepad_diagram import GamepadDiagram
-from waydroid_helper.gamepad_layout import PreviewInputs, TriggerAxes, artwork_for_device, button_labels_for
+from waydroid_helper.controller.gamepad.diagram import GamepadDiagram
+from waydroid_helper.controller.gamepad.layout import PreviewInputs, TriggerAxes, artwork_for_device, button_labels_for
 
 
 class GamepadPreview(Adw.PreferencesPage):

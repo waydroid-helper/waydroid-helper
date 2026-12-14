@@ -313,7 +313,7 @@ class MappingProfilesDialog(EmulatorPreferences):
         confirm.set_response_appearance(Gtk.ResponseType.OK, "destructive-action")
 
         def response(_dialog, choice):
-            if choice in (Gtk.ResponseType.OK, Gtk.ResponseType.OK.value_nick):
+            if choice == Gtk.ResponseType.OK:
 
                 def remove():
                     active = lib.active() == ident
@@ -327,7 +327,7 @@ class MappingProfilesDialog(EmulatorPreferences):
 
                 self.run(remove)
 
-        confirm.connect("response", response)
+        confirm.on_response(response)
         confirm.present()
 
     def import_layout(self):

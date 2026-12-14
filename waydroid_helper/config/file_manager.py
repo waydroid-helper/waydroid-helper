@@ -1,15 +1,16 @@
 import json
 from pathlib import Path
 from typing import Any
-from waydroid_helper.util.host import host_config_dir
 
+from waydroid_helper.util.host import app_config_dir
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.storage import write_json_atomic
 
 
 class ConfigManager:
     """配置管理器 - 无状态的文件读写类"""
     
-    DEFAULT_CONFIG_DIR = host_config_dir() / "waydroid-helper"
+    DEFAULT_CONFIG_DIR = app_config_dir()
     DEFAULT_CONFIG_FILE = "config.json"
     
     def __init__(self, config_dir: Path | None = None):
@@ -22,15 +23,6 @@ class ConfigManager:
         self.config_dir = config_dir or self.DEFAULT_CONFIG_DIR
         self.config_file = self.config_dir / self.DEFAULT_CONFIG_FILE
         
-    def _ensure_config_dir(self) -> bool:
-        """确保配置目录存在"""
-        try:
-            self.config_dir.mkdir(parents=True, exist_ok=True)
-            return True
-        except Exception as e:
-            logger.error(f"Failed to create config directory {self.config_dir}: {e}")
-            return False
-    
     def load_config(self) -> dict[str, Any]:
         """
         从文件加载配置
@@ -64,14 +56,10 @@ class ConfigManager:
         Returns:
             保存是否成功
         """
-        if not self._ensure_config_dir():
-            return False
-        
         try:
-            with open(self.config_file, 'w', encoding='utf-8') as f:
-                json.dump(config, f, indent=2, ensure_ascii=False)
-                logger.debug(f"Saved config file: {self.config_file}")
-                return True
+            write_json_atomic(self.config_file, config)
+            logger.debug(f"Saved config file: {self.config_file}")
+            return True
         except Exception as e:
             logger.error(f"Failed to save config file: {e}")
             return False

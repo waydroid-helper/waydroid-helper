@@ -15,7 +15,7 @@ from gi.repository import Adw, GLib, Gtk
 from waydroid_helper.models import PropertyModel
 from waydroid_helper.sdk import ConfigManager, PropertyManager
 from waydroid_helper.controller.app.emulator_preferences import add_spin, add_switch
-from waydroid_helper.util.host import adb_environment
+from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.log import logger
 
 
@@ -139,30 +139,6 @@ PRESETS = (
         ((3440, 1440, 480), (2560, 1080, 360), (1920, 864, 240), (1680, 720, 240)),
     ),
 )
-
-
-async def device_command(serial, *args, timeout=30):
-    """Run on the instance owned by this window, including on multi-device hosts."""
-    proc = await asyncio.create_subprocess_exec(
-        "adb",
-        "-s",
-        serial,
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=adb_environment(),
-    )
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout)
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
-    if proc.returncode:
-        raise RuntimeError(
-            err.decode(errors="replace").strip() or out.decode(errors="replace").strip()
-        )
-    return out
 
 
 async def read_mode(serial):

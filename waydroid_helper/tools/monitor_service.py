@@ -4,11 +4,14 @@ import os
 import signal
 import sys
 import time
-from pathlib import PurePosixPath
 
 import dbus
 import dbus.mainloop.glib
 from gi.repository import GLib
+
+from waydroid_helper.util.mount import (
+    MOUNT_BUS_NAME, extract_android_user_id, mount_interface as get_mount_interface,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -16,19 +19,6 @@ logging.basicConfig(
     stream=sys.stdout,
 )
 DEFAULT_RETRY_INTERVAL = 30.0
-
-
-def extract_android_user_id(path: str) -> str | None:
-    """Return the numeric Android user ID under waydroid/data/media/<uid>/..."""
-    if not path or "\0" in path:
-        return None
-    parts = PurePosixPath(os.path.abspath(path)).parts
-    for idx in range(2, len(parts) - 4):
-        if parts[idx : idx + 3] == ("waydroid", "data", "media"):
-            candidate = parts[idx + 3]
-            if candidate.isascii() and candidate.isdigit():
-                return candidate
-    return None
 
 
 class Monitor:
@@ -49,13 +39,9 @@ class Monitor:
         self.mounted_pairs: set[tuple[str, str]] = set()
         self.failed_pairs: dict[tuple[str, str], float] = {}
         if mount_interface is None:
-            mount_object = dbus.SystemBus().get_object(
-                "id.waydro.Mount",
-                "/org/waydro/Mount",
-                introspect=False,
-                follow_name_owner_changes=True,
+            mount_interface = get_mount_interface(
+                dbus.SystemBus(), introspect=False, follow_name_owner_changes=True,
             )
-            mount_interface = dbus.Interface(mount_object, "id.waydro.Mount")
         self.mount_interface = mount_interface
 
     def get_configured_mounts(self) -> list[tuple[str, str]]:
@@ -246,7 +232,7 @@ class Monitor:
             "MountsChanged", self._mounts_changed
         )
         service_watch = dbus.SystemBus().watch_name_owner(
-            "id.waydro.Mount", self._mount_service_changed
+            MOUNT_BUS_NAME, self._mount_service_changed
         )
         # The watch also reports an owner that was present at startup. Serialize
         # polling, owner changes and shutdown on the same main context.
