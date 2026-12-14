@@ -6,6 +6,7 @@ from waydroid_helper.controller.android.input import AMotionEventAction as Motio
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
+from waydroid_helper.util.numeric import clamp
 
 
 class TouchDefault:
@@ -49,8 +50,8 @@ class TouchDefault:
             if position is not None:
                 x, y = position
                 if not (0 <= x < w and 0 <= y < h):
-                    x = max(0, min(w - 1, x))
-                    y = max(0, min(h - 1, y))
+                    x = clamp(x, 0, w - 1)
+                    y = clamp(y, 0, h - 1)
             else:
                 x, y = last_x, last_y
             if action == Motion.MOVE and x == last_x and y == last_y:

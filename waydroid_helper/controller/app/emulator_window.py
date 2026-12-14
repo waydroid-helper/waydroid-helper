@@ -5,6 +5,7 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+from waydroid_helper.util.task import Task
 from waydroid_helper.controller.android.input import AKeyEventAction, AMotionEventAction
 from waydroid_helper.controller.android.keycodes import AKeyCode
 from waydroid_helper.controller.app.embedded_session import (
@@ -40,9 +41,11 @@ from waydroid_helper.controller.core.handler.mapping.key_mapping_event_handler i
 )
 from waydroid_helper.extensions.repository import ExtensionRepository
 from waydroid_helper.models import SessionState
-from waydroid_helper.util.host import host_config_dir
+from waydroid_helper.util.host import APP_ID, app_config_dir
+from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.subprocess_manager import launch_helper
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 
 
 class EmulatorWindow(MappingWindow):
@@ -76,7 +79,7 @@ class EmulatorWindow(MappingWindow):
         self.viewport.set_mapping_input(False)
         self.screen_geometry.set_host_resolution(*self.viewport.mapping_size)
         self.notification_box.set_margin_top(12)
-        self.preferences = Gio.Settings.new("com.jaoushingan.WaydroidHelper")
+        self.preferences = Gio.Settings.new(APP_ID)
         self.restarting = False
         self.restart_dialog = None
         self.close_dialog = None
@@ -92,7 +95,7 @@ class EmulatorWindow(MappingWindow):
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
             self.gamepad = GamepadInput(self, self._redraw_gamepad_keycaps)
-        profiles = host_config_dir() / "waydroid-helper" / "profiles"
+        profiles = app_config_dir() / "profiles"
         self.profiles = ProfileWorkspace(self, profiles)
         self.foreground_package = "home"
         self.profile_dialog = None
@@ -286,20 +289,10 @@ class EmulatorWindow(MappingWindow):
         # connects. The allocation then stays stable during host-window resizes.
         logical_size = mode.logical_size(self.get_surface().get_scale())
         self._configure_output(logical_size)
-        if self.viewport.output_size != logical_size:
-            # queue_allocate() only takes effect on the next layout pass. Wait
-            # for Casilda to advertise the new dimensions before spawning HWC.
-            allocated = asyncio.Event()
-
-            def output_resized(viewport):
-                if viewport.output_size == logical_size:
-                    allocated.set()
-
-            handler = self.viewport.connect("output-resized", output_resized)
-            try:
-                await asyncio.wait_for(allocated.wait(), 5)
-            finally:
-                self.viewport.disconnect(handler)
+        # GTK applies queue_allocate() on the next layout pass. Wait for the
+        # output actually advertised to Android before starting its compositor.
+        if not await wait_for_state(self.viewport, logical_size, timeout=5, state_property="output-size"):
+            raise TimeoutError("Timed out waiting for the Android display allocation")
         address = await self.session.start(dpi=mode.dpi)
         native_size = await read_native_size(self.session.properties)
         if await clear_conflicting_native_size(self.session.properties, native_size, logical_size):
@@ -319,7 +312,6 @@ class EmulatorWindow(MappingWindow):
         return address
 
     async def _confirm_session_switch(self, previous):
-        decision = asyncio.get_running_loop().create_future()
         dialog = MessageDialog(
             heading=_("Session Will Be Stopped"),
             body=_(
@@ -332,15 +324,7 @@ class EmulatorWindow(MappingWindow):
         dialog.set_response_appearance(Gtk.ResponseType.OK, "destructive-action")
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
 
-        def respond(_dialog, response):
-            if not decision.done():
-                decision.set_result(
-                    response in (Gtk.ResponseType.OK, Gtk.ResponseType.OK.value_nick)
-                )
-
-        dialog.connect("response", respond)
-        dialog.present()
-        if not await decision:
+        if await dialog.wait_response() != Gtk.ResponseType.OK:
             return False
         await self.session.stop_confirmed_session(previous.wayland_display)
         return True
@@ -944,7 +928,7 @@ class EmulatorWindow(MappingWindow):
                 logger.exception("Emulator device action failed")
                 self.show_notification(str(error))
 
-        asyncio.create_task(execute())
+        Task.create_task(execute())
 
     def request_restart(self):
         if self.restarting or self._is_closing or self.restart_dialog:
@@ -960,10 +944,10 @@ class EmulatorWindow(MappingWindow):
 
         def respond(_dialog, response):
             self.restart_dialog = None
-            if response in (Gtk.ResponseType.OK, Gtk.ResponseType.OK.value_nick):
+            if response == Gtk.ResponseType.OK:
                 self.restart_now()
 
-        dialog.connect("response", respond)
+        dialog.on_response(respond)
         dialog.present()
 
     def restart_now(self):
@@ -1019,7 +1003,7 @@ class EmulatorWindow(MappingWindow):
         min_width = max(
             360, self.toolbar.widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
         )
-        self.windowed_width = max(min_width, min(round(width), max_width))
+        self.windowed_width = clamp(round(width), min_width, max_width)
         height = round(self.windowed_width * map_h / map_w)
         # GTK/Wayland has no aspect-ratio hint for an interactive toplevel
         # resize. Pin both content dimensions in one allocation so even an
@@ -1042,10 +1026,7 @@ class EmulatorWindow(MappingWindow):
             parent=self,
         )
         skip = Gtk.CheckButton(label=_("Do not ask again"))
-        if isinstance(dialog, Gtk.MessageDialog):
-            dialog.get_message_area().append(skip)
-        else:
-            dialog.set_extra_child(skip)
+        dialog.set_extra_child(skip)
         dialog.add_response(Gtk.ResponseType.CANCEL, _("Cancel"))
         dialog.add_response(Gtk.ResponseType.OK, _("Close"))
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
@@ -1053,12 +1034,12 @@ class EmulatorWindow(MappingWindow):
 
         def respond(_dialog, response):
             self.close_dialog = None
-            if response in (Gtk.ResponseType.OK, Gtk.ResponseType.OK.value_nick):
+            if response == Gtk.ResponseType.OK:
                 if skip.get_active():
                     self.preferences.set_boolean("emulator-confirm-close", False)
                 self.request_shutdown()
 
-        dialog.connect("response", respond)
+        dialog.on_response(respond)
         dialog.present()
         return True
 

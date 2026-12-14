@@ -6,6 +6,7 @@ from gettext import gettext as _
 from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.base.decorator_contracts import EditableWidgetBehavior
 from waydroid_helper.controller.widgets.base.stroke_config import StrokeConfig
+from waydroid_helper.util.numeric import clamp
 
 
 class PlacedPath:
@@ -55,7 +56,7 @@ class PlacedPath:
         # padding beyond the last point. Fit the editor chrome inside the
         # allocation without moving any recorded Android coordinates.
         x, y = self.endpoint
-        return (max(18, min(self.width - 18, x)), max(14, min(self.height - 14, y)))
+        return (clamp(x, 18, self.width - 18), clamp(y, 14, self.height - 14))
 
     def get_editable_regions(self):
         x, y = self.keycap_center

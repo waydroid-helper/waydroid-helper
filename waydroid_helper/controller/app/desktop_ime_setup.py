@@ -4,7 +4,7 @@ import asyncio
 import os
 from gettext import gettext as _
 
-from waydroid_helper.controller.app.emulator_display import device_command
+from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.log import logger
 
 

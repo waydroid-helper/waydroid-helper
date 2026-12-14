@@ -5,11 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from gettext import gettext as _
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from waydroid_helper.extensions.models import Category, Extension, InstalledPackage, Release

@@ -10,6 +10,7 @@ import httpx
 gi.require_version("Shumate", "1.0")
 from gi.repository import Adw, GObject, Gtk, Pango, Shumate
 
+from waydroid_helper.util.task import Task
 from waydroid_helper.compat_widget import ToolbarView
 from waydroid_helper.controller.app.emulator_location import Place, coordinate_pair
 from waydroid_helper.controller.app.emulator_preferences import add_spin
@@ -247,7 +248,7 @@ class VirtualLocationWindow(Adw.Window):
                             bearing=self.bearing.get_value())
         self.busy = True
         self._sync()
-        asyncio.create_task(self._save(place if enable else None))
+        Task.create_task(self._save(place if enable else None))
 
     async def _save(self, place):
         try:

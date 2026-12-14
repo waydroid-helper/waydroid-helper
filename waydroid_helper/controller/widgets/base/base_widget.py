@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from waydroid_helper.controller.core.handler import InputEvent
     from waydroid_helper.controller.widgets.config import ConfigItem
 from cairo import FontSlant, FontWeight
+from waydroid_helper.util.numeric import clamp
 
 WidgetBehaviorT = TypeVar("WidgetBehaviorT", bound=WidgetDecoratorBehavior)
 
@@ -62,6 +63,7 @@ class BaseWidget(Gtk.DrawingArea):
 
     # 组件元数据 - 子类可以覆盖这些属性
     WIDGET_NAME = "Base Widget"
+    EDIT_REGION_NAME: str | None = None
     WIDGET_DESCRIPTION = "Base widget, providing basic drag and select functionality"
     # Use the control description unless the editor has a more specific next step.
     PLACED_HINT: str | None = None
@@ -188,6 +190,17 @@ class BaseWidget(Gtk.DrawingArea):
         self.add_config_change_callback("show_hint", lambda *_: self.queue_draw())
         self.add_config_change_callback("hint_note", self.refresh_mapping_hint)
 
+    def _set_root_cursor(self, cursor_name: str) -> None:
+        root = self.get_root()
+        if root:
+            root = cast("Gtk.Window", root)
+            root.set_cursor_from_name(cursor_name)
+
+    def _mapping_label_width(self) -> int:
+        # Reserve eight pixels per character, eight for each horizontal pad
+        # and four pixels of overflow room for wider glyphs.
+        return max(24, len(self.text or "") * 8 + 16) + 4
+
     @property
     def mapping_anchor(self) -> tuple[float, float]:
         return self.x + self.width / 2, self.y + self.height / 2
@@ -213,9 +226,9 @@ class BaseWidget(Gtk.DrawingArea):
         badge_w, badge_h = self._mapping_badge_size(width, height)
         view_w, view_h = self.screen_geometry.get_host_resolution()
         if view_w > 0:
-            x = max(0, min(x, view_w - badge_w))
+            x = clamp(x, 0, view_w - badge_w)
         if view_h > 0:
-            y = max(0, min(y, view_h - badge_h))
+            y = clamp(y, 0, view_h - badge_h)
         return x - (width - badge_w) / 2, y - (height - badge_h) / 2
 
     def refresh_mapping_hint(self, *_):
@@ -225,8 +238,20 @@ class BaseWidget(Gtk.DrawingArea):
             self._mode_layout.place_mapping_hint(self)
         self.queue_draw()
 
-    def set_default_keys(self, default_keys: set[KeyCombination]):
-        self.final_keys = (set(default_keys))
+    @property
+    def center_x(self) -> float:
+        return self.x + self.width / 2
+
+    @property
+    def center_y(self) -> float:
+        return self.y + self.height / 2
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.center_x, self.center_y
+
+    def set_default_keys(self, default_keys: set[KeyCombination] | None):
+        self.final_keys = set(default_keys or ())
 
     def register_widget_behavior(
         self,
@@ -582,22 +607,14 @@ class BaseWidget(Gtk.DrawingArea):
     #     self.add_config_change_callback(key, wrapper)
 
     def get_editable_regions(self) -> list[EditableRegion]:
-        """获取可编辑区域列表 - 支持多区域编辑的widget应重写此方法
-
-        返回格式: [
-            {
-                'id': 'region_id',           # 区域唯一标识
-                'name': 'Region Name',       # 区域显示名称
-                'bounds': (x, y, w, h),      # 区域边界 (相对于widget坐标)
-                'get_keys': lambda: [...],   # 获取当前按键的函数
-                'set_keys': lambda keys: ... # 设置按键的函数
-            },
-            ...
-        ]
-        """
-        return [dict(id="default", name=self.WIDGET_NAME,
-                     bounds=(0, 0, self.width, self.height),
-                     get_keys=self.get_layout_key_mappings, set_keys=self.set_default_keys)]
+        """Expose the whole widget for editing unless a control has custom hit regions."""
+        return [EditableRegion(
+            id="default",
+            name=self.EDIT_REGION_NAME or self.WIDGET_NAME,
+            bounds=(0, 0, self.width, self.height),
+            get_keys=self.get_layout_key_mappings,
+            set_keys=self.set_default_keys,
+        )]
 
     def get_region_at_position(self, x:int|float, y:int|float) -> EditableRegion|None:
         """获取指定位置的区域ID - 支持多区域编辑的widget应重写此方法"""

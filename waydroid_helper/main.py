@@ -13,13 +13,15 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 
+from waydroid_helper.util.host import APP_ID
+
 Adw.init()
 
 class WaydroidHelperApplication(Adw.Application):
     """The main application singleton class."""
 
     def __init__(self, version: str):
-        super().__init__(application_id="com.jaoushingan.WaydroidHelper", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.version = version
 
         self.logger = None
@@ -49,7 +51,7 @@ class WaydroidHelperApplication(Adw.Application):
         self.activate()
         extension = command_line.get_options_dict().lookup_value("open-extension", None)
         if extension is not None and os.getuid() != 0:
-            from .window import WaydroidHelperWindow
+            from .ui.window import WaydroidHelperWindow
             win = next(win for win in self.get_windows() if isinstance(win, WaydroidHelperWindow))
             win.present()
             win.open_extension(extension.get_string())
@@ -85,7 +87,7 @@ class WaydroidHelperApplication(Adw.Application):
             win = self.props.active_window
             if not win: 
                 from waydroid_helper.util.log import logger
-                from .window import WaydroidHelperWindow
+                from .ui.window import WaydroidHelperWindow
 
                 self.logger = logger
                 win = WaydroidHelperWindow(application=self)
@@ -96,7 +98,7 @@ class WaydroidHelperApplication(Adw.Application):
         about = Adw.AboutWindow(
             transient_for=self.props.active_window,
             application_name="waydroid-helper",
-            application_icon="com.jaoushingan.WaydroidHelper",
+            application_icon=APP_ID,
             developer_name="rikka",
             version=self.version,
             developers=["rikka"],

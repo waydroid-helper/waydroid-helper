@@ -3,22 +3,18 @@
 GSF ID Generator - 优雅极简版本
 """
 
-import gi
 import asyncio
 from typing import TYPE_CHECKING
 
 from waydroid_helper.util.log import logger
-from waydroid_helper.host_integration import require_host_components
+from .host_integration import require_host_components
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Gtk, Adw, GLib
+from gi.repository import Gtk
 
 from gettext import gettext as _
-from .compat_widget import dialog, MessageDialog, Spinner
-from .models import SessionState
-from .util.state_waiter import wait_for_state
+from waydroid_helper.compat_widget import dialog, MessageDialog, Spinner
+from waydroid_helper.models import SessionState
+from waydroid_helper.util.state_waiter import wait_for_state
 
 
 if TYPE_CHECKING:

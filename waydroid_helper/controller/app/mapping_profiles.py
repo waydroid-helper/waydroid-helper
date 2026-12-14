@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 from copy import deepcopy
 from dataclasses import dataclass
 from gettext import gettext as _
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.storage import write_json_atomic
 
 
 class ProfileLibrary:
@@ -30,21 +29,7 @@ class ProfileLibrary:
         self.kind = kind
         self.folder = root / package / kind
 
-    @staticmethod
-    def write(path, data):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as f:
-            temp = Path(f.name)
-            try:
-                json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
-                f.flush()
-                os.fsync(f.fileno())
-                f.close()
-                os.replace(temp, path)
-            finally:
-                temp.unlink(missing_ok=True)
+    write = staticmethod(write_json_atomic)
 
     def path(self, ident):
         if not re.fullmatch("[a-f0-9]{32}", ident):

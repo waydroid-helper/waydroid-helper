@@ -10,6 +10,7 @@ from waydroid_helper.controller.widgets.config import (
     create_slider_config,
     create_switch_config,
 )
+from waydroid_helper.util.numeric import clamp
 
 
 @Editable
@@ -34,7 +35,7 @@ class Swipe(PlacedPath, TimedGesture):
         )
 
     def set_recorded_path(self, points, duration, canvas_width, canvas_height):
-        self.set_config_value("duration", max(16, min(3000, duration)))
+        self.set_config_value("duration", clamp(duration, 16, 3000))
         return super().set_recorded_path(points, duration, canvas_width, canvas_height)
 
     def placed_points(self):

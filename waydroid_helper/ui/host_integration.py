@@ -36,13 +36,13 @@ def show_host_install_dialog(parent, *, shared_folders=False):
     dialog.add_response(Gtk.ResponseType.APPLY, _("Copy Install Commands"))
 
     def on_response(_dialog, response):
-        if response not in (Gtk.ResponseType.APPLY, Gtk.ResponseType.APPLY.value_nick):
+        if response != Gtk.ResponseType.APPLY:
             return
         archive = host_app_file("/app/share/waydroid-helper/waydroid-helper-host.tar.gz")
         commands = build_host_install_commands(archive)
         parent.get_clipboard().set(" &&\n".join(commands))
 
-    dialog.connect("response", on_response)
+    dialog.on_response(on_response)
     dialog.present()
 
 

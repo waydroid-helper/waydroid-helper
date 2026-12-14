@@ -8,7 +8,7 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, Graphene, Gtk
 
-from waydroid_helper.util.host import adb_environment
+from waydroid_helper.util.adb_helper import open_device_process
 from waydroid_helper.util.log import logger
 
 
@@ -48,10 +48,9 @@ async def _content_pipe(serial, user, package, command, uri):
     # enter this shell program. Editor content always travels through stdin.
     script = (f"user_id={int(user)}\npackage={package}\nuri={uri}\n" + _COMMAND_SESSION
               if command == "write" else f"content read --user {int(user)} --uri {uri}")
-    proc = await asyncio.create_subprocess_exec(
-        "adb", "-s", serial, "shell", "-T", script, stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        env=adb_environment(),
+    proc = await open_device_process(
+        serial, "shell", "-T", script,
+        stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     try:
         yield proc

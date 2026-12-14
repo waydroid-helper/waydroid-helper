@@ -17,8 +17,9 @@ import httpx
 import yaml
 
 from waydroid_helper.extensions.models import Catalog, HooksSpec, InstalledPackage, Release
-from waydroid_helper.util.host import host_data_dir
+from waydroid_helper.util.host import app_data_dir
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.storage import write_json_atomic
 
 DEFAULT_REMOTE_BASE = "https://raw.githubusercontent.com/waydroid-helper/extension-catalog/main/"
 HOOKS_FILENAME = "hooks.yaml"
@@ -33,7 +34,7 @@ class ExtensionRepository:
         storage_dir: str | Path | None = None,
         remote_base: str | None = None,
     ) -> None:
-        self.storage_dir = Path(storage_dir or host_data_dir() / os.getenv("PROJECT_NAME", "waydroid-helper"))
+        self.storage_dir = Path(storage_dir or app_data_dir())
         raw_remote = (
             remote_base
             or os.environ.get("WAYDROID_EXTENSIONS_REMOTE")
@@ -56,21 +57,33 @@ class ExtensionRepository:
             return cached
         return await self.fetch_remote_index()
 
-    async def fetch_remote_index(self, timeout: float = 30.0) -> Catalog:
-        url = self.resolve_remote_url("index.json")
+    async def _fetch_metadata(
+        self, url: str, timeout: float, *, optional: bool = False,
+    ) -> bytes | None:
+        """Apply identical freshness and missing-file rules to catalogs and hooks."""
         parsed = urlparse(url)
         if parsed.scheme == "file":
-            local_file = Path(unquote(parsed.path))
-            async with aiofiles.open(local_file, "r", encoding="utf-8") as fh:
-                data = json.loads(await fh.read())
-        else:
-            async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
-                response = await client.get(url, headers=NO_CACHE_HEADERS)
-                response.raise_for_status()
-                data = response.json()
+            try:
+                return await asyncio.to_thread(Path(unquote(parsed.path)).read_bytes)
+            except FileNotFoundError:
+                if optional:
+                    return None
+                raise
 
+        async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
+            response = await client.get(url, headers=NO_CACHE_HEADERS)
+            if optional and response.status_code == 404:
+                return None
+            response.raise_for_status()
+            return response.content
+
+    async def fetch_remote_index(self, timeout: float = 30.0) -> Catalog:
+        url = self.resolve_remote_url("index.json")
+        raw = await self._fetch_metadata(url, timeout)
+        assert raw is not None
+        data = json.loads(raw)
         catalog = Catalog.from_dict(data)
-        if parsed.scheme != "file":
+        if urlparse(url).scheme != "file":
             try:
                 await self.save_cached_index(data)
             except Exception as exc:
@@ -78,14 +91,7 @@ class ExtensionRepository:
         return catalog
 
     async def save_cached_index(self, raw_data: dict[str, Any]) -> None:
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
-        # Different helper instances can refresh concurrently. Give each writer
-        # its own staging file on the same filesystem, then publish it atomically.
-        with tempfile.TemporaryDirectory(dir=self.storage_dir, prefix=".catalog-") as tmp:
-            tmp_path = Path(tmp) / self.index_cache_path.name
-            async with aiofiles.open(tmp_path, "w", encoding="utf-8") as fh:
-                await fh.write(json.dumps(raw_data, ensure_ascii=False, indent=2))
-            tmp_path.replace(self.index_cache_path)
+        await asyncio.to_thread(write_json_atomic, self.index_cache_path, raw_data)
 
     async def load_cached_index(self) -> Catalog | None:
         if urlparse(self.remote_base).scheme == "file":
@@ -102,23 +108,9 @@ class ExtensionRepository:
 
     async def fetch_release_hooks(self, release: Release, timeout: float = 30.0) -> HooksSpec:
         url = self.resolve_remote_url(f"{release.path}/{HOOKS_FILENAME}")
-        parsed = urlparse(url)
-        if parsed.scheme == "file":
-            try:
-                async with aiofiles.open(unquote(parsed.path), "r", encoding="utf-8") as fh:
-                    contents = await fh.read()
-            except FileNotFoundError:
-                if HOOKS_FILENAME in release.files:
-                    raise
-                return HooksSpec()
-        else:
-            async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
-                response = await client.get(url, headers=NO_CACHE_HEADERS)
-                if response.status_code == 404 and HOOKS_FILENAME not in release.files:
-                    return HooksSpec()
-                response.raise_for_status()
-                contents = response.text
-
+        contents = await self._fetch_metadata(url, timeout, optional=HOOKS_FILENAME not in release.files)
+        if contents is None:
+            return HooksSpec()
         hooks = yaml.safe_load(contents)
         if hooks is not None and not isinstance(hooks, dict):
             raise ValueError(f"{url} must contain a mapping of hooks")

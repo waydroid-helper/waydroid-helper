@@ -17,6 +17,11 @@ from gi.repository import GLib
 
 import dbus
 
+from waydroid_helper.util.mount import (
+    MOUNT_BUS_NAME, MOUNT_INTERFACE_NAME, MOUNT_OBJECT_PATH, extract_waydroid_media_parts,
+)
+from waydroid_helper.util.version import app_version
+
 DEFAULT_CONFIG_DIR = "/var/lib/waydroid-helper/mounts"
 POLKIT_ACTION_ID = "com.jaoushingan.WaydroidHelper.mount"
 MOUNTINFO_PATH = "/proc/self/mountinfo"
@@ -57,29 +62,6 @@ def _is_subpath(child: str, parent: str) -> bool:
     if not normalized:
         return child.startswith("/")
     return child.startswith(normalized + "/")
-
-
-def extract_waydroid_media_parts(
-    target: str,
-) -> tuple[str, str, tuple[str, ...]] | None:
-    """Return (xdg_data_dir, android_uid, relative_parts) for a Waydroid media target."""
-    if not target or "\0" in target or not target.startswith("/"):
-        return None
-    parts = PurePosixPath(target).parts
-    # Minimum structure: ('/', '<dir>', ..., 'waydroid', 'data', 'media', '<uid>', '<subdir>')
-    for idx in range(2, len(parts) - 4):
-        if parts[idx : idx + 3] == ("waydroid", "data", "media"):
-            android_uid = parts[idx + 3]
-            rel_parts = parts[idx + 4 :]
-            if (
-                android_uid.isascii()
-                and android_uid.isdigit()
-                and rel_parts
-                and all(p not in ("", ".", "..") for p in rel_parts)
-            ):
-                prefix_dir = str(PurePosixPath(*parts[:idx]))
-                return prefix_dir, android_uid, rel_parts
-    return None
 
 
 def _open_dir_nofollow(path: str) -> tuple[int, os.stat_result]:
@@ -821,20 +803,20 @@ class MountService(dbus.service.Object):
         self.manager.on_mounts_changed = self.MountsChanged
         self._user_query: subprocess.Popen[bytes] | None = None
         self._idle_source = 0
-        bus_name = dbus.service.BusName("id.waydro.Mount", bus=self.bus)
-        dbus.service.Object.__init__(self, bus_name, "/org/waydro/Mount")
+        bus_name = dbus.service.BusName(MOUNT_BUS_NAME, bus=self.bus)
+        dbus.service.Object.__init__(self, bus_name, MOUNT_OBJECT_PATH)
 
     def _caller_uid(self, sender: str | None) -> int:
         if not sender:
             raise MountError("Unable to identify D-Bus caller")
         return int(self.bus.get_unix_user(sender))
 
-    @dbus.service.signal("id.waydro.Mount", signature="u")
+    @dbus.service.signal(MOUNT_INTERFACE_NAME, signature="u")
     def MountsChanged(self, uid):
         pass
 
     @dbus.service.method(
-        "id.waydro.Mount",
+        MOUNT_INTERFACE_NAME,
         in_signature="",
         out_signature="a(ss)",
         sender_keyword="sender",
@@ -844,7 +826,7 @@ class MountService(dbus.service.Object):
         return self.manager.list_mounts(caller_uid)
 
     @dbus.service.method(
-        "id.waydro.Mount",
+        MOUNT_INTERFACE_NAME,
         in_signature="ss",
         out_signature="a{sv}",
         sender_keyword="sender",
@@ -854,7 +836,7 @@ class MountService(dbus.service.Object):
         return self.manager.add_mount(caller_uid, sender, str(source), str(target))
 
     @dbus.service.method(
-        "id.waydro.Mount",
+        MOUNT_INTERFACE_NAME,
         in_signature="ss",
         out_signature="a{sv}",
         sender_keyword="sender",
@@ -864,7 +846,7 @@ class MountService(dbus.service.Object):
         return self.manager.remove_mount(caller_uid, sender, str(source), str(target))
 
     @dbus.service.method(
-        "id.waydro.Mount",
+        MOUNT_INTERFACE_NAME,
         in_signature="a(ss)",
         out_signature="a{sv}",
         sender_keyword="sender",
@@ -875,7 +857,7 @@ class MountService(dbus.service.Object):
         return self.manager.set_mounts(caller_uid, sender, pairs)
 
     @dbus.service.method(
-        "id.waydro.Mount",
+        MOUNT_INTERFACE_NAME,
         in_signature="ssuu",
         out_signature="a{sv}",
         sender_keyword="sender",
@@ -887,7 +869,7 @@ class MountService(dbus.service.Object):
         )
 
     @dbus.service.method(
-        "id.waydro.Mount",
+        MOUNT_INTERFACE_NAME,
         in_signature="s",
         out_signature="a{sv}",
         sender_keyword="sender",
@@ -896,20 +878,9 @@ class MountService(dbus.service.Object):
         caller_uid = self._caller_uid(sender)
         return self.manager.unmount(caller_uid, str(target))
 
-    @dbus.service.method("id.waydro.Mount", in_signature="", out_signature="s")
+    @dbus.service.method(MOUNT_INTERFACE_NAME, in_signature="", out_signature="s")
     def GetVersion(self):
-        env_version = os.environ.get("WAYDROID_HELPER_VERSION", "").strip()
-        if env_version and not env_version.startswith("@"):
-            return env_version
-        try:
-            from waydroid_helper.build_features import VERSION
-
-            version = str(VERSION).strip()
-            if version and not version.startswith("@"):
-                return version
-        except Exception:
-            pass
-        return ""
+        return app_version()
 
     def _close_user_query(self) -> bool:
         self._idle_source = 0
@@ -925,7 +896,7 @@ class MountService(dbus.service.Object):
                 proc.wait()
         return GLib.SOURCE_REMOVE
 
-    @dbus.service.method("id.waydro.Mount", in_signature="", out_signature="s")
+    @dbus.service.method(MOUNT_INTERFACE_NAME, in_signature="", out_signature="s")
     def GetCurrentUser(self):
         if self._idle_source:
             GLib.source_remove(self._idle_source)

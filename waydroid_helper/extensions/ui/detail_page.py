@@ -6,11 +6,6 @@ import json
 from datetime import datetime, timezone
 from gettext import gettext as _
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
 from gi.repository import Adw, GLib, GObject, Gtk
 
 from waydroid_helper.compat_widget import (
@@ -36,7 +31,8 @@ from waydroid_helper.extensions.ui.confirmation import (
 )
 from waydroid_helper.extensions.ui.styles import badge_strip, create_badge, create_banner, wrapped_label
 from waydroid_helper.util import Task, connect_weakly, logger
-from waydroid_helper.host_integration import show_host_install_dialog
+from waydroid_helper.util.weak_ref import WeakCallback
+from waydroid_helper.ui.host_integration import show_host_install_dialog
 from waydroid_helper.util.host import MissingHostComponents
 
 
@@ -84,8 +80,7 @@ class ExtensionDetailPage(NavigationPage):
 
         self._extension_id = extension_id
         self._manager = manager
-        self._task = Task()
-        self._signal_ids: list[int] = []
+        self._manager_connections: list[WeakCallback] = []
         self._notice_messages: list[str] = []
         self._install_pending = False
 
@@ -203,7 +198,7 @@ class ExtensionDetailPage(NavigationPage):
         self._selected_release_id = rec_rel.id if rec_rel else None
 
     def _connect_manager_signals(self) -> None:
-        if self._signal_ids:
+        if self._manager_connections:
             return
         bindings = [
             ("catalog-updated", self._on_catalog_or_installed_changed),
@@ -215,18 +210,17 @@ class ExtensionDetailPage(NavigationPage):
             ("operation-failed", self._on_operation_failed),
         ]
         for sig, cb in bindings:
-            self._signal_ids.append(connect_weakly(self._manager, sig, cb).gobject_token)
+            self._manager_connections.append(connect_weakly(self._manager, sig, cb))
 
     def _disconnect_manager_signals(self) -> None:
-        for sid in self._signal_ids:
-            if GObject.signal_handler_is_connected(self._manager, sid):
-                self._manager.disconnect(sid)
-        self._signal_ids.clear()
+        for connection in self._manager_connections:
+            connection.disconnect()
+        self._manager_connections.clear()
 
     def _on_parent_changed(self, _widget: Gtk.Widget, _pspec: GObject.ParamSpec) -> None:
         if self.get_parent() is None:
             self._disconnect_manager_signals()
-        elif not self._signal_ids:
+        elif not self._manager_connections:
             self._connect_manager_signals()
             self._restore_active_operation_state()
             self._rebuild_all_sections()
@@ -235,7 +229,7 @@ class ExtensionDetailPage(NavigationPage):
         self._disconnect_manager_signals()
 
     def _on_page_showing(self, _page: NavigationPage) -> None:
-        if not self._signal_ids:
+        if not self._manager_connections:
             self._connect_manager_signals()
             self._restore_active_operation_state()
             self._rebuild_all_sections()
@@ -248,7 +242,7 @@ class ExtensionDetailPage(NavigationPage):
         self._selected_variant_id = release.variant
         self._selected_release_id = release_id
         self._rebuild_all_sections()
-        self._task.create_task(self._confirm_and_install(release_id))
+        Task.create_task(self._confirm_and_install(release_id))
 
     def _restore_active_operation_state(self) -> None:
         logs = self._manager.get_operation_logs(self._extension_id)
@@ -403,13 +397,13 @@ class ExtensionDetailPage(NavigationPage):
             await self._manager.refresh_catalog()
             self._rebuild_hero()
 
-        self._task.create_task(refresh())
+        Task.create_task(refresh())
 
     def _on_install_clicked(self, _button: Gtk.Button, release_id: str) -> None:
         self.prompt_install(release_id)
 
     def _on_uninstall(self, _button: Gtk.Button) -> None:
-        self._task.create_task(
+        Task.create_task(
             confirm_and_uninstall(self.get_root(), self._manager, self._extension_id)
         )
 

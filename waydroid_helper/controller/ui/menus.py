@@ -12,6 +12,7 @@ from gi.repository import Gdk, Gtk
 
 from waydroid_helper.controller.ui.layout_file_actions import LayoutFileActions
 from waydroid_helper.util.log import logger
+from waydroid_helper.util.numeric import clamp
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -297,9 +298,9 @@ class ContextMenuManager:
                     width, height = (
                         self.parent_window.screen_geometry.get_host_resolution()
                     )
-                    x = round(max(0, min(x - widget.width / 2, width - widget.width)))
+                    x = round(clamp(x - widget.width / 2, 0, width - widget.width))
                     y = round(
-                        max(0, min(y - widget.height / 2, height - widget.height))
+                        clamp(y - widget.height / 2, 0, height - widget.height)
                     )
                 self.parent_window.create_widget_at_position(widget, x, y)
                 if getattr(self.parent_window, "embedded", False):

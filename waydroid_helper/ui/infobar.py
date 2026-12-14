@@ -1,11 +1,6 @@
 # pyright: reportUnknownArgumentType=false
 from typing import Callable
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
 from gi.repository import GLib, Gtk
 
 from waydroid_helper.util import template
@@ -46,10 +41,10 @@ class InfoBar(Gtk.Revealer):
         # 1. 重置尺寸请求以触发 GTK 重新计算尺寸
         if hasattr(self, 'label'):
             self.label.set_size_request(-1, -1)
-        
+
         # 2. 设置 reveal 状态，触发动画
         widget.set_reveal_child(reveal)
-        
+
         # 3. 确保在状态改变后重新计算布局
         def ensure_resize():
             if hasattr(self, 'label'):
@@ -57,6 +52,6 @@ class InfoBar(Gtk.Revealer):
                 self.label.queue_resize()
             widget.queue_resize()
             return False  # 停止 timeout
-        
+
         # 使用 timeout 确保在动画完成后重新计算尺寸
         GLib.timeout_add(250, ensure_resize)

@@ -5,24 +5,18 @@
 """
 
 import asyncio
-import math
 from abc import ABC, abstractmethod
 from gettext import pgettext
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import NamedTuple
 
 
-from waydroid_helper.controller.android import AMotionEventAction, AMotionEventButtons
-from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
+from waydroid_helper.util.task import Task
+from waydroid_helper.controller.android import AMotionEventAction
+from waydroid_helper.controller.widgets.base.touch_control import emit_primary_touch
 from waydroid_helper.util.log import logger
-
-if TYPE_CHECKING:
-    from cairo import Context, Surface
-    from gi.repository import Gtk
-    from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
 from waydroid_helper.controller.core.handler.event_handlers import InputEvent
 
-from cairo import FontSlant, FontWeight
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
@@ -55,312 +49,108 @@ class Command(ABC):
         """取消/释放命令的状态，默认实现为空操作"""
 
 
-class KeyPressCommand(Command):
-    """按键按下命令"""
+class _KeyCommand(Command):
+    event_type: EventType
 
     def __init__(self, key_names: list[str]):
         self.key_names = key_names
 
-    async def execute(self, context: "Macro") -> None:
+    def _emit(self, context: "Macro", event_type: EventType) -> None:
         for key_name in self.key_names:
             try:
                 key = context.key_registry.deserialize_key(key_name)
-                context.event_bus.emit(
-                    Event(
-                        type=EventType.MACRO_KEY_PRESSED,
-                        source=context,
-                        data=key,
-                    )
-                )
             except ValueError:
-                pass
+                continue
+            context.event_bus.emit(Event(type=event_type, source=context, data=key))
+
+    async def execute(self, context: "Macro") -> None:
+        self._emit(context, self.event_type)
+
+
+class KeyPressCommand(_KeyCommand):
+    event_type = EventType.MACRO_KEY_PRESSED
 
     async def cancel(self, context: "Macro") -> None:
-        """取消按键按下 - 释放所有由此命令按下的按键"""
-        for key_name in self.key_names:
-            if key_name in self.key_names:
-                try:
-                    key = context.key_registry.deserialize_key(key_name)
-                    context.event_bus.emit(
-                        Event(
-                            type=EventType.MACRO_KEY_RELEASED,
-                            source=context,
-                            data=key,
-                        )
-                    )
-                except ValueError:
-                    pass
+        self._emit(context, EventType.MACRO_KEY_RELEASED)
 
 
-class KeyReleaseCommand(Command):
-    """按键释放命令"""
+class KeyReleaseCommand(_KeyCommand):
+    event_type = EventType.MACRO_KEY_RELEASED
 
-    def __init__(self, key_names: list[str]):
-        self.key_names = key_names
 
+class _TouchCommand(Command):
+    """Share pointer identity and touch event construction across macro commands."""
+
+    def __init__(self, points: list[str]):
+        self.points = points
+        self._point_identifiers = [self._identifier(point) for point in points]
+
+    @staticmethod
+    def _identifier(point: str) -> tuple[int, int]:
+        # A release may run in a different command after the cursor has moved.
+        # Keep the same pool key while sampling the live position on each run.
+        if point == "mouse":
+            return (-1, -1)
+        x, y = point.split(",")
+        return int(x), int(y)
+
+    def _send(self, context: "Macro", action: AMotionEventAction) -> None:
+        down = action == AMotionEventAction.DOWN
+        pool = context.pointer_id_manager
+        w, h = context.screen_geometry.get_host_resolution()
+        positions = [
+            context.get_cursor_position() if point == "mouse" else key
+            for point, key in zip(self.points, self._point_identifiers)
+        ]
+        for key, (x, y) in zip(self._point_identifiers, positions):
+            pointer = pool.allocate(key) if down else pool.get_allocated_id(key)
+            if pointer is None:
+                if down:
+                    break
+                continue
+            emit_primary_touch(context, action, pointer, (x, y), size=(w, h))
+            if not down:
+                pool.release(key)
+
+
+class PressCommand(_TouchCommand):
     async def execute(self, context: "Macro") -> None:
-        for key_name in self.key_names:
-            try:
-                key = context.key_registry.deserialize_key(key_name)
-                context.event_bus.emit(
-                    Event(
-                        type=EventType.MACRO_KEY_RELEASED,
-                        source=context,
-                        data=key,
-                    )
-                )
-            except ValueError:
-                pass
+        self._send(context, AMotionEventAction.DOWN)
+
+    async def cancel(self, context: "Macro") -> None:
+        self._send(context, AMotionEventAction.UP)
 
 
-class KeySwitchCommand(Command):
-    """按键切换命令"""
+class ReleaseCommand(_TouchCommand):
+    async def execute(self, context: "Macro") -> None:
+        self._send(context, AMotionEventAction.UP)
 
-    def __init__(self, key_names: list[str]):
-        self.key_names = key_names
+
+class _ToggleCommand(Command):
+    def __init__(self, press: Command, release: Command):
+        self.press_command = press
+        self.release_command = release
         self.is_pressed = False
-        self.press_command = KeyPressCommand(key_names)
-        self.release_command = KeyReleaseCommand(key_names)
 
     async def execute(self, context: "Macro") -> None:
-        if self.is_pressed:
-            await self.release_command.execute(context)
-        else:
-            await self.press_command.execute(context)
+        command = self.release_command if self.is_pressed else self.press_command
+        await command.execute(context)
         self.is_pressed = not self.is_pressed
 
     async def cancel(self, context: "Macro") -> None:
-        """取消按键切换 - 如果当前是按下状态则释放，并重置状态"""
         if self.is_pressed:
             await self.release_command.execute(context)
             self.is_pressed = False
 
 
-class PressCommand(Command):
-    """按下命令 - 处理触摸按下事件"""
+class KeySwitchCommand(_ToggleCommand):
+    def __init__(self, key_names: list[str]):
+        super().__init__(KeyPressCommand(key_names), KeyReleaseCommand(key_names))
 
+
+class SwitchCommand(_ToggleCommand):
     def __init__(self, points: list[str]):
-        # ["x,y", "x1,y1"...]
-        self.points = points
-        # Use deterministic identifiers based on point content for consistent pointer ID management
-        self._point_identifiers = [
-            self._create_point_identifier(point) for point in points
-        ]
-
-    def _create_point_identifier(self, point: str) -> tuple[int, int]:
-        """
-        Create a deterministic identifier for a point that can be shared across commands.
-
-        Args:
-            point: Point string (either "mouse" or "x,y" format)
-
-        Returns:
-            str: Deterministic identifier for the point
-        """
-        # For "mouse", use a special identifier since coordinates change
-        if point == "mouse":
-            return (-1, -1)  # Use command instance ID for mouse points
-        else:
-            # For fixed coordinates, use the coordinates as identifier
-            x, y = point.split(",")
-            x, y = int(x), int(y)
-            return (x, y)
-
-    def _parse_coordinates(self, context: "Macro") -> list[tuple[int, int]]:
-        """
-        Parse all point coordinates once at the beginning.
-
-        Args:
-            context: The macro context
-
-        Returns:
-            list[tuple[int, int]]: List of (x, y) coordinates
-        """
-        coordinates: list[tuple[int, int]] = []
-        for point in self.points:
-            if point == "mouse":
-                x, y = context.get_cursor_position()
-            else:
-                x, y = point.split(",")
-                x, y = int(x), int(y)
-            coordinates.append((x, y))
-        return coordinates
-
-    async def execute(self, context: "Macro") -> None:
-        # Parse all coordinates once at the beginning
-        coordinates = self._parse_coordinates(context)
-
-        # Get window dimensions once
-        w, h = context.screen_geometry.get_host_resolution()
-        device_resolution = context.screen_geometry.get_device_resolution_for_client(w, h)
-
-        # Send DOWN events for all points
-        for idx, (x, y) in enumerate(coordinates):
-            point_id = self._point_identifiers[idx]
-            pointer_id = context.pointer_id_manager.allocate(point_id)
-            if pointer_id is None:
-                return  # Exit early if allocation fails
-
-            msg = InjectTouchEventMsg(
-                action=AMotionEventAction.DOWN,
-                pointer_id=pointer_id,
-                position=(x, y, w, h),
-                device_resolution=device_resolution,
-                pressure=1.0,
-                action_button=AMotionEventButtons.PRIMARY,
-                buttons=AMotionEventButtons.PRIMARY,
-            )
-            context.event_bus.emit(Event(EventType.CONTROL_MSG, context, msg))
-
-    async def cancel(self, context: "Macro") -> None:
-        """取消按下命令 - 释放所有已分配的触摸指针"""
-        # Get window dimensions
-        w, h = context.screen_geometry.get_host_resolution()
-        device_resolution = context.screen_geometry.get_device_resolution_for_client(w, h)
-
-        # Parse coordinates for UP events
-        coordinates = self._parse_coordinates(context)
-
-        # Send UP events for all points that have allocated pointer IDs
-        for idx, (x, y) in enumerate(coordinates):
-            point_id = self._point_identifiers[idx]
-            pointer_id = context.pointer_id_manager.get_allocated_id(point_id)
-            if pointer_id is not None:
-                msg = InjectTouchEventMsg(
-                    action=AMotionEventAction.UP,
-                    pointer_id=pointer_id,
-                    position=(x, y, w, h),
-                    device_resolution=device_resolution,
-                    pressure=0.0,
-                    action_button=AMotionEventButtons.PRIMARY,
-                    buttons=0,
-                )
-                context.event_bus.emit(Event(EventType.CONTROL_MSG, context, msg))
-                # Release the pointer ID
-                context.pointer_id_manager.release(point_id)
-
-
-class ReleaseCommand(Command):
-    """释放命令 - 处理触摸释放事件"""
-
-    def __init__(self, points: list[str]):
-        # ["x,y", "x1,y1"...]
-        self.points = points
-        # Use the same deterministic identifier system as PressCommand
-        self._point_identifiers = [
-            self._create_point_identifier(point) for point in points
-        ]
-
-    def _create_point_identifier(self, point: str) -> tuple[int, int]:
-        """
-        Create a deterministic identifier for a point that matches PressCommand.
-
-        Note: For "mouse" points, this will create a different identifier than PressCommand
-        since each command instance has a different ID. For proper mouse point release,
-        the identifier should be shared between PressCommand and ReleaseCommand instances.
-
-        Args:
-            point: Point string (either "mouse" or "x,y" format)
-
-        Returns:
-            str: Deterministic identifier for the point
-        """
-        if point == "mouse":
-            return (-1, -1)  # This needs to be coordinated with PressCommand
-        else:
-            x, y = point.split(",")
-            x, y = int(x), int(y)
-            return (x, y)
-
-    def _parse_coordinates(self, context: "Macro") -> list[tuple[int, int]]:
-        """
-        Parse all point coordinates once at the beginning.
-
-        Args:
-            context: The macro context
-
-        Returns:
-            list[tuple[int, int]]: List of (x, y) coordinates
-        """
-        coordinates: list[tuple[int, int]] = []
-        for point in self.points:
-            if point == "mouse":
-                x, y = context.get_cursor_position()
-            else:
-                x, y = point.split(",")
-                x, y = int(x), int(y)
-            coordinates.append((x, y))
-        return coordinates
-
-    def set_point_identifiers(self, identifiers: list[tuple[int, int]]) -> None:
-        """
-        Set point identifiers to match those used by a corresponding PressCommand.
-        This enables proper pointer ID sharing between press and release commands.
-
-        Args:
-            identifiers: List of point identifiers from PressCommand
-        """
-        if len(identifiers) != len(self.points):
-            return
-        self._point_identifiers = identifiers
-
-    async def execute(self, context: "Macro") -> None:
-        # Parse all coordinates once at the beginning
-        coordinates = self._parse_coordinates(context)
-
-        # Get window dimensions once
-        w, h = context.screen_geometry.get_host_resolution()
-        device_resolution = context.screen_geometry.get_device_resolution_for_client(w, h)
-
-        # Send UP events for all points
-        for idx, (x, y) in enumerate(coordinates):
-            point_id = self._point_identifiers[idx]
-            # 打印一下 id(point_id) 红色
-            pointer_id = context.pointer_id_manager.get_allocated_id(point_id)
-            if pointer_id is None:
-                continue  # Continue with other points even if one fails
-
-            msg = InjectTouchEventMsg(
-                action=AMotionEventAction.UP,
-                pointer_id=pointer_id,
-                position=(x, y, w, h),
-                device_resolution=device_resolution,
-                pressure=0.0,
-                action_button=AMotionEventButtons.PRIMARY,
-                buttons=0,
-            )
-            context.event_bus.emit(Event(EventType.CONTROL_MSG, context, msg))
-
-            # Release the pointer ID after sending UP event
-            context.pointer_id_manager.release(point_id)
-
-
-class SwitchCommand(Command):
-    """切换命令 - 处理触摸切换事件，在按下和释放之间切换"""
-
-    def __init__(self, points: list[str]):
-        # ["x,y", "x1,y1"...]
-        self.points = points
-        self.is_pressed = False
-        # 创建内部的 press 和 release 命令
-        self.press_command = PressCommand(points)
-        self.release_command = ReleaseCommand(points)
-
-    async def execute(self, context: "Macro") -> None:
-        if self.is_pressed:
-            # 当前是按下状态，执行释放
-            await self.release_command.execute(context)
-        else:
-            # 当前是释放状态，执行按下
-            await self.press_command.execute(context)
-        # 切换状态
-        self.is_pressed = not self.is_pressed
-
-    async def cancel(self, context: "Macro") -> None:
-        """取消触摸切换 - 如果当前是按下状态则释放，并重置状态"""
-        if self.is_pressed:
-            await self.release_command.execute(context)
-            self.is_pressed = False
+        super().__init__(PressCommand(points), ReleaseCommand(points))
 
 
 class ClickCommand(Command):
@@ -405,42 +195,17 @@ class ReleaseAllCommand(Command):
         )
 
 
-class EnterStaringCommand(Command):
-    """进入瞄准模式命令"""
-
+class ExitStaringCommand(Command):
     async def execute(self, context: "Macro") -> None:
+        context.event_bus.emit(Event(EventType.EXIT_STARING, context, None))
 
-        context.event_bus.emit(
-            Event(
-                type=EventType.ENTER_STARING,
-                source=context,
-                data=None,
-            )
-        )
+
+class EnterStaringCommand(Command):
+    async def execute(self, context: "Macro") -> None:
+        context.event_bus.emit(Event(EventType.ENTER_STARING, context, None))
 
     async def cancel(self, context: "Macro") -> None:
-        """取消进入瞄准模式 - 发送退出瞄准模式事件"""
-        context.event_bus.emit(
-            Event(
-                type=EventType.EXIT_STARING,
-                source=context,
-                data=None,
-            )
-        )
-
-
-class ExitStaringCommand(Command):
-    """退出瞄准模式命令"""
-
-    async def execute(self, context: "Macro") -> None:
-
-        context.event_bus.emit(
-            Event(
-                type=EventType.EXIT_STARING,
-                source=context,
-                data=None,
-            )
-        )
+        await ExitStaringCommand().execute(context)
 
 
 class SwipeholdRadiusCommand(Command):
@@ -685,6 +450,7 @@ class Macro(BaseWidget):
     """宏按钮组件 - 圆形半透明按钮"""
 
     # 组件元数据
+    EDIT_REGION_NAME = "按键映射"
     WIDGET_NAME = pgettext("Controller Widgets", "Macro")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -892,7 +658,7 @@ class Macro(BaseWidget):
             self.current_release_task.cancel()
 
         # 2. 启动新的异步任务执行取消操作
-        asyncio.create_task(self._execute_release_all_async())
+        Task.create_task(self._execute_release_all_async())
 
     async def _execute_release_all_async(self):
         """异步执行释放所有命令状态的操作"""
@@ -913,24 +679,3 @@ class Macro(BaseWidget):
             raise
         except Exception:
             logger.exception("Failed to release all macro commands")
-
-    def get_editable_regions(self) -> list["EditableRegion"]:
-        return [
-            {
-                "id": "default",
-                "name": "按键映射",
-                "bounds": (0, 0, self.width, self.height),
-                "get_keys": lambda: self.final_keys.copy(),
-                "set_keys": lambda keys: setattr(
-                    self, "final_keys", set(keys) if keys else set()
-                ),
-            }
-        ]
-
-    @property
-    def center_x(self):
-        return self.x + self.width / 2
-
-    @property
-    def center_y(self):
-        return self.y + self.height / 2

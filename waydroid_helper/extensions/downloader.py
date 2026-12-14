@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -29,12 +30,26 @@ _FICLONE = 0x40049409
 _HEX_RE = re.compile(r"^[0-9a-f]+$")
 
 
-def compute_file_hash(file_path: Path, algorithm: str) -> str:
-    hasher = hashlib.new(algorithm)
-    with file_path.open("rb") as fh:
-        while chunk := fh.read(CHUNK_SIZE):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+@dataclass(frozen=True)
+class _Checksum:
+    algorithm: str
+    digest: str
+
+    @classmethod
+    def select(cls, sha256: str | None, md5: str | None) -> "_Checksum | None":
+        # Cache naming, local verification and streaming must agree when a
+        # recipe supplies both hashes. Always prefer the stronger digest.
+        for algorithm, value in (("sha256", sha256), ("md5", md5)):
+            if value:
+                return cls(algorithm, value.strip().lower())
+        return None
+
+    def matches_file(self, path: Path) -> bool:
+        hasher = hashlib.new(self.algorithm)
+        with path.open("rb") as stream:
+            while chunk := stream.read(CHUNK_SIZE):
+                hasher.update(chunk)
+        return hasher.hexdigest() == self.digest
 
 
 async def verify_checksum(
@@ -44,14 +59,8 @@ async def verify_checksum(
 ) -> bool:
     if not file_path.is_file():
         return False
-    loop = asyncio.get_running_loop()
-    if sha256:
-        actual = await loop.run_in_executor(None, compute_file_hash, file_path, "sha256")
-        return actual.lower() == sha256.strip().lower()
-    if md5:
-        actual = await loop.run_in_executor(None, compute_file_hash, file_path, "md5")
-        return actual.lower() == md5.strip().lower()
-    return True
+    checksum = _Checksum.select(sha256, md5)
+    return checksum is None or await asyncio.to_thread(checksum.matches_file, file_path)
 
 
 def _safe_join(root: Path, rel_path: str) -> Path:
@@ -89,17 +98,12 @@ class ExtensionDownloader:
 
     def source_cache_path(self, source: SourceSpec) -> Path | None:
         """Return a content-addressed cache path for sources with a declared checksum."""
-        if source.sha256:
-            digest = source.sha256.strip().lower()
-            if not _HEX_RE.fullmatch(digest):
-                raise ValueError(f"Invalid SHA-256 checksum for {source.filename}: {source.sha256}")
-            return self.sources_dir / f"sha256-{digest}"
-        if source.md5:
-            digest = source.md5.strip().lower()
-            if not _HEX_RE.fullmatch(digest):
-                raise ValueError(f"Invalid MD5 checksum for {source.filename}: {source.md5}")
-            return self.sources_dir / f"md5-{digest}"
-        return None
+        checksum = _Checksum.select(source.sha256, source.md5)
+        if checksum is None:
+            return None
+        if not _HEX_RE.fullmatch(checksum.digest):
+            raise ValueError(f"Invalid {checksum.algorithm} checksum for {source.filename}: {checksum.digest}")
+        return self.sources_dir / f"{checksum.algorithm}-{checksum.digest}"
 
     async def download_url(
         self,
@@ -121,7 +125,7 @@ class ExtensionDownloader:
             src_file = Path(unquote(parsed.path))
             if not src_file.is_file():
                 raise FileNotFoundError(f"Local source not found: {src_file}")
-            shutil.copy2(src_file, dest_path)
+            await asyncio.to_thread(shutil.copy2, src_file, dest_path)
             if not await verify_checksum(dest_path, sha256=sha256, md5=md5):
                 dest_path.unlink(missing_ok=True)
                 raise ValueError(f"Checksum mismatch for {label}")
@@ -130,12 +134,12 @@ class ExtensionDownloader:
                 on_progress(label, size, size)
             return dest_path
 
+        checksum = _Checksum.select(sha256, md5)
         last_err: Exception | None = None
         for attempt in range(1, retries + 1):
             part_path = dest_path.with_name(f"{dest_path.name}.part")
             try:
-                sha_hasher = hashlib.sha256() if sha256 else None
-                md5_hasher = hashlib.md5() if (not sha256 and md5) else None
+                hasher = hashlib.new(checksum.algorithm) if checksum else None
                 downloaded = 0
 
                 async with client.stream("GET", url, headers=NO_CACHE_HEADERS) as response:
@@ -145,25 +149,18 @@ class ExtensionDownloader:
                         async for chunk in response.aiter_bytes(CHUNK_SIZE):
                             await fh.write(chunk)
                             downloaded += len(chunk)
-                            if sha_hasher:
-                                sha_hasher.update(chunk)
-                            if md5_hasher:
-                                md5_hasher.update(chunk)
+                            if hasher:
+                                hasher.update(chunk)
                             if on_progress:
                                 on_progress(label, downloaded, total)
 
                 if downloaded == 0:
                     raise ValueError(f"Downloaded file is empty: {url}")
 
-                if sha_hasher and sha256 and sha_hasher.hexdigest().lower() != sha256.strip().lower():
+                if checksum and hasher and hasher.hexdigest() != checksum.digest:
                     raise ValueError(
-                        f"SHA-256 mismatch for {label}: "
-                        f"expected {sha256}, got {sha_hasher.hexdigest()}"
-                    )
-                if md5_hasher and md5 and md5_hasher.hexdigest().lower() != md5.strip().lower():
-                    raise ValueError(
-                        f"MD5 mismatch for {label}: "
-                        f"expected {md5}, got {md5_hasher.hexdigest()}"
+                        f"{checksum.algorithm} mismatch for {label}: "
+                        f"expected {checksum.digest}, got {hasher.hexdigest()}"
                     )
 
                 os.replace(part_path, dest_path)

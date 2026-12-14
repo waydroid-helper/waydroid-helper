@@ -7,6 +7,7 @@ from waydroid_helper.controller.widgets.base import binding_art, control_art as 
 from waydroid_helper.controller.widgets.base.timed_gesture import TimedGesture
 from waydroid_helper.controller.widgets.config import create_slider_config
 from waydroid_helper.controller.widgets.decorators import Editable
+from waydroid_helper.util.numeric import clamp
 
 
 @Editable(max_keys=1)
@@ -94,7 +95,7 @@ class PairedGesture(TimedGesture):
         if abs(x - ax) > 8 or not 6 <= abs(dy) <= 22:
             return False
         value = self.get_config_value("distance") + (1 if dy < 0 else -1)
-        self.set_config_value("distance", max(1, min(100, value)))
+        self.set_config_value("distance", clamp(value, 1, 100))
         return True
 
     @staticmethod

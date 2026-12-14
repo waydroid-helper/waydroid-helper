@@ -13,7 +13,7 @@ from waydroid_helper.controller.core.server import Server
 from waydroid_helper.models import SessionState
 from waydroid_helper.sdk import WaydroidSDK
 from waydroid_helper.util import AdbHelper, SubprocessJob, logger
-from waydroid_helper.util.host import host_data_dir
+from waydroid_helper.util.host import app_data_dir
 
 
 RETRY_DELAYS = (0.5, 1, 2)
@@ -62,7 +62,7 @@ class ScrcpyLifecycleService:
                     )
                 finally:
                     self.on_authorization_finished()
-                directory = host_data_dir() / "waydroid-helper"
+                directory = app_data_dir()
                 directory.mkdir(parents=True, exist_ok=True)
                 with (directory / f"input-{session.ip_address}.lock").open("a") as lease:
                     try:

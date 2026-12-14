@@ -4,14 +4,14 @@ import sys
 import multiprocessing
 from multiprocessing import Queue
 import threading
-from typing import Any
 import queue
 import pickle
 
-import gi
+from .host import app_cache_dir
 
-gi.require_version("GLib", "2.0")
-from gi.repository import GLib
+
+def _log_file() -> str:
+    return str(app_cache_dir() / "waydroid-helper.log")
 
 
 class MultiprocessingQueueHandler(logging.Handler):
@@ -193,11 +193,7 @@ def _get_logger(log_level: str|None = None, log_queue=None):
         console_handle.setFormatter(formatter)
         
         try:
-            log_file = os.path.join(
-                os.getenv("XDG_CACHE_HOME", GLib.get_user_cache_dir()),
-                "waydroid-helper",
-                "waydroid-helper.log",
-            )
+            log_file = _log_file()
             file_handle = MultiprocessingFileHandler(log_file, encoding="utf-8")
             file_handle.setFormatter(formatter)
             log.addHandler(file_handle)
@@ -262,11 +258,7 @@ def _log_listener_process(log_queue, log_level: str|None = None):
         
         # 清空日志文件（应用启动时）
         try:
-            log_file = os.path.join(
-                os.getenv("XDG_CACHE_HOME", GLib.get_user_cache_dir()),
-                "waydroid-helper",
-                "waydroid-helper.log",
-            )
+            log_file = _log_file()
             # 确保日志目录存在
             log_dir = os.path.dirname(log_file)
             if log_dir and not os.path.exists(log_dir):

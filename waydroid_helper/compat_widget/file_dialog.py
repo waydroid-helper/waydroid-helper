@@ -1,218 +1,92 @@
-# pyright: reportUnknownMemberType=false
-# pyright: reportUnknownParameterType=false
-# pyright: reportMissingParameterType=false
-# pyright: reportRedeclaration=false
-# pyright: reportUnknownVariableType=false
-from typing import Any, Callable
+"""File picker compatibility for GTK before and after 4.10."""
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
+from collections.abc import Callable
 from gettext import gettext as _
+from typing import final
 
-from gi.repository import GLib, GObject, Gtk
+from gi.repository import Gio, GLib, GObject, Gtk
 
 from waydroid_helper.util import logger
 
-GTK_VERSION = Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()
+from . import GTK_VERSION
+
+FileCallback = Callable[[bool, str | None], None]
 
 
-class FileDialogMeta(type(GObject.Object)):
-    def __new__(mcs, name:str, bases:tuple[type, ...], attrs:dict[str, Any]):
-        # final class
-        for base in bases:
-            if isinstance(base, FileDialogMeta):
-                raise TypeError(
-                    "type '{0}' is not an acceptable base type".format(base.__name__)
-                )
-
-        if GTK_VERSION >= (4, 10, 0):
-
-            def __init__(self, parent: Gtk.Window | None = None, title: str | None = None, modal: bool = True):
-                # super().__init__()
-                self._parent = parent
-                self._title = title if title else ""
-                self._modal = modal
-                self._filedialog = Gtk.FileDialog(title=self._title, modal=self._modal)
-
-            def select_folder(self, callback):
-                filter = Gtk.FileFilter()
-                filter.add_mime_type("inode/directory")
-                self._filedialog.set_default_filter(filter)
-                self._filedialog.select_folder(
-                    self._parent, None, self._on_folder_selected, callback
-                )
-
-            def _on_folder_selected(self, dialog, result, callback):
-                try:
-                    file = dialog.select_folder_finish(result)
-                    if file:
-                        path = file.get_path()
-                        callback(True, path)
-                    else:
-                        callback(False, None)
-                except GLib.Error as e:
-                    logger.error(e)
-                    callback(False, None)
-
-            def open_file(self, callback, file_filter=None, initial_folder=None):
-                if file_filter:
-                    self._filedialog.set_default_filter(file_filter)
-                if initial_folder:
-                    from gi.repository import Gio
-                    folder_file = Gio.File.new_for_path(initial_folder)
-                    self._filedialog.set_initial_folder(folder_file)
-                self._filedialog.open(
-                    self._parent, None, self._on_file_opened, callback
-                )
-
-            def _on_file_opened(self, dialog, result, callback):
-                try:
-                    file = dialog.open_finish(result)
-                    if file:
-                        path = file.get_path()
-                        callback(True, path)
-                    else:
-                        callback(False, None)
-                except GLib.Error as e:
-                    logger.error(e)
-                    callback(False, None)
-
-            def save_file(self, callback, suggested_name=None, file_filter=None, initial_folder=None):
-                if suggested_name:
-                    self._filedialog.set_initial_name(suggested_name)
-                if file_filter:
-                    self._filedialog.set_default_filter(file_filter)
-                if initial_folder:
-                    from gi.repository import Gio
-                    folder_file = Gio.File.new_for_path(initial_folder)
-                    self._filedialog.set_initial_folder(folder_file)
-                self._filedialog.save(
-                    self._parent, None, self._on_file_saved, callback
-                )
-
-            def _on_file_saved(self, dialog, result, callback):
-                try:
-                    file = dialog.save_finish(result)
-                    if file:
-                        path = file.get_path()
-                        callback(True, path)
-                    else:
-                        callback(False, None)
-                except GLib.Error as e:
-                    logger.error(e)
-                    callback(False, None)
-
-        else:
-
-            def __init__(self, parent: Gtk.Window | None = None, title: str | None = None, modal: bool = True):
-                # super().__init__()
-                self._parent = parent
-                self._title = title
-                self._modal = modal
-                self._filedialog = Gtk.FileChooserDialog(
-                    title=self._title, modal=self._modal, transient_for=self._parent
-                )
-                self._filedialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
-                self._filedialog.add_button(_("Select"), Gtk.ResponseType.ACCEPT)
-
-            def select_folder(self, callback):
-                self._filedialog.set_action(Gtk.FileChooserAction.SELECT_FOLDER)
-                self._filedialog.connect("response", self._on_folder_selected, callback)
-                self._filedialog.present()
-
-            def _on_folder_selected(self, dialog, response, callback):
-                try:
-                    if response == Gtk.ResponseType.ACCEPT:
-                        path:str= dialog.get_file().get_path()
-                        callback(True, path)
-                    else:
-                        callback(False, None)
-                except Exception as e:
-                    logger.error(e)
-                    callback(False, None)
-                finally:
-                    dialog.destroy()
-
-            def open_file(self, callback, file_filter=None, initial_folder=None):
-                self._filedialog.set_action(Gtk.FileChooserAction.OPEN)
-                if file_filter:
-                    self._filedialog.set_filter(file_filter)
-                if initial_folder:
-                    from gi.repository import Gio
-                    folder_file = Gio.File.new_for_path(initial_folder)
-                    try:
-                        self._filedialog.set_current_folder(folder_file)
-                    except Exception as e:
-                        logger.error(f"Failed to set current folder: {e}")
-                self._filedialog.connect("response", self._on_file_opened, callback)
-                self._filedialog.present()
-
-            def _on_file_opened(self, dialog, response, callback):
-                try:
-                    if response == Gtk.ResponseType.ACCEPT:
-                        path:str = dialog.get_file().get_path()
-                        callback(True, path)
-                    else:
-                        callback(False, None)
-                except Exception as e:
-                    logger.error(e)
-                    callback(False, None)
-                finally:
-                    dialog.destroy()
-
-            def save_file(self, callback, suggested_name=None, file_filter=None, initial_folder=None):
-                self._filedialog.set_action(Gtk.FileChooserAction.SAVE)
-                if suggested_name:
-                    self._filedialog.set_current_name(suggested_name)
-                if file_filter:
-                    self._filedialog.set_filter(file_filter)
-                if initial_folder:
-                    from gi.repository import Gio
-                    folder_file = Gio.File.new_for_path(initial_folder)
-                    try:
-                        self._filedialog.set_current_folder(folder_file)
-                    except Exception as e:
-                        logger.error(f"Failed to set current folder: {e}")
-                self._filedialog.connect("response", self._on_file_saved, callback)
-                self._filedialog.present()
-
-            def _on_file_saved(self, dialog, response, callback):
-                try:
-                    if response == Gtk.ResponseType.ACCEPT:
-                        path:str = dialog.get_file().get_path()
-                        callback(True, path)
-                    else:
-                        callback(False, None)
-                except Exception as e:
-                    logger.error(e)
-                    callback(False, None)
-                finally:
-                    dialog.destroy()
-
-        attrs["__init__"] = __init__
-        attrs["select_folder"] = select_folder
-        attrs["_on_folder_selected"] = _on_folder_selected
-        attrs["open_file"] = open_file
-        attrs["_on_file_opened"] = _on_file_opened
-        attrs["save_file"] = save_file
-        attrs["_on_file_saved"] = _on_file_saved
-        return super().__new__(mcs, name, bases, attrs)
-
-
-class FileDialog(GObject.Object, metaclass=FileDialogMeta):
-    __gtype_name__:str = "FileDialog"
+@final
+class FileDialog(GObject.Object):
+    __gtype_name__ = "FileDialog"
 
     def __init__(self, parent: Gtk.Window | None = None, title: str | None = None, modal: bool = True):
-        pass
+        super().__init__()
+        self._parent = parent
+        self._title = title or ""
+        self._modal = modal
 
-    def select_folder(self, callback: Callable[[bool, str | None], None]):
-        pass
+    def select_folder(self, callback: FileCallback):
+        self._choose(Gtk.FileChooserAction.SELECT_FOLDER, callback)
 
-    def open_file(self, callback: Callable[[bool, str | None], None], file_filter=None, initial_folder=None):
-        pass
+    def open_file(self, callback: FileCallback, file_filter=None, initial_folder=None):
+        self._choose(Gtk.FileChooserAction.OPEN, callback, file_filter, initial_folder)
 
-    def save_file(self, callback: Callable[[bool, str | None], None], suggested_name=None, file_filter=None, initial_folder=None):
-        pass
+    def save_file(self, callback: FileCallback, suggested_name=None, file_filter=None, initial_folder=None):
+        self._choose(Gtk.FileChooserAction.SAVE, callback, file_filter, initial_folder, suggested_name)
+
+    def _choose(self, action, callback, file_filter=None, initial_folder=None, suggested_name=None):
+        folder = Gio.File.new_for_path(initial_folder) if initial_folder else None
+        if GTK_VERSION < (4, 10, 0):
+            self._choose_legacy(action, callback, file_filter, folder, suggested_name)
+            return
+
+        dialog = Gtk.FileDialog(title=self._title, modal=self._modal)
+        if suggested_name:
+            dialog.set_initial_name(suggested_name)
+        if file_filter:
+            dialog.set_default_filter(file_filter)
+        if folder:
+            dialog.set_initial_folder(folder)
+
+        # Each async operation must be paired with its own finish function.
+        # Run the application callback outside the GTK error handler so a
+        # downstream failure cannot trigger a second, spurious cancellation.
+        begin, finish = {
+            Gtk.FileChooserAction.OPEN: (dialog.open, dialog.open_finish),
+            Gtk.FileChooserAction.SAVE: (dialog.save, dialog.save_finish),
+            Gtk.FileChooserAction.SELECT_FOLDER: (dialog.select_folder, dialog.select_folder_finish),
+        }[action]
+
+        def completed(_dialog, result, *_args):
+            try:
+                file = finish(result)
+            except GLib.Error as error:
+                logger.debug("File selection ended: %s", error)
+                file = None
+            callback(file is not None, file.get_path() if file else None)
+
+        begin(self._parent, None, completed)
+
+    def _choose_legacy(self, action, callback, file_filter, folder, suggested_name):
+        dialog = Gtk.FileChooserDialog(
+            title=self._title, modal=self._modal, transient_for=self._parent, action=action,
+        )
+        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(_("Select"), Gtk.ResponseType.ACCEPT)
+        if suggested_name:
+            dialog.set_current_name(suggested_name)
+        if file_filter:
+            dialog.set_filter(file_filter)
+        if folder:
+            try:
+                dialog.set_current_folder(folder)
+            except GLib.Error as error:
+                logger.warning("Failed to set current folder: %s", error)
+
+        def completed(chooser, response):
+            try:
+                file = chooser.get_file() if response == Gtk.ResponseType.ACCEPT else None
+                callback(file is not None, file.get_path() if file else None)
+            finally:
+                chooser.destroy()
+
+        dialog.connect("response", completed)
+        dialog.present()

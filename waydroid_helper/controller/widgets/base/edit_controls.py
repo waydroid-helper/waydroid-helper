@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any, Protocol
+from waydroid_helper.util.numeric import clamp
 
 
 class EditControlAction(Enum):
@@ -44,11 +45,11 @@ class EditControls:
         self.hover = EditControlHoverState()
 
     def default_delete_button_bounds(self, width: int, height: int, radius: float | None = None) -> tuple[int, int, int, int]:
-        return self._bounds_at_angle(width, height, -math.pi / 4, radius)
+        return self.bounds_at_angle(width, height, -math.pi / 4, radius)
 
     def default_settings_button_bounds(self, width: int, height: int, radius: float | None = None) -> tuple[int, int, int, int]:
         radius = radius if radius is not None else min(width, height) / 2 - 3
-        return self._bounds_at_angle(width, height, math.pi / 4, radius + self.BUTTON_SIZE * 0.75)
+        return self.bounds_at_angle(width, height, math.pi / 4, radius + self.BUTTON_SIZE * 0.75)
 
     def hit_test_delete(self, host: EditableControlHost, x: int | float, y: int | float) -> bool:
         return self._is_point_in_button(host.get_delete_button_bounds(), x, y)
@@ -198,15 +199,17 @@ class EditControls:
         self.hover.settings = settings
         return changed
 
-    def _bounds_at_angle(self, width: int, height: int, angle: float, radius: float | None = None) -> tuple[int, int, int, int]:
-        center_x = width / 2
-        center_y = height / 2
+    def bounds_at_angle(
+        self, width: int, height: int, angle: float, radius: float | None = None,
+        *, center: tuple[float, float] | None = None,
+    ) -> tuple[int, int, int, int]:
+        center_x, center_y = center if center is not None else (width / 2, height / 2)
         if radius is None:
             radius = max(1, min(width, height) / 2 - 3)
         button_center_x = center_x + radius * math.cos(angle)
         button_center_y = center_y + radius * math.sin(angle)
-        x = max(0, min(width - self.BUTTON_SIZE, button_center_x - self.BUTTON_SIZE / 2))
-        y = max(0, min(height - self.BUTTON_SIZE, button_center_y - self.BUTTON_SIZE / 2))
+        x = clamp(button_center_x - self.BUTTON_SIZE / 2, 0, width - self.BUTTON_SIZE)
+        y = clamp(button_center_y - self.BUTTON_SIZE / 2, 0, height - self.BUTTON_SIZE)
         return (int(x), int(y), self.BUTTON_SIZE, self.BUTTON_SIZE)
 
     def _is_point_in_button(

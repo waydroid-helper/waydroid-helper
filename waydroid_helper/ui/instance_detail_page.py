@@ -4,38 +4,26 @@
 # pyright: reportUnknownMemberType=false
 # pyright: reportUnknownArgumentType=false
 
-import dis
 from gettext import gettext as _
 import multiprocessing
 from typing import cast
 import asyncio
 
-import gi
-
 from waydroid_helper.build_features import EMBEDDED_WINDOW
 from waydroid_helper.util.state_waiter import wait_for_state
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, GLib, GObject, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from waydroid_helper.controller.app.window import create_keymapper
-from waydroid_helper.infobar import InfoBar
-from waydroid_helper.shared_folder import SharedFoldersWidget
+from .infobar import InfoBar
+from .shared_folder import SharedFoldersWidget
 from waydroid_helper.util import Task, logger
 from waydroid_helper.util.subprocess_manager import SubprocessManager, launch_helper
 from waydroid_helper.waydroid import Waydroid, WaydroidState
-from waydroid_helper.compat_widget import (
-    NavigationPage,
-    HeaderBar,
-    ToolbarView,
-    ADW_VERSION,
-)
-from waydroid_helper.compat_widget.message_dialog import MessageDialog
-from waydroid_helper.props_page import PropsPage
+from waydroid_helper.compat_widget import MessageDialog, NavigationPage, Spinner, StackToolbar
+from .props_page import PropsPage
 from waydroid_helper.extensions.ui import ExtensionsPage
-from waydroid_helper.scripts_page import ScriptsPage
+from .scripts_page import ScriptsPage
 from waydroid_helper.cage_command import build_cage_command
 from waydroid_helper.config.models import RootConfig
 
@@ -51,7 +39,6 @@ class InstanceDetailPage(NavigationPage):
         self.waydroid = waydroid
         self._navigation_view = navigation_view
         self.config = config
-        self._task: Task = Task()
         self._app: Gtk.Application | None = None
 
         # Use lazy loading for page instances
@@ -76,7 +63,11 @@ class InstanceDetailPage(NavigationPage):
         self._props_page = PropsPage(self.waydroid, extensions=self._extensions_page)
         self._scripts_page = ScriptsPage()
         self._pages_created = True
-        self._replace_placeholder_with_real_pages()
+        # Keep stack entries stable so a tab selected during lazy loading
+        # remains visible when its placeholder is replaced.
+        self._tabs["settings"].set_child(self._props_page)
+        self._tabs["extensions"].set_child(self._extensions_page)
+        self._tabs["scripts"].set_child(self._scripts_page)
 
     def open_extension(self, extension_id):
         self._ensure_pages_created()
@@ -92,229 +83,55 @@ class InstanceDetailPage(NavigationPage):
             self._ensure_pages_created()
         return False
 
-    def _add_placeholder_pages(self):
-        from waydroid_helper.compat_widget import Spinner
-
-        settings_placeholder = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL,
-            valign=Gtk.Align.CENTER,
-            halign=Gtk.Align.CENTER,
-        )
-        settings_placeholder.set_spacing(12)
-        settings_spinner = Spinner()
-        settings_label = Gtk.Label(label=_("Loading Settings..."))
-        settings_placeholder.append(settings_spinner)
-        settings_placeholder.append(settings_label)
-
-        settings_page = self.view_stack.add_titled(
-            settings_placeholder, "settings", _("Settings")
-        )
-        settings_page.set_icon_name("system-symbolic")
-
-        # 创建扩展页面占位符
-        extensions_placeholder = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL,
-            valign=Gtk.Align.CENTER,
-            halign=Gtk.Align.CENTER,
-        )
-        extensions_placeholder.set_spacing(12)
-        extensions_spinner = Spinner()
-        extensions_label = Gtk.Label(label=_("Loading Extensions..."))
-        extensions_placeholder.append(extensions_spinner)
-        extensions_placeholder.append(extensions_label)
-
-        extensions_page = self.view_stack.add_titled(
-            extensions_placeholder, "extensions", _("Extensions")
-        )
-        extensions_page.set_icon_name("addon-symbolic")
-
-        # 创建脚本页面占位符
-        scripts_placeholder = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL,
-            valign=Gtk.Align.CENTER,
-            halign=Gtk.Align.CENTER,
-        )
-        scripts_placeholder.set_spacing(12)
-        scripts_spinner = Spinner()
-        scripts_label = Gtk.Label(label=_("Loading Scripts..."))
-        scripts_placeholder.append(scripts_spinner)
-        scripts_placeholder.append(scripts_label)
-
-        scripts_page = self.view_stack.add_titled(
-            scripts_placeholder, "scripts", _("Scripts")
-        )
-        scripts_page.set_icon_name("utilities-terminal-symbolic")
-
-    def _replace_placeholder_with_real_pages(self):
-        """将占位符替换为真实页面"""
-        if self._props_page and self._extensions_page and self._scripts_page:
-            # 移除旧的占位符页面
-            old_settings = self.view_stack.get_child_by_name("settings")
-            old_extensions = self.view_stack.get_child_by_name("extensions")
-            old_scripts = self.view_stack.get_child_by_name("scripts")
-
-            if old_settings:
-                self.view_stack.remove(old_settings)
-            if old_extensions:
-                self.view_stack.remove(old_extensions)
-            if old_scripts:
-                self.view_stack.remove(old_scripts)
-
-            # 添加真实页面
-            settings_page = self.view_stack.add_titled(
-                self._props_page, "settings", _("Settings")
-            )
-            settings_page.set_icon_name("system-symbolic")
-
-            extensions_page = self.view_stack.add_titled(
-                self._extensions_page, "extensions", _("Extensions")
-            )
-            extensions_page.set_icon_name("addon-symbolic")
-
-            scripts_page = self.view_stack.add_titled(
-                self._scripts_page, "scripts", _("Scripts")
-            )
-            scripts_page.set_icon_name("utilities-terminal-symbolic")
-
     def _create_simple_content(self):
-        toolbar_view = ToolbarView.new()
-        header_bar = HeaderBar()
-
-        self.view_stack = Adw.ViewStack.new()
-
-        details_tab = self._create_details_tab()
-        details_page = self.view_stack.add_titled(details_tab, "details", _("Details"))
-        details_page.set_icon_name("info-symbolic")
-
-        self._add_placeholder_pages()
-
-        self.view_stack.connect("notify::visible-child", self._on_page_changed)
-
-        if ADW_VERSION >= (1, 4, 0):
-            view_switcher = Adw.ViewSwitcher.new()
-            view_switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
-            view_switcher.set_stack(self.view_stack)
-            header_bar.set_title_widget(view_switcher)
-        else:
-            header_bar.set_property("centering-policy", Adw.CenteringPolicy.STRICT)
-            view_switcher_title = Adw.ViewSwitcherTitle.new()
-            view_switcher_title.set_stack(self.view_stack)
-            view_switcher_title.set_title(_("Instance Details"))
-            header_bar.set_title_widget(view_switcher_title)
-            self._view_switcher_title = view_switcher_title
-
-        toolbar_view.add_top_bar(header_bar)
-
-        self._create_refresh_button_only()
-        self._header_bar = header_bar
-
-        self.connect("notify::root", self._on_detail_root_changed)
-
-        view_switcher_bar = Adw.ViewSwitcherBar.new()
-        view_switcher_bar.set_stack(self.view_stack)
-
-        if ADW_VERSION < (1, 4, 0):
-            if hasattr(self, "_view_switcher_title"):
-                self._view_switcher_title.bind_property(
-                    "title-visible",
-                    view_switcher_bar,
-                    "reveal",
-                    GObject.BindingFlags.SYNC_CREATE,
-                )
-
-        toolbar_view.add_bottom_bar(view_switcher_bar)
-
-        if ADW_VERSION >= (1, 4, 0):
-            self._setup_breakpoint_data = {
-                "view_switcher_bar": view_switcher_bar,
-                "header_bar": header_bar,
-            }
-            self.connect("notify::root", self._on_root_changed)
-
-        toolbar_view.set_content(self.view_stack)
-        self.set_child(toolbar_view)
-
-    def _create_refresh_button(self, header_bar):
-        self.refresh_button = Gtk.Button()
-        self.refresh_button.set_tooltip_text(_("Click to refresh extension list"))
-        self.refresh_button.add_css_class("image-button")
-
-        self.refresh_btn_stack = Gtk.Stack.new()
-        self.refresh_btn_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-
-        icon_box = Gtk.Box.new(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        icon_box.append(Gtk.Image.new_from_icon_name("view-refresh-symbolic"))
-        self.refresh_btn_stack.add_named(name="icon", child=icon_box)
-
-        from waydroid_helper.compat_widget import Spinner
-
-        self.refresh_btn_stack.add_named(name="spin", child=Spinner())
-
-        self.refresh_button.set_child(self.refresh_btn_stack)
-        self.refresh_button.connect("clicked", self._on_refresh_button_clicked)
-
-        self.refresh_button.set_visible(False)
-
-        header_bar.pack_start(self.refresh_button)
-
-    def _create_refresh_button_only(self):
-        self.refresh_button = Gtk.Button()
-        self.refresh_button.set_tooltip_text(_("Click to refresh extension list"))
-        self.refresh_button.add_css_class("image-button")
-
-        self.refresh_btn_stack = Gtk.Stack.new()
-        self.refresh_btn_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-
-        icon_box = Gtk.Box.new(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        icon_box.append(Gtk.Image.new_from_icon_name("view-refresh-symbolic"))
-        self.refresh_btn_stack.add_named(name="icon", child=icon_box)
-
-        from waydroid_helper.compat_widget import Spinner
-
-        self.refresh_btn_stack.add_named(name="spin", child=Spinner())
-
-        self.refresh_button.set_child(self.refresh_btn_stack)
-        self.refresh_button.connect("clicked", self._on_refresh_button_clicked)
-
-        self.refresh_button.set_visible(False)
-
-    def _on_detail_root_changed(self, widget, param):
-        if (
-            self.get_root()
-            and hasattr(self, "_header_bar")
-            and hasattr(self, "refresh_button")
+        toolbar = StackToolbar(_("Instance Details"))
+        self.view_stack = toolbar.stack
+        toolbar.add_page(self._create_details_tab(), "details", _("Details"), "info-symbolic")
+        self._tabs = {}
+        for name, title, icon, loading in (
+            ("settings", _("Settings"), "system-symbolic", _("Loading Settings...")),
+            ("extensions", _("Extensions"), "addon-symbolic", _("Loading Extensions...")),
+            ("scripts", _("Scripts"), "utilities-terminal-symbolic", _("Loading Scripts...")),
         ):
-            self._header_bar.pack_start(self.refresh_button)
+            placeholder = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER,
+            )
+            placeholder.append(Spinner())
+            placeholder.append(Gtk.Label(label=loading))
+            tab = Adw.Bin(child=placeholder)
+            self._tabs[name] = tab
+            toolbar.add_page(tab, name, title, icon)
+
+        self.refresh_btn_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.refresh_btn_stack.add_named(Gtk.Image(icon_name="view-refresh-symbolic"), "icon")
+        self.refresh_btn_stack.add_named(Spinner(), "spin")
+        self.refresh_button = Gtk.Button(child=self.refresh_btn_stack, visible=False)
+        self.refresh_button.set_tooltip_text(_("Click to refresh extension list"))
+        self.refresh_button.add_css_class("image-button")
+        self.refresh_button.connect("clicked", self._on_refresh_button_clicked)
+        toolbar.header.pack_start(self.refresh_button)
+        self.view_stack.connect("notify::visible-child", self._on_page_changed)
+        self.set_child(toolbar)
 
     def _on_page_changed(self, stack, pspec):
-        current_page = stack.get_visible_child()
-
-        current_page_name = stack.get_visible_child_name()
-        if current_page_name in ["settings", "extensions", "scripts"] and not self._pages_created:
+        name = stack.get_visible_child_name()
+        if name in self._tabs:
             self._ensure_pages_created()
-
-        if hasattr(self, "refresh_button"):
-            if current_page == self._extensions_page:
-                self.refresh_button.set_visible(True)
-            else:
-                self.refresh_button.set_visible(False)
+        self.refresh_button.set_visible(name == "extensions")
 
     def _on_refresh_button_clicked(self, button):
-        asyncio.create_task(self._refresh_extensions_page(button))
+        Task.create_task(self._refresh_extensions_page())
 
-    async def _refresh_extensions_page(self, button):
-        if not self._pages_created:
-            self._ensure_pages_created()
-
-        stack = button.get_child()
-        if isinstance(stack, Gtk.Stack):
-            stack.set_visible_child_name("spin")
-
-        if self._extensions_page:
+    async def _refresh_extensions_page(self):
+        self._ensure_pages_created()
+        self.refresh_button.set_sensitive(False)
+        self.refresh_btn_stack.set_visible_child_name("spin")
+        try:
             await self._extensions_page.refresh()
-
-        if isinstance(stack, Gtk.Stack):
-            stack.set_visible_child_name("icon")
+        finally:
+            self.refresh_btn_stack.set_visible_child_name("icon")
+            self.refresh_button.set_sensitive(True)
 
     def _create_details_tab(self):
         box = Gtk.Box.new(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -390,7 +207,7 @@ class InstanceDetailPage(NavigationPage):
         open_embedded = Gtk.Button(label=_("Try embedded window"), valign=Gtk.Align.CENTER)
         open_embedded.set_size_request(160, 40)
         open_embedded.connect(
-            "clicked", lambda button: self._task.create_task(self._open_embedded_window(button))
+            "clicked", lambda button: Task.create_task(self._open_embedded_window(button))
         )
         embedded_row.add_suffix(open_embedded)
         embedded_row.set_activatable_widget(open_embedded)
@@ -401,34 +218,6 @@ class InstanceDetailPage(NavigationPage):
     def set_app(self, app: Gtk.Application):
         self._app = app
         self._update_key_mapping_buttons()
-
-    def _on_root_changed(self, widget, param):
-        root = self.get_root()
-        if (
-            root
-            and hasattr(self, "_setup_breakpoint_data")
-            and hasattr(root, "add_breakpoint")
-        ):
-            data = self._setup_breakpoint_data
-
-            breakpoint_condition = Adw.BreakpointCondition.new_length(
-                type=Adw.BreakpointConditionLengthType.MAX_WIDTH,
-                value=550,
-                unit=Adw.LengthUnit.PX,
-            )
-            break_point = Adw.Breakpoint.new(condition=breakpoint_condition)
-            none_value = GObject.Value()
-            none_value.init(GObject.TYPE_OBJECT)
-            none_value.set_object(None)
-
-            break_point.add_setters(
-                objects=[data["view_switcher_bar"], data["header_bar"]],
-                names=["reveal", "title-widget"],
-                values=[True, none_value],
-            )
-            root.add_breakpoint(breakpoint=break_point)
-
-            del self._setup_breakpoint_data
 
     def _update_key_mapping_buttons(self):
         """Update key mapping button status"""
@@ -456,11 +245,11 @@ class InstanceDetailPage(NavigationPage):
             if self.keymapper_proc and self.keymapper_proc.is_alive():
                 logger.debug("Close key mapping window")
                 # 显示关闭确认对话框
-                asyncio.create_task(self._show_close_key_mapping_dialog(button))
+                Task.create_task(self._show_close_key_mapping_dialog(button))
             else:
                 logger.debug("Open key mapping window")
 
-                asyncio.create_task(self._open_key_mapping_window(button))
+                Task.create_task(self._open_key_mapping_window(button))
 
         except Exception as e:
             logger.error(f"Toggle key mapping window failed: {e}")
@@ -469,16 +258,6 @@ class InstanceDetailPage(NavigationPage):
 
     async def _show_close_key_mapping_dialog(self, button: Gtk.Button) -> None:
         """显示关闭按键映射器确认对话框"""
-        future: asyncio.Future[str] = asyncio.Future()
-
-        def on_response(dialog, response):
-            if response == Gtk.ResponseType.CANCEL.value_nick or response == Gtk.ResponseType.CANCEL:
-                future.set_result("cancel")
-            elif response == Gtk.ResponseType.OK.value_nick or response == Gtk.ResponseType.OK:
-                future.set_result("keymapper_only")
-            elif response == Gtk.ResponseType.YES.value_nick or response == Gtk.ResponseType.YES:
-                future.set_result("stop_session")
-
         dialog = MessageDialog(
             heading=_("Close Key Mapping Window"),
             body=_("Choose how to close the key mapping window"),
@@ -491,23 +270,12 @@ class InstanceDetailPage(NavigationPage):
         dialog.set_response_appearance(Gtk.ResponseType.YES, "destructive-action")
         dialog.set_default_response(Gtk.ResponseType.OK)
 
-        dialog.connect("response", on_response)
-        dialog.present()
-
-        result = await future
-        
-        if result == "cancel":
+        response = await dialog.wait_response()
+        if response not in (Gtk.ResponseType.OK, Gtk.ResponseType.YES):
             return
-        elif result == "keymapper_only":
-            # 只关闭按键映射器
-            self.keymapper_proc.terminate()
-            logger.debug("Key mapping window close request sent")
-        elif result == "stop_session":
-            # 关闭按键映射器并停止 waydroid session
-            self.keymapper_proc.terminate()
-            logger.debug("Key mapping window close request sent")
-            
-            # 停止 waydroid session
+        self.keymapper_proc.terminate()
+        logger.debug("Key mapping window close request sent")
+        if response == Gtk.ResponseType.YES:
             try:
                 await self.waydroid.stop_session()
                 logger.debug("Waydroid session stopped")
@@ -537,17 +305,6 @@ class InstanceDetailPage(NavigationPage):
 
     async def _show_cage_session_warning(self) -> bool:
         """显示 cage 会话警告对话框"""
-        future: asyncio.Future[bool] = asyncio.Future()
-
-        def on_response(dialog, response):
-            if (
-                response == Gtk.ResponseType.OK.value_nick
-                or response == Gtk.ResponseType.OK
-            ):
-                future.set_result(True)
-            else:
-                future.set_result(False)
-
         dialog = MessageDialog(
             heading=_("Session Will Be Stopped"),
             body=_(
@@ -561,10 +318,7 @@ class InstanceDetailPage(NavigationPage):
         dialog.set_response_appearance(Gtk.ResponseType.OK, "destructive-action")
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
 
-        dialog.connect("response", on_response)
-        dialog.present()
-
-        return await future
+        return await dialog.wait_response() == Gtk.ResponseType.OK
 
     async def _open_key_mapping_window(self, button: Gtk.Button):
         """打开按键映射窗口"""
@@ -593,7 +347,7 @@ class InstanceDetailPage(NavigationPage):
 
                 sm = SubprocessManager()
                 handle = await sm.start(
-                    cage_command.command_line,
+                    cage_command.argv,
                     flag=True,
                     shell=False,
                 )
@@ -618,18 +372,17 @@ class InstanceDetailPage(NavigationPage):
                 self.keymapper_proc.start()
 
                 async def watch_process(p):
-                    loop = asyncio.get_running_loop()
-                    await loop.run_in_executor(None, p.join)
+                    await asyncio.to_thread(p.join)
                     self._on_key_mapping_window_closed()
 
-                asyncio.create_task(watch_process(self.keymapper_proc)) 
+                Task.create_task(watch_process(self.keymapper_proc))
 
                 self._update_key_mapping_buttons()
                 logger.debug("Key mapping window opened")
 
             else:
                 logger.error("Cannot get application instance")
-            
+
             root = self.get_root()
             root = cast(Gtk.ApplicationWindow, root)
             if root and hasattr(root, "minimize"):
@@ -653,7 +406,7 @@ class InstanceDetailPage(NavigationPage):
     def on_key_mapping_settings_clicked(self, button: Gtk.Button):
         """Open key mapping preferences dialog"""
         try:
-            from waydroid_helper.key_mapping_preference_dialog import (
+            from .key_mapping_preference_dialog import (
                 KeyMappingPreferenceDialog,
             )
 
@@ -671,7 +424,6 @@ class InstanceDetailPage(NavigationPage):
 
         except Exception as e:
             logger.error(f"Failed to open key mapping preferences dialog: {e}")
-            from waydroid_helper.compat_widget.message_dialog import MessageDialog
 
             error_dialog = MessageDialog(
                 heading=_("Error"),

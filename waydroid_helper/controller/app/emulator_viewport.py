@@ -4,7 +4,7 @@ from gi.repository import Gdk, GObject, Graphene, Gsk, Gtk
 
 
 class EmulatorViewport(Gtk.Widget):
-    __gsignals__ = {"output-resized": (GObject.SignalFlags.RUN_LAST, None, ())}
+    output_size = GObject.Property(type=object)
     DEFAULT_WINDOW_SIZE = (960, 540)
 
     def __init__(self, compositor, canvas):
@@ -26,7 +26,6 @@ class EmulatorViewport(Gtk.Widget):
         self._input_state = None
         self.mapping_size = self.DEFAULT_WINDOW_SIZE
         self.configured_output = None
-        self.output_size = None
         self.compositor.set_parent(self)
         canvas.set_parent(self)
         self._x11_motion = None
@@ -117,7 +116,6 @@ class EmulatorViewport(Gtk.Widget):
         )
         if self.output_size != (guest_w, guest_h):
             self.output_size = (guest_w, guest_h)
-            self.emit("output-resized")
 
     def do_snapshot(self, snapshot):
         self.snapshot_child(self.compositor, snapshot)

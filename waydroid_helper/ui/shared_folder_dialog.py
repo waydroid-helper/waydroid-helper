@@ -1,0 +1,157 @@
+"""Choose a host directory and its mount point for one Android user."""
+
+import os
+from gettext import gettext as _
+from typing import final
+
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
+
+from waydroid_helper.compat_widget import ADW_VERSION, Dialog, FileDialog
+from waydroid_helper.util import connect_weakly
+from waydroid_helper.util.host import android_media_dir, host_selection
+
+
+@final
+class SharedFolderDialog(Dialog):
+    __gtype_name__ = "SharedFolderDialog"
+    __gsignals__ = {
+        "saved": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
+    }
+
+    special_dirs: list[GLib.UserDirectory] = [
+        GLib.UserDirectory.DIRECTORY_DOCUMENTS,
+        GLib.UserDirectory.DIRECTORY_DOWNLOAD,
+        GLib.UserDirectory.DIRECTORY_MUSIC,
+        GLib.UserDirectory.DIRECTORY_PICTURES,
+        GLib.UserDirectory.DIRECTORY_PUBLIC_SHARE,
+        GLib.UserDirectory.DIRECTORY_VIDEOS,
+        GLib.UserDirectory.DIRECTORY_DESKTOP,
+    ]
+
+    default_map = {
+        GLib.get_user_special_dir(directory): name
+        for directory, name in (
+            (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "Documents"),
+            (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "Download"),
+            (GLib.UserDirectory.DIRECTORY_MUSIC, "Music"),
+            (GLib.UserDirectory.DIRECTORY_PICTURES, "Pictures"),
+            (GLib.UserDirectory.DIRECTORY_VIDEOS, "Movies"),
+        )
+    }
+
+    def __init__(self, parent, android_user="0"):
+        super().__init__(parent=parent, content_width=400, content_height=100)
+        self.set_content(self._init_content(android_user))
+        if ADW_VERSION < (1, 5, 0):
+            self.set_size_request(400, 100)
+            self.set_resizable(False)
+            shortcuts = Gtk.ShortcutController()
+            shortcuts.add_shortcut(Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string("Escape"),
+                Gtk.CallbackAction.new(lambda widget, *_: widget.force_close() or True),
+            ))
+            self.add_controller(shortcuts)
+
+    def _init_content(self, android_user):
+        self._media_dir = android_media_dir(android_user)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content.set_margin_top(24)
+        content.set_margin_bottom(24)
+        content.set_margin_start(24)
+        content.set_margin_end(24)
+
+        grid = Gtk.Grid()
+        grid.set_row_spacing(6)
+        grid.set_column_spacing(12)
+
+        source_label = Gtk.Label(label=_("Source"))
+        source_label.set_halign(Gtk.Align.START)
+        grid.attach(source_label, 0, 0, 1, 1)
+
+        self.file_chooser_button = Adw.SplitButton()
+        connect_weakly(
+            self.file_chooser_button, "clicked", self._on_file_chooser_clicked
+        )
+
+        self.current_path = GLib.get_user_special_dir(
+            GLib.UserDirectory.DIRECTORY_PUBLIC_SHARE
+        ) or os.path.expanduser("~")
+        self.file_chooser_button.set_label(self.current_path)
+        self.file_chooser_button.set_hexpand(True)
+        grid.attach(self.file_chooser_button, 1, 0, 1, 1)
+
+        target_label = Gtk.Label(label=_("Target"))
+        target_label.set_halign(Gtk.Align.START)
+        grid.attach(target_label, 0, 1, 1, 1)
+
+        self.target_entry = Gtk.Entry()
+        self.target_entry.set_placeholder_text(_("Target Directory"))
+        self.target_entry.set_hexpand(True)
+        grid.attach(self.target_entry, 1, 1, 1, 1)
+
+        content.append(grid)
+
+        menu = Gio.Menu()
+        section = Gio.Menu()
+
+        self.action_group = Gio.SimpleActionGroup()
+        self.file_chooser_button.insert_action_group("folder", self.action_group)
+
+        for i, dir_const in enumerate(self.special_dirs):
+            path = GLib.get_user_special_dir(dir_const)
+            if path:
+                display_name = os.path.basename(path)
+                section.append(display_name, f"folder.choose{i}")
+                action = Gio.SimpleAction.new(f"choose{i}", None)
+                connect_weakly(action, "activate", self._on_directory_chosen, path)
+                self.action_group.add_action(action)
+
+        menu.append_section(None, section)
+        self.file_chooser_button.set_menu_model(menu)
+
+        button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        button_box.set_homogeneous(True)
+        button_box.set_margin_top(12)
+
+        cancel_button = Gtk.Button(label=_("Cancel"))
+        connect_weakly(cancel_button, "clicked", self._on_cancel)
+
+        save_button = Gtk.Button(label=_("Save"))
+        save_button.add_css_class("suggested-action")
+        connect_weakly(save_button, "clicked", self._on_save_btn_clicked)
+
+        button_box.append(cancel_button)
+        button_box.append(save_button)
+        content.append(button_box)
+
+        return content
+
+    def _on_cancel(self, button):
+        self.force_close()
+
+    def _on_save_btn_clicked(self, button):
+        target = self.target_entry.get_text()
+        if not target:
+            return
+        if self.current_path:
+            self.emit("saved", self.current_path, target)
+        self.force_close()
+
+    def _on_directory_chosen(self, action, parameter, path):
+        self._select_source(path)
+
+    def _select_source(self, path: str) -> None:
+        self.current_path = path
+        self.file_chooser_button.set_label(path)
+        directory = self.default_map.get(path)
+        self.target_entry.set_text(str(self._media_dir / directory) if directory else "")
+
+    def _on_file_chooser_clicked(self, button):
+        dialog = FileDialog(
+            title=_("Select Folder"), modal=True, parent=self.get_root()
+        )
+        dialog.select_folder(callback=self._on_folder_selected)
+
+    def _on_folder_selected(self, success: bool, path: str | None):
+        if success and path:
+            self._select_source(host_selection(path))

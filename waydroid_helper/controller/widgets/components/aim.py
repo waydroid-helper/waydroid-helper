@@ -5,8 +5,9 @@ import math
 import time
 from enum import Enum
 from gettext import gettext as _, pgettext
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+from waydroid_helper.util.task import Task
 from waydroid_helper.controller.android.input import (
     AMotionEventAction,
     AMotionEventButtons,
@@ -27,6 +28,7 @@ from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.platform import get_platform
 from waydroid_helper.controller.widgets import BaseWidget
 from waydroid_helper.controller.widgets.base import control_art as art
+from waydroid_helper.controller.widgets.base.pan_anchor import PanAnchorMixin
 from waydroid_helper.controller.widgets.config import (
     create_slider_config,
     create_switch_config,
@@ -39,8 +41,6 @@ from waydroid_helper.controller.widgets.decorators import (
 from waydroid_helper.util.log import logger
 
 if TYPE_CHECKING:
-    from gi.repository import Gtk
-
     from waydroid_helper.controller.core.handler import InputEvent
     from waydroid_helper.controller.platform import PlatformBase
     from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
@@ -57,7 +57,7 @@ class AimState(Enum):
 
 @Editable
 @Resizable(resize_strategy=ResizableDecorator.RESIZE_NORMAL)
-class Aim(BaseWidget):
+class Aim(PanAnchorMixin, BaseWidget):
     # The look area stays active for input but is visible only in the editor.
     HAS_MAPPING_HINT = False
     MAPPING_MODE_WIDTH = 40
@@ -75,7 +75,9 @@ class Aim(BaseWidget):
     # 固定圆形区域大小
     CIRCLE_SIZE = 50
     CIRCLE_RADIUS = 25
-    ANCHOR_CENTER_SNAP_PX = 4.0
+    # PyGObject registers virtual methods from the concrete class dictionary.
+    do_contains = PanAnchorMixin.contains_pan_anchor
+    ANCHOR_RADIUS = CIRCLE_RADIUS
 
     def __init__(
         self,
@@ -108,17 +110,12 @@ class Aim(BaseWidget):
         # 平台相关
         self.platform: "PlatformBase | None" = None
 
-        # 编辑器内安全落点拖拽与缩放锁定状态
-        self._anchor_drag_offset: tuple[float, float] = (0.0, 0.0)
-        self._resize_anchor_screen: tuple[float, float] | None = None
-
         # 单调度器触控状态机与定时器
         self._aim_task: asyncio.Task[None] | None = None
         self._flush_timer: asyncio.TimerHandle | None = None
         self._flush_deadline: float | None = None
         self._idle_timer: asyncio.TimerHandle | None = None
         self._last_flush_time: float = 0.0
-        self._last_geometry: tuple[tuple[int, int], tuple[int, int]] | None = None
         self._pan_session = CameraPanSession(
             emit_down=self._emit_pan_down,
             emit_move=self._emit_pan_move,
@@ -202,25 +199,6 @@ class Aim(BaseWidget):
             ),
             sensitive=False,
         )
-        anchor_x_config = create_slider_config(
-            key="anchor_x",
-            label="Anchor X",
-            value=0.5,
-            min_value=0.0,
-            max_value=1.0,
-            step=0.001,
-            visible=False,
-        )
-        anchor_y_config = create_slider_config(
-            key="anchor_y",
-            label="Anchor Y",
-            value=0.5,
-            min_value=0.0,
-            max_value=1.0,
-            step=0.001,
-            visible=False,
-        )
-
         self.add_config_item(sensitivity_config)
         self.add_config_item(
             create_switch_config("hold_to_look", _("Hold to look around"), False)
@@ -228,8 +206,7 @@ class Aim(BaseWidget):
         self.add_config_item(reset_delay_config)
         self.add_config_item(auto_release_config)
         self.add_config_item(idle_release_delay_config)
-        self.add_config_item(anchor_x_config)
-        self.add_config_item(anchor_y_config)
+        self._setup_pan_anchor()
 
         self.add_config_change_callback(
             "reset_delay_ms", self._on_reset_delay_changed
@@ -240,8 +217,6 @@ class Aim(BaseWidget):
         self.add_config_change_callback(
             "idle_release_delay_ms", self._on_idle_release_config_changed
         )
-        self.add_config_change_callback("anchor_x", self._on_anchor_changed)
-        self.add_config_change_callback("anchor_y", self._on_anchor_changed)
         self.config_manager.connect(
             "confirmed", lambda *_: self._sync_idle_release_config()
         )
@@ -269,136 +244,6 @@ class Aim(BaseWidget):
         self, key: str, value: Any, restoring: bool
     ) -> None:
         self._sync_idle_release_config()
-
-    def _on_anchor_changed(self, key: str, value: float, restoring: bool) -> None:
-        self.queue_draw()
-
-    def _anchor_ratios(self) -> tuple[float, float]:
-        raw_x = self.get_config_value("anchor_x")
-        raw_y = self.get_config_value("anchor_y")
-        try:
-            rx = float(raw_x) if raw_x is not None else 0.5
-        except (TypeError, ValueError):
-            rx = 0.5
-        try:
-            ry = float(raw_y) if raw_y is not None else 0.5
-        except (TypeError, ValueError):
-            ry = 0.5
-        return max(0.0, min(1.0, rx)), max(0.0, min(1.0, ry))
-
-    def _anchor_local_coords_for_size(
-        self, width: float, height: float
-    ) -> tuple[float, float]:
-        rx, ry = self._anchor_ratios()
-        margin_x = min(float(self.CIRCLE_RADIUS), width / 2.0)
-        margin_y = min(float(self.CIRCLE_RADIUS), height / 2.0)
-        ax = max(margin_x, min(width - margin_x, width * rx))
-        ay = max(margin_y, min(height - margin_y, height * ry))
-        return ax, ay
-
-    @property
-    def anchor_local_x(self) -> float:
-        return self._anchor_local_coords_for_size(self.width, self.height)[0]
-
-    @property
-    def anchor_local_y(self) -> float:
-        return self._anchor_local_coords_for_size(self.width, self.height)[1]
-
-    def get_resize_handle_anchor(
-        self, width: float, height: float
-    ) -> tuple[float, float]:
-        """Align resize handles with the crosshair arms anchored at the circle."""
-        return self._anchor_local_coords_for_size(width, height)
-
-    def do_contains(self, x: float, y: float) -> bool:
-        """Pass through the pan box until selected so controls inside remain clickable."""
-        if self.mapping_mode:
-            return False
-        width = self.get_width() or self.width
-        height = self.get_height() or self.height
-        if self.is_selected:
-            return 0 <= x <= width and 0 <= y <= height
-        ax, ay = self._anchor_local_coords_for_size(width, height)
-        if math.hypot(x - ax, y - ay) <= self.CIRCLE_RADIUS:
-            return True
-        return self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(
-            x, y
-        )
-
-    def _set_anchor_local_coords(
-        self, local_x: float, local_y: float, *, snap_center: bool = False
-    ) -> None:
-        if self.width <= 0 or self.height <= 0:
-            return
-        margin_x = min(float(self.CIRCLE_RADIUS), self.width / 2.0)
-        margin_y = min(float(self.CIRCLE_RADIUS), self.height / 2.0)
-        ax = max(margin_x, min(self.width - margin_x, float(local_x)))
-        ay = max(margin_y, min(self.height - margin_y, float(local_y)))
-        if snap_center:
-            if abs(ax - self.width / 2.0) <= self.ANCHOR_CENTER_SNAP_PX:
-                ax = self.width / 2.0
-            if abs(ay - self.height / 2.0) <= self.ANCHOR_CENTER_SNAP_PX:
-                ay = self.height / 2.0
-        self.set_config_value("anchor_x", ax / self.width)
-        self.set_config_value("anchor_y", ay / self.height)
-
-    def on_resize_started(self) -> None:
-        """Latch the gesture-start touch anchor so round-trip resizes do not drift."""
-        rx, ry = self._anchor_ratios()
-        self._resize_anchor_screen = (
-            self.x + self.width * rx,
-            self.y + self.height * ry,
-        )
-
-    def on_resize_finished(self) -> None:
-        self._resize_anchor_screen = None
-
-    def on_bounds_resized(
-        self, old_x: float, old_y: float, old_width: float, old_height: float
-    ) -> None:
-        """Keep the touch start point pinned on screen while resizing box edges."""
-        if self.width <= 0 or self.height <= 0:
-            return
-        if self._resize_anchor_screen is not None:
-            screen_ax, screen_ay = self._resize_anchor_screen
-        else:
-            rx, ry = self._anchor_ratios()
-            screen_ax = old_x + old_width * rx
-            screen_ay = old_y + old_height * ry
-        margin_x = min(float(self.CIRCLE_RADIUS), self.width / 2.0)
-        margin_y = min(float(self.CIRCLE_RADIUS), self.height / 2.0)
-        local_ax = max(margin_x, min(self.width - margin_x, screen_ax - self.x))
-        local_ay = max(margin_y, min(self.height - margin_y, screen_ay - self.y))
-        self.set_config_value("anchor_x", local_ax / self.width)
-        self.set_config_value("anchor_y", local_ay / self.height)
-
-    def hit_test_sub_handle(self, x: float, y: float) -> str | None:
-        """Return 'anchor' when pointer hits the start-point disc inside the box."""
-        if self.mapping_mode:
-            return None
-        if self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(
-            x, y
-        ):
-            return None
-        ax, ay = self._anchor_local_coords_for_size(self.width, self.height)
-        if math.hypot(x - ax, y - ay) <= self.CIRCLE_RADIUS:
-            return "anchor"
-        return None
-
-    def start_sub_handle_drag(self, handle_id: str, x: float, y: float) -> None:
-        if handle_id != "anchor":
-            return
-        ax, ay = self._anchor_local_coords_for_size(self.width, self.height)
-        self._anchor_drag_offset = (ax - x, ay - y)
-
-    def handle_sub_handle_motion(self, local_x: float, local_y: float) -> None:
-        ox, oy = self._anchor_drag_offset
-        self._set_anchor_local_coords(
-            local_x + ox, local_y + oy, snap_center=True
-        )
-
-    def finish_sub_handle_drag(self) -> None:
-        self._anchor_drag_offset = (0.0, 0.0)
 
     async def _set_state(self, new_state: AimState) -> None:
         """安全地设置状态"""
@@ -441,12 +286,6 @@ class Aim(BaseWidget):
 
         data["handled"] = True
         return data
-
-    def _set_root_cursor(self, cursor_name: str) -> None:
-        root = self.get_root()
-        if root:
-            root = cast("Gtk.Window", root)
-            root.set_cursor_from_name(cursor_name)
 
     def _lock_pointer_for_aiming(self) -> bool:
         """Install Aim as the current relative-pointer owner."""
@@ -573,33 +412,8 @@ class Aim(BaseWidget):
         self._flush_deadline = None
         self._run_flush()
 
-    def _current_pan_bounds(self) -> PanBounds | None:
-        host_w, host_h = self.screen_geometry.get_host_resolution()
-        if host_w <= 0 or host_h <= 0:
-            return None
-        dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(
-            host_w, host_h
-        )
-        geometry = ((host_w, host_h), (dev_w, dev_h))
-        if self._last_geometry is not None and self._last_geometry != geometry:
-            self._cancel_timers()
-            self._pan_session.on_geometry_changed()
-        self._last_geometry = geometry
-
-        # Use the stored proportional anchor directly for Android touch
-        # injection so layout scaling never shifts the touch start point inward
-        # toward the icon's 25 px drawing margin.
-        ratio_x, ratio_y = self._anchor_ratios()
-        return PanBounds.from_host_rect(
-            self.x,
-            self.y,
-            self.width,
-            self.height,
-            ratio_x,
-            ratio_y,
-            (host_w, host_h),
-            (dev_w, dev_h),
-        )
+    def _cancel_pan_followup(self) -> None:
+        self._cancel_timers()
 
     def on_relative_pointer_motion(
         self, dx: float, dy: float, dx_unaccel: float, dy_unaccel: float
@@ -958,10 +772,10 @@ class Aim(BaseWidget):
             used_key = "未知按键"
 
         if self.get_config_value("hold_to_look"):
-            asyncio.create_task(self._enter_aiming_state())
+            Task.create_task(self._enter_aiming_state())
             return True
 
-        asyncio.create_task(self._handle_key_triggered(used_key))
+        Task.create_task(self._handle_key_triggered(used_key))
         return True
 
     async def _handle_key_triggered(self, used_key: str) -> None:
@@ -984,7 +798,7 @@ class Aim(BaseWidget):
         event: "InputEvent|None" = None,
     ) -> bool:
         if self.get_config_value("hold_to_look"):
-            asyncio.create_task(self._exit_aiming_state())
+            Task.create_task(self._exit_aiming_state())
         return True
 
     def stop_gesture(self) -> None:
@@ -1017,31 +831,6 @@ class Aim(BaseWidget):
             self.cleanup()
         except Exception:
             logger.exception("Failed to cleanup Aim during destruction")
-
-    def get_delete_button_bounds(self) -> tuple[int, int, int, int]:
-        """获取删除按钮的边界 (x, y, w, h) - 定位在落点圆右上角边缘"""
-        size = 16
-        center_x, center_y = self._anchor_local_coords_for_size(
-            self.width, self.height
-        )
-        angle = -math.pi / 4
-        button_center_x = center_x + self.CIRCLE_RADIUS * math.cos(angle)
-        button_center_y = center_y + self.CIRCLE_RADIUS * math.sin(angle)
-        x = max(0.0, min(self.width - size, button_center_x - size / 2))
-        y = max(0.0, min(self.height - size, button_center_y - size / 2))
-        return (int(x), int(y), size, size)
-
-    def get_settings_button_bounds(self) -> tuple[int, int, int, int]:
-        size = 16
-        center_x, center_y = self._anchor_local_coords_for_size(
-            self.width, self.height
-        )
-        angle = math.pi / 4
-        button_center_x = center_x + self.CIRCLE_RADIUS * math.cos(angle)
-        button_center_y = center_y + self.CIRCLE_RADIUS * math.sin(angle)
-        x = max(0.0, min(self.width - size, button_center_x - size / 2))
-        y = max(0.0, min(self.height - size, button_center_y - size / 2))
-        return (int(x), int(y), size, size)
 
     def get_editable_regions(self) -> list["EditableRegion"]:
         """获取可编辑区域列表 - 落点处 50*50 圆形区域为可编辑区域"""

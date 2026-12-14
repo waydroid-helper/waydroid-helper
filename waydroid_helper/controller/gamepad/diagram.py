@@ -7,8 +7,8 @@ import gi
 gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, Gio, Graphene, Gtk
 
-from .gamepad_artwork import ArtworkPalette, ControllerArtwork
-from .gamepad_layout import normalize_stick
+from .artwork import ArtworkPalette, ControllerArtwork
+from .layout import normalize_stick
 
 
 class GamepadDiagram(Gtk.Widget):

@@ -5,14 +5,9 @@
 # pyright: reportUnknownParameterType=false
 
 import asyncio
-from typing import Any, Callable
+from typing import Any
 
-import gi
-
-from waydroid_helper.gpu_combo_row import GpuComboRow
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
+from .gpu_combo_row import GpuComboRow
 
 import json
 import os
@@ -24,10 +19,11 @@ from gi.repository import Adw, GLib, GObject, Gtk
 
 from waydroid_helper.compat_widget import MessageDialog
 from waydroid_helper.extensions.ui.confirmation import confirm_and_uninstall
-from waydroid_helper.infobar import InfoBar
+from .infobar import InfoBar
 from waydroid_helper.models import PropertyModel
-from waydroid_helper.host_integration import require_host_components
-from waydroid_helper.util import Task, logger, template
+from .host_integration import require_host_components
+from waydroid_helper.util import Task, connect_weakly, logger, template
+from waydroid_helper.util.host import package_data_dir
 from waydroid_helper.waydroid import PropsState, Waydroid
 
 
@@ -35,7 +31,7 @@ from waydroid_helper.waydroid import PropsState, Waydroid
 class PropsPage(Gtk.Box):
     __gtype_name__: str = "PropsPage"
 
-    items: dict[Any, Any] = dict()
+    items: dict[Any, Any]
 
     switch_1: Gtk.Switch = Gtk.Template.Child()
     switch_2: Gtk.Switch = Gtk.Template.Child()
@@ -63,40 +59,24 @@ class PropsPage(Gtk.Box):
     reset_privileged_prop_btn: Gtk.Button = Gtk.Template.Child()
     reset_waydroid_prop_btn: Gtk.Button = Gtk.Template.Child()
 
-    timeout_id: dict[Any, Any] = dict()
-    _task: Task = Task()
-
-    # Removed complex signal management - no longer needed with new architecture!
-
     def __init__(self, waydroid: Waydroid, *, extensions, **kargs):
         super().__init__(**kargs)
 
-        default_dir = os.path.join(
-            "/usr/share", os.environ.get("PROJECT_NAME", "waydroid-helper")
-        )
-        data_dir = os.getenv("PKGDATADIR", default_dir)
-
-        with open(os.path.join(data_dir, "data", "devices.json")) as f:
+        with (package_data_dir() / "data/devices.json").open(encoding="utf-8") as f:
             self.items = json.load(f)
 
         self._extensions = extensions
         self._updating_gpu = False
         self.set_property("waydroid", waydroid)
+        self.timeout_id: dict[str, int] = {}
+        self._persist_entries = (
+            self.entry_1, self.entry_2, self.entry_3, self.entry_4, self.entry_5, self.entry_6,
+        )
+        self._persist_switches = (
+            self.switch_1, self.switch_2, self.switch_3, self.switch_4, self.switch_5,
+        )
+        self._config_switches = (self.waydroid_switch_1, self.waydroid_switch_2)
         self._init_bindings()
-
-        self.on_waydroid_persist_state_changed(self.waydroid.persist_props, None)
-        self.on_waydroid_privileged_state_changed(self.waydroid.privileged_props, None)
-        self.on_waydroid_waydroid_state_changed(self.waydroid.waydroid_props, None)
-
-        self.waydroid.persist_props.connect(
-            "notify::state", self.on_waydroid_persist_state_changed
-        )
-        self.waydroid.privileged_props.connect(
-            "notify::state", self.on_waydroid_privileged_state_changed
-        )
-        self.waydroid.waydroid_props.connect(
-            "notify::state", self.on_waydroid_waydroid_state_changed
-        )
 
         # 初始化时先根据当前 images_path 做一次可视化校验
         self._update_images_path_visual_state(self.waydroid_entry_1)
@@ -126,13 +106,12 @@ class PropsPage(Gtk.Box):
         model = Gtk.StringList.new(strings=list(self.items["index"].keys()))
         self.device_combo.set_model(model=model)
 
-        # Set up simple, permanent signal connections (no more dynamic connect/disconnect!)
-        self._setup_permanent_signal_connections()
-
-        asyncio.create_task(self.init_extra())
-
-        # Set up manual property synchronization (replaces bind_property)
-        # self._setup_property_synchronization()
+        self._notifications = (
+            self.save_notification, self.save_privileged_notification,
+            self.save_waydroid_notification, self.save_waydroid_notification_upgrade,
+        )
+        self._connect_controls()
+        Task.create_task(self.init_extra())
 
     async def _init_gpu_combo_row(self):
         try:
@@ -144,14 +123,14 @@ class PropsPage(Gtk.Box):
         self.gpu_combo_row.connect("notify::selected-item", self._gpu_selected)
         self.waydroid.subscribe_property("gpu", self._sync_gpu)
         manager = self._extensions.extension_manager
-        manager.connect("installed-changed", self._sync_gpu)
-        manager.connect("catalog-updated", self._sync_gpu)
+        connect_weakly(manager, "installed-changed", self._sync_gpu)
+        connect_weakly(manager, "catalog-updated", self._sync_gpu)
         self._sync_gpu()
 
         details = Gtk.Button(icon_name="dialog-information-symbolic", valign=Gtk.Align.CENTER)
         details.add_css_class("flat")
         details.set_tooltip_text(_("Graphics details"))
-        details.connect("clicked", lambda *_: self._task.create_task(self._show_graphics_info()))
+        details.connect("clicked", lambda *_: Task.create_task(self._show_graphics_info()))
         self.gpu_combo_row.add_suffix(details)
 
     def _sync_gpu(self, *_args):
@@ -219,7 +198,7 @@ class PropsPage(Gtk.Box):
                     page = self._extensions.open_detail_page(extension.id)
                     page.prompt_install(release.id)
             elif package:
-                self._task.create_task(confirm_and_uninstall(
+                Task.create_task(confirm_and_uninstall(
                     self.get_root(), manager, package.extension_id,
                     message=_("Waydroid will switch to {0}. Open Android apps will close.").format(label),
                     config_changes={PropertyModel.find_property("gpu").nick: value},
@@ -322,325 +301,85 @@ class PropsPage(Gtk.Box):
         await asyncio.gather(*tasks)
 
     def _init_bindings(self):
-        self.waydroid.bind(
-            self.entry_1.get_name(),
-            self.entry_1,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.entry_2.get_name(),
-            self.entry_2,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.entry_3.get_name(),
-            self.entry_3,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.entry_4.get_name(),
-            self.entry_4,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.entry_5.get_name(),
-            self.entry_5,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.entry_6.get_name(),
-            self.entry_6,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.switch_1.get_name(),
-            self.switch_1,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.switch_2.get_name(),
-            self.switch_2,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.switch_3.get_name(),
-            self.switch_3,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.switch_4.get_name(),
-            self.switch_4,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.switch_5.get_name(),
-            self.switch_5,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.switch_21.get_name(),
-            self.switch_21,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        # self.waydroid.persist_props.bind_property(self.device_combo.get_name(), self.device_combo, "selected-item", GObject.BindingFlags.SYNC_CREATE|GObject.BindingFlags.BIDIRECTIONAL)
-        self.waydroid.bind(
-            self.waydroid_switch_1.get_name(),
-            self.waydroid_switch_1,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.waydroid_switch_2.get_name(),
-            self.waydroid_switch_2,
-            "active",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        self.waydroid.bind(
-            self.waydroid_entry_1.get_name(),
-            self.waydroid_entry_1,
-            "text",
-            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL,
-        )
-        # self.waydroid.waydroid_props.bind_property(self.gpu_combo_row.get_name(), self.gpu_combo_row, "selected-item", GObject.BindingFlags.SYNC_CREATE|GObject.BindingFlags.BIDIRECTIONAL)
+        # Apply the initial values before connecting edit handlers. SYNC_CREATE
+        # may emit notify immediately, which must never schedule a write-back.
+        flags = GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL
+        for entry in (*self._persist_entries, self.waydroid_entry_1):
+            self.waydroid.bind(entry.get_name(), entry, "text", flags)
+        for switch in (*self._persist_switches, self.switch_21, *self._config_switches):
+            self.waydroid.bind(switch.get_name(), switch, "active", flags)
 
-    def _setup_permanent_signal_connections(self):
-        """Set up permanent signal connections - no more complex connect/disconnect logic!"""
+    def _connect_controls(self):
+        self._groups = (
+            (self.waydroid.persist_props,
+             (*self._persist_entries, *self._persist_switches, self.reset_persist_prop_btn),
+             None, None),
+            (self.waydroid.privileged_props,
+             (self.switch_21, self.device_combo, self.reset_privileged_prop_btn),
+             _("Privileged properties in ERROR state, attempting recovery..."),
+             self.waydroid.retry_load_privileged_properties),
+            (self.waydroid.waydroid_props,
+             (*self._config_switches, self.waydroid_entry_1, self.gpu_combo_row, self.reset_waydroid_prop_btn),
+             _("Waydroid properties in ERROR state, attempting recovery..."),
+             self.waydroid.retry_load_waydroid_properties),
+        )
+        # Pass only an index through the weak connection. Passing the controls
+        # themselves would keep the page alive through their widget hierarchy.
+        for index, (model, *_settings) in enumerate(self._groups):
+            connect_weakly(model, "notify::state", self._sync_controls, index)
+            self._sync_controls(model, None, index)
 
-        # Connect persist property controls - these stay connected permanently
-        # The handlers will check if the state is ready before acting
-        self.entry_1.connect(
-            "notify::text",
-            partial(self.on_persist_text_changed, name=self.entry_1.get_name()),
-        )
-        self.entry_2.connect(
-            "notify::text",
-            partial(self.on_persist_text_changed, name=self.entry_2.get_name()),
-        )
-        self.entry_3.connect(
-            "notify::text",
-            partial(
-                self.on_persist_text_changed, name=self.entry_3.get_name(), flag=True
-            ),
-        )
-        self.entry_4.connect(
-            "notify::text",
-            partial(
-                self.on_persist_text_changed, name=self.entry_4.get_name(), flag=True
-            ),
-        )
-        self.entry_5.connect(
-            "notify::text",
-            partial(
-                self.on_persist_text_changed, name=self.entry_5.get_name(), flag=True
-            ),
-        )
-        self.entry_6.connect(
-            "notify::text",
-            partial(
-                self.on_persist_text_changed, name=self.entry_6.get_name(), flag=True
-            ),
-        )
+        for entry in self._persist_entries:
+            connect_weakly(entry, "notify::text", self.on_persist_text_changed,
+                           entry.get_name(), entry not in (self.entry_1, self.entry_2))
+        for switch in self._persist_switches:
+            connect_weakly(switch, "notify::active", self._on_persist_switch, switch.get_name())
 
-        self.switch_1.connect(
-            "notify::active",
-            partial(self.on_perisit_switch_clicked, name=self.switch_1.get_name()),
-        )
-        self.switch_2.connect(
-            "notify::active",
-            partial(self.on_perisit_switch_clicked, name=self.switch_2.get_name()),
-        )
-        self.switch_3.connect(
-            "notify::active",
-            partial(self.on_perisit_switch_clicked, name=self.switch_3.get_name()),
-        )
-        self.switch_4.connect(
-            "notify::active",
-            partial(self.on_perisit_switch_clicked, name=self.switch_4.get_name()),
-        )
-        self.switch_5.connect(
-            "notify::active",
-            partial(self.on_perisit_switch_clicked, name=self.switch_5.get_name()),
-        )
+        connect_weakly(self.switch_21, "notify::active", self._on_privileged_changed)
+        for switch in self._config_switches:
+            connect_weakly(switch, "notify::active", self._on_config_changed)
+        connect_weakly(self.waydroid_entry_1, "notify::text", self._on_config_changed)
+        connect_weakly(self.waydroid_entry_1, "notify::text", self._on_images_path_text_notify)
 
-        # Connect privileged property controls
-        # self.device_combo.connect("notify::selected-item", self.on_adw_combo_row_selected_item)
-        self.switch_21.connect(
-            "notify::active",
-            partial(self.on_privileged_switch_clicked, name=self.switch_21.get_name()),
-        )
-
-        # Connect waydroid config property controls
-        self.waydroid_switch_1.connect(
-            "notify::active",
-            partial(
-                self.on_waydroid_switch_clicked, name=self.waydroid_switch_1.get_name()
-            ),
-        )
-        self.waydroid_switch_2.connect(
-            "notify::active",
-            partial(
-                self.on_waydroid_switch_clicked, name=self.waydroid_switch_2.get_name()
-            ),
-        )
-        self.waydroid_entry_1.connect(
-            "notify::text",
-            partial(
-                self.on_waydroid_text_changed, name=self.waydroid_entry_1.get_name()
-            ),
-        )
-
-        self.waydroid_entry_1.connect(
-            "notify::text",
-            self._on_images_path_text_notify,
-        )
-
-
-    def on_waydroid_privileged_state_changed(
-        self, w: GObject.Object, param: GObject.ParamSpec
-    ):
-        """Improved state handling with ERROR state recovery"""
-        state = w.get_property("state")
-        is_ready = state == PropsState.READY
-        is_error = state == PropsState.ERROR
-
-        # Enable/disable all privileged property controls
-        self.switch_21.set_sensitive(is_ready)
-        self.device_combo.set_sensitive(is_ready)
-        self.reset_privileged_prop_btn.set_sensitive(is_ready)
-
-        # If in ERROR state, try to recover after a short delay
-        if is_error:
-            logger.warning(
-                "Privileged properties in ERROR state, attempting recovery..."
-            )
-            self._show_error_notification(
-                _("Privileged properties in ERROR state, attempting recovery...")
-            )
-            GLib.timeout_add_seconds(2, self._retry_load_privileged_properties)
-
-    def on_waydroid_waydroid_state_changed(
-        self, w: GObject.Object, param: GObject.ParamSpec
-    ):
-        """Improved state handling for waydroid config properties with ERROR recovery"""
-        state = w.get_property("state")
-        is_ready = state == PropsState.READY
-        is_error = state == PropsState.ERROR
-
-        # Enable/disable waydroid config controls
-        self.waydroid_switch_1.set_sensitive(is_ready)
-        self.waydroid_switch_2.set_sensitive(is_ready)
-        self.waydroid_entry_1.set_sensitive(is_ready)
-        self.gpu_combo_row.set_sensitive(is_ready)
-        self.reset_waydroid_prop_btn.set_sensitive(is_ready)
-
-        # If in ERROR state, try to recover after a short delay
-        if is_error:
-            logger.warning("Waydroid properties in ERROR state, attempting recovery...")
-            self._show_error_notification(
-                _("Waydroid properties in ERROR state, attempting recovery...")
-            )
-            GLib.timeout_add_seconds(2, self._retry_load_waydroid_properties)
-
-    def on_waydroid_persist_state_changed(
-        self, w: GObject.Object, param: GObject.ParamSpec
-    ):
-        """Simplified state handling - just enable/disable UI elements"""
-        state = w.get_property("state")
-        is_ready = state == PropsState.READY
-
-        # Enable/disable all persist property controls
-        controls = [
-            self.switch_1,
-            self.switch_2,
-            self.switch_3,
-            self.switch_4,
-            self.switch_5,
-            self.entry_1,
-            self.entry_2,
-            self.entry_3,
-            self.entry_4,
-            self.entry_5,
-            self.entry_6,
-            self.reset_persist_prop_btn,
-        ]
-
+    def _sync_controls(self, model, _param, index):
+        _, controls, message, retry = self._groups[index]
+        state = model.get_property("state")
         for control in controls:
-            control.set_sensitive(is_ready)
+            control.set_sensitive(state == PropsState.READY)
+        if state == PropsState.ERROR and retry is not None:
+            logger.warning(message)
+            self._show_error_notification(message)
+            GLib.timeout_add_seconds(2, self._retry_if_needed, model, retry)
+
+    @staticmethod
+    def _retry_if_needed(model, retry) -> bool:
+        if model.get_property("state") == PropsState.ERROR:
+            Task.create_task(retry())
+        return GLib.SOURCE_REMOVE
 
     def set_reveal(self, widget: InfoBar, reveal_child: bool):
-        if (
-            reveal_child == True
-            and not self.save_notification.get_reveal_child()
-            and not self.save_privileged_notification.get_reveal_child()
-            and not self.save_waydroid_notification.get_reveal_child()
-            and not self.save_waydroid_notification_upgrade.get_reveal_child()
-        ):
+        if reveal_child and not any(bar.get_reveal_child() for bar in self._notifications):
             if self.overlay:
                 self.remove(self.overlay)
             self.overlay = Gtk.Overlay.new()
             self.append(self.overlay)
-            if widget == self.save_notification:
-                self.overlay.set_child(self.save_notification)
-                self.overlay.add_overlay(self.save_privileged_notification)
-                self.overlay.add_overlay(self.save_waydroid_notification)
-                self.overlay.add_overlay(self.save_waydroid_notification_upgrade)
-            elif widget == self.save_privileged_notification:
-                self.overlay.set_child(self.save_privileged_notification)
-                self.overlay.add_overlay(self.save_notification)
-                self.overlay.add_overlay(self.save_waydroid_notification)
-                self.overlay.add_overlay(self.save_waydroid_notification_upgrade)
-            elif widget == self.save_waydroid_notification:
-                self.overlay.set_child(self.save_waydroid_notification)
-                self.overlay.add_overlay(self.save_notification)
-                self.overlay.add_overlay(self.save_privileged_notification)
-                self.overlay.add_overlay(self.save_waydroid_notification_upgrade)
-            else:
-                self.overlay.set_child(self.save_waydroid_notification_upgrade)
-                self.overlay.add_overlay(self.save_notification)
-                self.overlay.add_overlay(self.save_privileged_notification)
-                self.overlay.add_overlay(self.save_waydroid_notification)
+            self.overlay.set_child(widget)
+            for bar in self._notifications:
+                if bar is not widget:
+                    self.overlay.add_overlay(bar)
         widget.set_reveal_child(reveal_child)
 
-    def on_privileged_switch_clicked(
-        self, a: Gtk.Switch, b: GObject.ParamSpec, name: str
-    ):
-        if self.waydroid.privileged_props.get_property("state") != PropsState.READY:
-            return
+    def _on_privileged_changed(self, _control, _param):
+        if self.waydroid.privileged_props.get_property("state") == PropsState.READY:
+            self.set_reveal(self.save_privileged_notification, True)
 
-        self.set_reveal(self.save_privileged_notification, True)
-
-    def on_waydroid_switch_clicked(
-        self, a: Gtk.Switch, b: GObject.ParamSpec, name: str
-    ):
-        if self.waydroid.waydroid_props.get_property("state") != PropsState.READY:
-            return
-
-        self.set_reveal(self.save_waydroid_notification, True)
-
-    def on_waydroid_text_changed(self, a: Gtk.Entry, b: GObject.ParamSpec, name: str):
-        """Handle waydroid text changes - now with simple state checking"""
-        # Simple state check - no more complex connect/disconnect needed!
-        if self.waydroid.waydroid_props.get_property("state") != PropsState.READY:
-            return
-
-        # Show notification for waydroid config changes
-        self.set_reveal(self.save_waydroid_notification, True)
+    def _on_config_changed(self, _control, _param):
+        if self.waydroid.waydroid_props.get_property("state") == PropsState.READY:
+            self.set_reveal(self.save_waydroid_notification, True)
 
     def __on_persist_text_changed(self, entry: Gtk.Entry, name: str):
-        _ = self._task.create_task(self.waydroid.save_persist_prop(name))
-        self.timeout_id[name] = None
+        _ = Task.create_task(self.waydroid.save_persist_prop(name))
+        self.timeout_id.pop(name, None)
 
     def on_persist_text_changed(
         self, a: Gtk.Entry, b: GObject.ParamSpec, name: str, flag: bool = False
@@ -659,12 +398,12 @@ class PropsPage(Gtk.Box):
         if flag:
             self.set_reveal(self.save_notification, True)
 
-    def on_perisit_switch_clicked(self, a: Gtk.Switch, b: GObject.ParamSpec, name: str):
+    def _on_persist_switch(self, a: Gtk.Switch, b: GObject.ParamSpec, name: str):
         if self.waydroid.persist_props.get_property("state") != PropsState.READY:
             return
 
         self.set_reveal(self.save_notification, True)
-        self._task.create_task(self.waydroid.save_persist_prop(name))
+        Task.create_task(self.waydroid.save_persist_prop(name))
 
     # def on_cancel_button_clicked(self, button):
     #     self.set_reveal(self.save_notification, False)
@@ -673,15 +412,15 @@ class PropsPage(Gtk.Box):
     def on_restart_button_clicked(self, button: Gtk.Button):
         # self.set_reveal(self.save_notification, False)
         # self.save_notification.set_reveal_child(False)
-        self._task.create_task(self.waydroid.restart_session())
+        Task.create_task(self.waydroid.restart_session())
 
     def on_restore_button_clicked(self, button: Gtk.Button):
         # self.set_reveal(self.save_privileged_notification, False)
         # self.save_privileged_notification.set_reveal_child(False)
-        self._task.create_task(self.waydroid.restore_privileged_props())
+        Task.create_task(self.waydroid.restore_privileged_props())
 
     def on_apply_button_clicked(self, button: Gtk.Button):
-        self._task.create_task(self._apply_host_change(
+        Task.create_task(self._apply_host_change(
             self.waydroid.save_privileged_props, self.save_privileged_notification
         ))
 
@@ -693,31 +432,31 @@ class PropsPage(Gtk.Box):
 
     def on_restore_waydroid_button_clicked(self, button: Gtk.Button):
         # Restore waydroid config properties from file
-        self._task.create_task(self.waydroid.restore_waydroid_props())
+        Task.create_task(self.waydroid.restore_waydroid_props())
 
     def on_apply_waydroid_button_clicked(
         self, button: Gtk.Button, upgrade: bool = False
     ):
         notice = self.save_waydroid_notification_upgrade if upgrade else self.save_waydroid_notification
-        self._task.create_task(self._apply_host_change(
+        Task.create_task(self._apply_host_change(
             partial(self.waydroid.save_waydroid_props, upgrade=upgrade), notice
         ))
 
     @Gtk.Template.Callback()
     def on_reset_persist_clicked(self, button: Gtk.Button):
-        self._task.create_task(self.waydroid.reset_persist_props())
+        Task.create_task(self.waydroid.reset_persist_props())
 
     @Gtk.Template.Callback()
     def on_reset_privileged_clicked(self, button: Gtk.Button):
-        self._task.create_task(self._apply_host_change(self.waydroid.reset_privileged_props))
+        Task.create_task(self._apply_host_change(self.waydroid.reset_privileged_props))
 
     @Gtk.Template.Callback()
     def on_reset_waydroid_clicked(self, button: Gtk.Button):
-        self._task.create_task(self._apply_host_change(self.waydroid.reset_waydroid_props))
+        Task.create_task(self._apply_host_change(self.waydroid.reset_waydroid_props))
 
     @Gtk.Template.Callback()
     def on_images_path_detect_clicked(self, button: Gtk.Button):
-        self._task.create_task(self.waydroid.refresh_images_path())
+        Task.create_task(self.waydroid.refresh_images_path())
 
     def _on_images_path_text_notify(self, entry: Gtk.Entry, pspec: GObject.ParamSpec):
         """notify::text handler dedicated to images_path validation."""
@@ -761,22 +500,6 @@ class PropsPage(Gtk.Box):
                 Gtk.EntryIconPosition.SECONDARY,
                 _("Invalid images path"),
             )
-
-    def _retry_load_privileged_properties(self) -> bool:
-        """Retry loading privileged properties (called from GLib timeout)"""
-        try:
-            self._task.create_task(self.waydroid.retry_load_privileged_properties())
-        except Exception as e:
-            logger.error(f"Failed to retry loading privileged properties: {e}")
-        return False  # Don't repeat the timeout
-
-    def _retry_load_waydroid_properties(self) -> bool:
-        """Retry loading waydroid properties (called from GLib timeout)"""
-        try:
-            self._task.create_task(self.waydroid.retry_load_waydroid_properties())
-        except Exception as e:
-            logger.error(f"Failed to retry loading waydroid properties: {e}")
-        return False  # Don't repeat the timeout
 
     def _show_error_notification(self, message: str):
         """Show a temporary error notification to the user"""

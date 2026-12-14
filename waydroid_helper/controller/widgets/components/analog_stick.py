@@ -10,11 +10,11 @@ from waydroid_helper.controller.android.input import AMotionEventAction as Motio
 from waydroid_helper.controller.core.camera_pan import (
     CameraPanSession,
     CameraPanState,
-    PanBounds,
 )
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.widgets.base import control_art as art
+from waydroid_helper.controller.widgets.base.pan_anchor import PanAnchorMixin
 from waydroid_helper.controller.widgets.base.touch_control import TouchControl
 from waydroid_helper.controller.widgets.config import (
     create_dropdown_config,
@@ -32,7 +32,7 @@ def _stick_resize_strategy(stick):
 
 
 @Resizable(resize_strategy=_stick_resize_strategy)
-class AnalogStick(TouchControl):
+class AnalogStick(PanAnchorMixin, TouchControl):
     CENTER_MAPPING_HINT = True
     MAPPING_MODE_WIDTH = MAPPING_MODE_HEIGHT = 54
     EMBEDDED_ONLY = True
@@ -40,7 +40,9 @@ class AnalogStick(TouchControl):
     DEFAULT_ACTION = "move"
     LOOK_KNOB_RADIUS = 24
     LOOK_MIN_SIZE = 80
-    ANCHOR_CENTER_SNAP_PX = 4.0
+    # PyGObject registers virtual methods from the concrete class dictionary.
+    do_contains = PanAnchorMixin.contains_pan_anchor
+    ANCHOR_RADIUS = LOOK_KNOB_RADIUS
     WIDGET_NAME = _("Left stick")
     PLACED_HINT = _(
         "Place the left stick over the game's movement wheel and resize it to fit"
@@ -93,35 +95,11 @@ class AnalogStick(TouchControl):
                 sensitive=self.DEFAULT_ACTION == "look",
             )
         )
-        self.add_config_item(
-            create_slider_config(
-                "anchor_x",
-                "Anchor X",
-                0.5,
-                0.0,
-                1.0,
-                0.001,
-                visible=False,
-            )
-        )
-        self.add_config_item(
-            create_slider_config(
-                "anchor_y",
-                "Anchor Y",
-                0.5,
-                0.0,
-                1.0,
-                0.001,
-                visible=False,
-            )
-        )
+        self._setup_pan_anchor()
         self.device = None
         self.vector = (0.0, 0.0)
         self.timer = 0
         self._pan_followup_timer = 0
-        self._last_geometry = None
-        self._anchor_drag_offset = (0.0, 0.0)
-        self._resize_anchor_screen = None
         self._pan_session = CameraPanSession(
             emit_down=self._emit_pan_down,
             emit_move=self._emit_pan_move,
@@ -135,8 +113,6 @@ class AnalogStick(TouchControl):
         self.add_config_change_callback("action", self._on_pan_config_changed)
         self.add_config_change_callback("recenter", self._on_pan_config_changed)
         self.add_config_change_callback("reset_delay_ms", self._on_pan_config_changed)
-        self.add_config_change_callback("anchor_x", lambda *_: self.queue_draw())
-        self.add_config_change_callback("anchor_y", lambda *_: self.queue_draw())
         self.config_manager.connect(
             "confirmed", lambda *_: self._sync_pan_config()
         )
@@ -174,39 +150,6 @@ class AnalogStick(TouchControl):
         )
         self.config_manager.set_sensitive("reset_delay_ms", look and recenter)
 
-    def _anchor_ratios(self):
-        raw_x = self.get_config_value("anchor_x")
-        raw_y = self.get_config_value("anchor_y")
-        try:
-            rx = float(raw_x) if raw_x is not None else 0.5
-        except (TypeError, ValueError):
-            rx = 0.5
-        try:
-            ry = float(raw_y) if raw_y is not None else 0.5
-        except (TypeError, ValueError):
-            ry = 0.5
-        return max(0.0, min(1.0, rx)), max(0.0, min(1.0, ry))
-
-    def _anchor_local_coords_for_size(self, width, height):
-        rx, ry = self._anchor_ratios()
-        margin_x = min(float(self.LOOK_KNOB_RADIUS), width / 2.0)
-        margin_y = min(float(self.LOOK_KNOB_RADIUS), height / 2.0)
-        ax = max(margin_x, min(width - margin_x, width * rx))
-        ay = max(margin_y, min(height - margin_y, height * ry))
-        return ax, ay
-
-    @property
-    def anchor_local_x(self):
-        if not self._is_look_mode():
-            return self.width / 2.0
-        return self._anchor_local_coords_for_size(self.width, self.height)[0]
-
-    @property
-    def anchor_local_y(self):
-        if not self._is_look_mode():
-            return self.height / 2.0
-        return self._anchor_local_coords_for_size(self.width, self.height)[1]
-
     @property
     def center(self):
         if self._is_look_mode():
@@ -218,99 +161,6 @@ class AnalogStick(TouchControl):
     def mapping_anchor(self):
         return self.center
 
-    def get_resize_handle_anchor(self, width, height):
-        if not self._is_look_mode():
-            return width / 2.0, height / 2.0
-        return self._anchor_local_coords_for_size(width, height)
-
-    def do_contains(self, x, y):
-        """In camera-pan mode, leave the pan rectangle transparent until selected."""
-        if self.mapping_mode:
-            return False
-        width = self.get_width() or self.width
-        height = self.get_height() or self.height
-        if not self._is_look_mode() or self.is_selected:
-            return 0 <= x <= width and 0 <= y <= height
-        ax, ay = self._anchor_local_coords_for_size(width, height)
-        if math.hypot(x - ax, y - ay) <= self._radius(width, height):
-            return True
-        return self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(
-            x, y
-        )
-
-    def _set_anchor_local_coords(self, local_x, local_y, *, snap_center=False):
-        if self.width <= 0 or self.height <= 0:
-            return
-        margin_x = min(float(self.LOOK_KNOB_RADIUS), self.width / 2.0)
-        margin_y = min(float(self.LOOK_KNOB_RADIUS), self.height / 2.0)
-        ax = max(margin_x, min(self.width - margin_x, float(local_x)))
-        ay = max(margin_y, min(self.height - margin_y, float(local_y)))
-        if snap_center:
-            if abs(ax - self.width / 2.0) <= self.ANCHOR_CENTER_SNAP_PX:
-                ax = self.width / 2.0
-            if abs(ay - self.height / 2.0) <= self.ANCHOR_CENTER_SNAP_PX:
-                ay = self.height / 2.0
-        self.set_config_value("anchor_x", ax / self.width)
-        self.set_config_value("anchor_y", ay / self.height)
-
-    def on_resize_started(self):
-        if not self._is_look_mode():
-            self._resize_anchor_screen = None
-            return
-        rx, ry = self._anchor_ratios()
-        self._resize_anchor_screen = (
-            self.x + self.width * rx,
-            self.y + self.height * ry,
-        )
-
-    def on_resize_finished(self):
-        self._resize_anchor_screen = None
-
-    def on_bounds_resized(self, old_x, old_y, old_width, old_height):
-        if not self._is_look_mode() or self.width <= 0 or self.height <= 0:
-            return
-        if self._resize_anchor_screen is not None:
-            screen_ax, screen_ay = self._resize_anchor_screen
-        else:
-            rx, ry = self._anchor_ratios()
-            screen_ax = old_x + old_width * rx
-            screen_ay = old_y + old_height * ry
-        margin_x = min(float(self.LOOK_KNOB_RADIUS), self.width / 2.0)
-        margin_y = min(float(self.LOOK_KNOB_RADIUS), self.height / 2.0)
-        local_ax = max(margin_x, min(self.width - margin_x, screen_ax - self.x))
-        local_ay = max(margin_y, min(self.height - margin_y, screen_ay - self.y))
-        self.set_config_value("anchor_x", local_ax / self.width)
-        self.set_config_value("anchor_y", local_ay / self.height)
-
-    def hit_test_sub_handle(self, x, y):
-        if self.mapping_mode or not self._is_look_mode():
-            return None
-        if self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(
-            x, y
-        ):
-            return None
-        ax, ay = self._anchor_local_coords_for_size(self.width, self.height)
-        if math.hypot(x - ax, y - ay) <= self._radius(self.width, self.height):
-            return "anchor"
-        return None
-
-    def start_sub_handle_drag(self, handle_id, x, y):
-        if handle_id != "anchor" or not self._is_look_mode():
-            return
-        ax, ay = self._anchor_local_coords_for_size(self.width, self.height)
-        self._anchor_drag_offset = (ax - x, ay - y)
-
-    def handle_sub_handle_motion(self, local_x, local_y):
-        if not self._is_look_mode():
-            return
-        ox, oy = self._anchor_drag_offset
-        self._set_anchor_local_coords(
-            local_x + ox, local_y + oy, snap_center=True
-        )
-
-    def finish_sub_handle_drag(self):
-        self._anchor_drag_offset = (0.0, 0.0)
-
     def _radius(self, width, height):
         if not self._is_look_mode():
             return max(2, min(width, height) / 2 - 5)
@@ -318,27 +168,6 @@ class AnalogStick(TouchControl):
 
     def get_edit_chrome_radius(self):
         return self._radius(self.width, self.height)
-
-    def _look_button_bounds(self, angle, radius):
-        size = 16
-        ax, ay = self._anchor_local_coords_for_size(self.width, self.height)
-        cx = ax + radius * math.cos(angle)
-        cy = ay + radius * math.sin(angle)
-        x = max(0.0, min(self.width - size, cx - size / 2))
-        y = max(0.0, min(self.height - size, cy - size / 2))
-        return (int(x), int(y), size, size)
-
-    def get_delete_button_bounds(self):
-        if not self._is_look_mode():
-            return super().get_delete_button_bounds()
-        return self._look_button_bounds(-math.pi / 4, self._radius(self.width, self.height))
-
-    def get_settings_button_bounds(self):
-        if not self._is_look_mode():
-            return super().get_settings_button_bounds()
-        return self._look_button_bounds(
-            math.pi / 4, self._radius(self.width, self.height)
-        )
 
     def draw_widget_content(self, cr, width, height):
         movement = not self._is_look_mode()
@@ -399,30 +228,6 @@ class AnalogStick(TouchControl):
             else self._anchor_local_coords_for_size(width, height)
         )
         art.ring(cr, x, y, self._radius(width, height), self.is_selected)
-
-    def _current_pan_bounds(self):
-        host_w, host_h = self.screen_geometry.get_host_resolution()
-        if host_w <= 0 or host_h <= 0:
-            return None
-        dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(
-            host_w, host_h
-        )
-        geometry = ((host_w, host_h), (dev_w, dev_h))
-        if self._last_geometry is not None and self._last_geometry != geometry:
-            self._cancel_pan_followup()
-            self._pan_session.on_geometry_changed()
-        self._last_geometry = geometry
-        rx, ry = self._anchor_ratios()
-        return PanBounds.from_host_rect(
-            self.x,
-            self.y,
-            self.width,
-            self.height,
-            rx,
-            ry,
-            (host_w, host_h),
-            (dev_w, dev_h),
-        )
 
     def _emit_pan_down(self, px, py, dev_w, dev_h):
         owner = (self, 0)

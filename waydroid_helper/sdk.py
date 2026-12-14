@@ -12,14 +12,14 @@ import asyncio
 import configparser
 import os
 import re
-import shlex
 from dataclasses import dataclass
 
-from gi.repository import GLib
 from gi.repository.GObject import ParamSpec
 
 from waydroid_helper.util.android_image import get_image_android_version, get_image_vendor_build
-from waydroid_helper.util.host import host_app_file, host_command
+from waydroid_helper.util.host import (
+    app_cache_dir, cli_path, host_app_file, host_command, privileged_command,
+)
 from waydroid_helper.util import SubprocessError, SubprocessJob, SubprocessManager, logger
 from waydroid_helper.models import SessionState
 
@@ -143,9 +143,7 @@ class WaydroidSDK:
 
     async def get_android_id(self, timeout: int = 30) -> str:
         """Wait for GSF inside one authenticated host operation and return its ID."""
-        command = shlex.join([
-            "pkexec", os.environ["WAYDROID_CLI_PATH"], "get_android_id", str(timeout),
-        ])
+        command = privileged_command("get_android_id", str(timeout))
         result = await self._subprocess.submit(
             command, shell=False, env={"LC_ALL": "C"},
         ).get()
@@ -158,19 +156,18 @@ class WaydroidSDK:
         if not packages:
             return
         await self._subprocess.submit(
-            shlex.join(["pkexec", os.environ["WAYDROID_CLI_PATH"],
-                        "clear_package_data", *packages]),
+            privileged_command("clear_package_data", *packages),
             shell=False, env={"LC_ALL": "C"},
         ).get()
 
     async def get_gpu_info(self) -> list[tuple[str, str, str]]:
         """Return render nodes, kernel drivers and display labels."""
         command = host_command(
-            "/bin/bash", host_app_file(os.environ["WAYDROID_CLI_PATH"]), "get_gpu_info",
+            "/bin/bash", host_app_file(cli_path()), "get_gpu_info",
             env={"LC_ALL": "C"},
         )
         result = await self._subprocess.submit(
-            shlex.join(command), shell=False, env={"LC_ALL": "C"}, timeout=20,
+            command, shell=False, env={"LC_ALL": "C"}, timeout=20,
         ).get()
         devices = []
         for line in result["stdout"].splitlines():
@@ -181,10 +178,7 @@ class WaydroidSDK:
 
     async def user_unit_states(self, names: tuple[str, ...]) -> dict[str, str]:
         result = await self._subprocess.submit(
-            shlex.join(host_command(
-                "systemctl", "--user", "show", "-p", "Id,SubState",
-                *names,
-            )), shell=False, timeout=5,
+            ["systemctl", "--user", "show", "-p", "Id,SubState", *names], shell=False, timeout=5,
         ).get()
         units = {}
         for block in result["stdout"].strip().split("\n\n"):
@@ -196,7 +190,7 @@ class WaydroidSDK:
     async def restart_container(self, wait: bool = False) -> bool:
         """"""
         try:
-            command = shlex.join(["pkexec", os.environ["WAYDROID_CLI_PATH"], "restart_container"])
+            command = privileged_command("restart_container")
             if wait:
                 await self._subprocess.submit(command, flag=True, shell=False).get()
             else:
@@ -209,10 +203,10 @@ class WaydroidSDK:
     async def upgrade(self, offline: bool = False) -> bool:
         """Upgrade Waydroid"""
         try:
-            argv = ["pkexec", os.environ["WAYDROID_CLI_PATH"], "upgrade"]
+            argv = privileged_command("upgrade")
             if offline:
                 argv.append("-o")
-            await self._subprocess.submit(shlex.join(argv), flag=True, shell=False).get()
+            await self._subprocess.submit(argv, flag=True, shell=False).get()
             return True
         except SubprocessError as e:
             logger.error(f"Failed to upgrade Waydroid: {e}")
@@ -234,7 +228,7 @@ class PropertyManager:
 
     async def _property_command(self, *args: str) -> str:
         result = await self._subprocess.submit(
-            shlex.join(["waydroid", "prop", *args]),
+            ["waydroid", "prop", *args],
             shell=False, timeout=20, env={"LC_ALL": "C"},
         ).get()
         # Waydroid prop exits 0 even when stopped (stderr) or uninitialized (stdout).
@@ -295,10 +289,10 @@ class ConfigManager:
         """
         try:
             result = await self._subprocess.submit(
-                shlex.join(host_command(
+                host_command(
                     "sh", "-c", probe, "waydroid-images",
                     "/etc/waydroid-extra/images", "/usr/share/waydroid-extra/images",
-                )), shell=False, timeout=5,
+                ), shell=False, timeout=5,
             ).get()
             if path := result["stdout"].strip():
                 return path
@@ -477,7 +471,7 @@ class ConfigManager:
         
         try:
             # Save to cache directory first
-            cache_dir = os.path.join(GLib.get_user_cache_dir(), "waydroid-helper")
+            cache_dir = app_cache_dir()
             cache_config_path = os.path.join(cache_dir, "waydroid.cfg")
             
             os.makedirs(cache_dir, exist_ok=True)
@@ -485,7 +479,7 @@ class ConfigManager:
                 self._config_cache.write(f)
             
             # Copy to system location with pkexec
-            cmd = shlex.join(["pkexec", os.environ["WAYDROID_CLI_PATH"], "copy_to_var", cache_config_path, "waydroid.cfg"])
+            cmd = privileged_command("copy_to_var", cache_config_path, "waydroid.cfg")
             await self._subprocess.submit(cmd, flag=True, shell=False).get()
             return True
         except SubprocessError as e:

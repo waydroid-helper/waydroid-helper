@@ -4,6 +4,7 @@ import math
 import time
 
 from gi.repository import Gdk, Gtk
+from waydroid_helper.util.numeric import clamp
 
 
 class SwipePlacement(Gtk.DrawingArea):
@@ -28,8 +29,8 @@ class SwipePlacement(Gtk.DrawingArea):
 
     def _point(self, x, y):
         return (
-            max(0, min(x, self.get_width() - 1)),
-            max(0, min(y, self.get_height() - 1)),
+            clamp(x, 0, self.get_width() - 1),
+            clamp(y, 0, self.get_height() - 1),
         )
 
     def _begin(self, gesture, x, y):

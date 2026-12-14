@@ -6,19 +6,14 @@
 
 from gettext import gettext as _
 
-import gi
-
 from waydroid_helper.config.models import RootConfig
-from waydroid_helper.host_integration import require_host_components
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
+from .host_integration import require_host_components
 
 from gi.repository import Adw, GObject, Gtk
 
-from waydroid_helper.util import Task, logger, template
+from waydroid_helper.util import Task, connect_weakly, logger, template
 from waydroid_helper.waydroid import Waydroid, WaydroidState
-from waydroid_helper.instance_detail_page import InstanceDetailPage
+from .instance_detail_page import InstanceDetailPage
 
 @template(resource_path="/com/jaoushingan/WaydroidHelper/ui/GeneralPage.ui")
 class GeneralPage(Gtk.Box):
@@ -35,7 +30,6 @@ class GeneralPage(Gtk.Box):
     updrade_button: Gtk.Button = Gtk.Template.Child()
     show_full_ui_button: Gtk.Button = Gtk.Template.Child("show-full-ui-button")
 
-    _task: Task = Task()
     _navigation_view = None  # Will be set by window
 
     def update_menu(self, state: WaydroidState):
@@ -82,13 +76,11 @@ class GeneralPage(Gtk.Box):
         super().__init__(**kargs)
         self.config: RootConfig = RootConfig()
         self.set_property("waydroid", Waydroid())
-        self.waydroid.connect("notify::state", self.on_waydroid_state_changed)
+        connect_weakly(self.waydroid, "notify::state", self.on_waydroid_state_changed)
 
     def set_navigation_view(self, navigation_view):
         """Set the navigation view for page navigation"""
         self._navigation_view = navigation_view
-
-
 
     @Gtk.Template.Callback()
     def on_status_row_activated(self, row: Adw.ActionRow):
@@ -142,7 +134,7 @@ class GeneralPage(Gtk.Box):
     @Gtk.Template.Callback()
     def on_start_button_clicked(self, button: Gtk.Button):
         logger.info("waydroid session start")
-        self._task.create_task(self.__on_start_button_clicked())
+        Task.create_task(self.__on_start_button_clicked())
 
     async def __on_stop_button_clicked(self):
         old = self.waydroid.state
@@ -154,12 +146,12 @@ class GeneralPage(Gtk.Box):
     @Gtk.Template.Callback()
     def on_stop_button_clicked(self, button: Gtk.Button):
         logger.info("waydroid session stop")
-        self._task.create_task(self.__on_stop_button_clicked())
+        Task.create_task(self.__on_stop_button_clicked())
 
     @Gtk.Template.Callback()
     def on_show_full_ui_button_clicked(self, button: Gtk.Button):
         logger.info("waydroid show-full-ui")
-        self._task.create_task(self.waydroid.show_full_ui())
+        Task.create_task(self.waydroid.show_full_ui())
 
     async def __on_start_upgrade_offline_clicked(self):
         if not await require_host_components(self.get_root()):
@@ -173,6 +165,4 @@ class GeneralPage(Gtk.Box):
     @Gtk.Template.Callback()
     def on_start_upgrade_offline_clicked(self, button: Gtk.Button):
         logger.info("sudo waydroid upgrade -o")
-        self._task.create_task(self.__on_start_upgrade_offline_clicked())
-
-
+        Task.create_task(self.__on_start_upgrade_offline_clicked())

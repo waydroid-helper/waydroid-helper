@@ -17,7 +17,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, Graphene, Gsk, Rsvg
 
-from .gamepad_layout import normalize_stick
+from .layout import normalize_stick
 
 SVG = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG)

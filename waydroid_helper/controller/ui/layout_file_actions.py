@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 from gettext import gettext as _
 from pathlib import Path
 from typing import Callable
@@ -11,7 +10,7 @@ from typing import Callable
 from gi.repository import Gtk
 
 from waydroid_helper.compat_widget.file_dialog import FileDialog
-from waydroid_helper.util.host import host_config_dir
+from waydroid_helper.util.host import app_config_dir
 from waydroid_helper.util.log import logger
 
 
@@ -71,7 +70,6 @@ class LayoutFileActions:
         return json_filter
 
     def _default_layouts_dir(self) -> str:
-        config_dir = host_config_dir()
-        layouts_dir = os.path.join(config_dir, "waydroid-helper", "layouts")
-        os.makedirs(layouts_dir, exist_ok=True)
-        return layouts_dir
+        layouts_dir = app_config_dir() / "layouts"
+        layouts_dir.mkdir(parents=True, exist_ok=True)
+        return str(layouts_dir)
