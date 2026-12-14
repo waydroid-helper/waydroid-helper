@@ -307,6 +307,7 @@ class MappingWindow(Adw.Window):
                 host=self.input_surface,
                 window=self,
                 native_keyboard=self.viewport.guest if self.embedded else None,
+                native_passthrough=lambda: self.default_handler.native_passthrough,
                 input_available=lambda: not self._is_closing and self.server.input_available(),
                 get_current_mode=lambda: self.current_mode,
                 switch_mode=self.switch_mode,

@@ -137,7 +137,7 @@ class GtkInputEventFactory:
             return None
 
         button = event.get_button()
-        position = self._event_position(event)
+        position = self.event_position(event)
         if position is None:
             return None
 
@@ -168,10 +168,10 @@ class GtkInputEventFactory:
         self, event: Gdk.TouchEvent
     ) -> tuple[Gdk.EventSequence, Motion, tuple[int, int] | None]:
         action = _TOUCH_ACTIONS[event.get_event_type()]
-        position = None if action == Motion.CANCEL else self._event_position(event)
+        position = None if action == Motion.CANCEL else self.event_position(event)
         return event.get_event_sequence(), action, position
 
-    def _event_position(self, event: Gdk.Event | None) -> tuple[int, int] | None:
+    def event_position(self, event: Gdk.Event | None) -> tuple[int, int] | None:
         if event is None:
             return None
         ok, x, y = event.get_position()
@@ -193,7 +193,7 @@ class GtkInputEventFactory:
 
     def create_mouse_motion_event(
         self,
-        controller: Gtk.EventControllerMotion,
+        controller: Gtk.EventController,
         x: float,
         y: float,
     ) -> InputEvent | None:
@@ -238,14 +238,14 @@ class GtkInputEventFactory:
             source=InputEventSource.GTK,
             modifier_state=self._modifier_state_from_gdk(state),
             buttons=self._android_buttons_from_gdk_state(state),
-            position=self._event_position(event),
+            position=self.event_position(event),
             scroll_delta=(float(dx or 0), float(dy or 0)),
             scroll_is_surface=surface,
         )
 
     def create_zoom_event(
         self,
-        controller: Gtk.GestureZoom,
+        controller: Gtk.EventController,
         zoom: float,
         status: str,
     ) -> InputEvent:
@@ -261,7 +261,7 @@ class GtkInputEventFactory:
             source=InputEventSource.GTK,
             modifier_state=self._modifier_state_from_gdk(state),
             buttons=0 if is_touchpad else self._android_buttons_from_gdk_state(state),
-            position=self._event_position(event),
+            position=self.event_position(event),
             zoom=zoom if status == "scale-changed" else 1.0,
             zoom_status=status,
             zoom_is_touchpad=is_touchpad,

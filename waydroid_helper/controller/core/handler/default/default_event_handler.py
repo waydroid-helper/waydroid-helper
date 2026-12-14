@@ -16,7 +16,9 @@ from waydroid_helper.controller.core.handler.default.default_mouse_handler impor
     MouseDefault
 from waydroid_helper.controller.core.handler.default.default_touch_handler import TouchDefault
 from waydroid_helper.controller.core.handler.event_handlers import (
-    EventHandlerPriority, InputEvent, InputEventHandler, InputEventType)
+    EventHandlerPriority, InputEvent, InputEventHandler, InputEventSource, InputEventType,
+    InputModifierState,
+)
 from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 
 
@@ -41,6 +43,7 @@ class DefaultEventHandler(InputEventHandler):
         super().__init__(EventHandlerPriority.LOWEST)
         self.name = "DefaultEventHandler"
         self.pointer_input_ownership = runtime_context.pointer_input_ownership
+        self.native_passthrough = False
 
         # 可配置的默认行为
         self.key_mappings: dict[str, Callable[[InputEvent], None]] = {}
@@ -79,8 +82,19 @@ class DefaultEventHandler(InputEventHandler):
         return inject_mode
 
     def can_handle(self, event: InputEvent) -> bool:
-        """默认处理器可以处理所有事件"""
-        return True
+        # The mapping handler has already had first refusal. Leave ordinary
+        # GTK events unconsumed for the embedded compositor, but retain the
+        # scrcpy paths for virtual gestures and non-desktop input devices.
+        if not self.native_passthrough or event.source != InputEventSource.GTK:
+            return True
+        if event.event_type in self._MOUSE_EVENT_TYPES:
+            if self.pointer_input_ownership.blocks_default_mouse_input():
+                return True
+            if event.event_type == InputEventType.MOUSE_ZOOM:
+                return True
+            if event.event_type == InputEventType.MOUSE_SCROLL:
+                return bool(event.modifier_state & InputModifierState.CTRL)
+        return False
 
     def handle_event(self, event: InputEvent) -> bool:
         """处理默认事件"""

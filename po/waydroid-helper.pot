@@ -2371,3 +2371,18 @@ msgctxt "Controller Widgets"
 msgid ""
 "Time to wait without mouse movement before lifting the virtual camera finger."
 msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:68
+msgid "Input"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:18
+msgid "Pass through unmapped keys and mouse events"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:19
+msgid ""
+"Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
+"Wayland. Mappings and shortcuts still take priority. Input recording "
+"temporarily uses scrcpy."
+msgstr ""

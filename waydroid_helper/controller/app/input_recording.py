@@ -33,8 +33,9 @@ class InputRecording:
         "text": InjectTextMsg,
     }
 
-    def __init__(self, window):
+    def __init__(self, window, *, on_recording_changed=None):
         self.window = window
+        self.on_recording_changed = on_recording_changed
         self.events = []
         self.started = None
         self.player = None
@@ -70,6 +71,8 @@ class InputRecording:
         elif self.player is None and self.window.server.input_available():
             self.events = []
             self.started = time.monotonic()
+            if self.on_recording_changed:
+                self.on_recording_changed()
             self.window.event_bus.subscribe(
                 EventType.CONTROL_MSG, self._capture, subscriber=self
             )
@@ -85,7 +88,10 @@ class InputRecording:
 
     def stop(self):
         self.window.event_bus.unsubscribe(EventType.CONTROL_MSG, self._capture)
-        self.started = None
+        if self.started is not None:
+            self.started = None
+            if self.on_recording_changed:
+                self.on_recording_changed()
         if self.player:
             self.player.cancel()
 

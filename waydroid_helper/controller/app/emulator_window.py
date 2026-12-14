@@ -87,7 +87,7 @@ class EmulatorWindow(MappingWindow):
             self.preferences, "emulator-last-display-mode"
         )
         self.tools = EmulatorTools(self)
-        self.recorder = InputRecording(self)
+        self.recorder = InputRecording(self, on_recording_changed=self._sync_input_route)
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
@@ -201,6 +201,18 @@ class EmulatorWindow(MappingWindow):
         capture = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         capture.connect("event", self._on_canvas_event)
         self.canvas.add_controller(capture)
+        # In passthrough mode the guest is the pointer target. Check bindings
+        # in capture, before Casilda's click and scroll controllers run.
+        self._guest_buttons = set()
+        self._guest_events = Gtk.EventControllerLegacy()
+        self._guest_events.connect("event", self._on_guest_event)
+        self._guest_scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        self._guest_scroll.connect("scroll", self._on_guest_scroll)
+        for controller in (self._guest_events, self._guest_scroll):
+            controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
+            self.viewport.guest.add_controller(controller)
+        self.preferences.connect("changed::emulator-input-passthrough", self._sync_input_route)
+        self.connect("notify::cursor", self._sync_pointer_target)
         self._placed_controls = self.fixed.observe_children()
         self._placed_controls.connect(
             "items-changed", lambda *_: self.queue_editor_refresh()
@@ -266,7 +278,7 @@ class EmulatorWindow(MappingWindow):
         if self.startup and not self.startup.done():
             self.scrcpy_lifecycle.start()
             return
-        self.viewport.set_mapping_input(False)
+        self._sync_input_route(connected=False)
         self.startup = asyncio.create_task(self._start())
 
     async def _start_with_display_mode(self, mode):
@@ -379,9 +391,9 @@ class EmulatorWindow(MappingWindow):
             self.status_box.set_visible(True)
         finally:
             self.fixed.set_visible(False)
-            self.viewport.set_mapping_input(False)
             self._set_active_display_mode(None, connected=False)
             self._release_mapping_input()
+            self._sync_input_route(connected=False)
             self.key_mapping_handler.forget_presses()
             await self.cleanup_scrcpy()
             await self.tools.location.detach()
@@ -401,9 +413,87 @@ class EmulatorWindow(MappingWindow):
     def _sync_control_input(self):
         available = self.server.input_available()
         self.fixed.set_visible(available)
-        if self.canvas.get_can_target() != available:
-            self.viewport.set_mapping_input(available)
+        self._sync_input_route(connected=available)
         self._sync_display_settings()
+
+    def _sync_input_route(self, *_, connected=None):
+        if self._is_closing:
+            return
+        if connected is None:
+            connected = self.server.input_available()
+        if not connected:
+            self._guest_buttons.clear()
+        elif self._guest_buttons:
+            # Changing the GTK target cancels Casilda's click gesture.
+            # Let it deliver the matching release before switching routes.
+            return
+        native = (
+            connected
+            and self.current_mode == self.MAPPING_MODE
+            and self.recorder.started is None
+            and self.preferences.get_boolean("emulator-input-passthrough")
+        )
+        if self.default_handler.native_passthrough != native:
+            # End the old route before moving the pointer target. Do not
+            # cancel a recording which is just switching to scrcpy.
+            self.key_mapping_handler.forget_presses()
+            super()._release_mapping_input()
+            self.default_handler.native_passthrough = native
+            phase = Gtk.PropagationPhase.CAPTURE if native else Gtk.PropagationPhase.NONE
+            self._guest_events.set_propagation_phase(phase)
+            self._guest_scroll.set_propagation_phase(phase)
+        self.viewport.set_mapping_input(connected, passthrough=native)
+        self._sync_pointer_target()
+
+    def _sync_pointer_target(self, *_):
+        if self._is_closing or not self.default_handler.native_passthrough or self._guest_buttons:
+            return
+        # Aim and Fire own relative motion and hide the window cursor. Keep
+        # guest cursor requests and native motion out of that interaction.
+        cursor = self.get_cursor()
+        self.viewport.set_pointer_target(cursor is not None and cursor.get_name() == "none")
+
+    def _on_guest_scroll(self, controller, dx, dy):
+        return self.input_router.on_window_mouse_scroll(controller, dx, dy)
+
+    def _on_guest_event(self, controller, _event):
+        event = controller.get_current_event()
+        if event is None or self._is_closing or not self.server.input_available():
+            return False
+        if isinstance(event, Gdk.TouchEvent):
+            return self._on_canvas_event(controller, event)
+        kind = event.get_event_type()
+        if kind == Gdk.EventType.TOUCHPAD_PINCH:
+            phase = {
+                Gdk.TouchpadGesturePhase.BEGIN: "begin",
+                Gdk.TouchpadGesturePhase.UPDATE: "scale-changed",
+                Gdk.TouchpadGesturePhase.END: "end",
+                Gdk.TouchpadGesturePhase.CANCEL: "cancel",
+            }[event.get_gesture_phase()]
+            self.input_router.on_window_mouse_zoom(controller, event.get_pinch_scale(), phase)
+            return True
+        if kind == Gdk.EventType.MOTION_NOTIFY:
+            pos = self.input_event_factory.event_position(event)
+            if pos is not None:
+                # Some backends omit the cursor position on Ctrl+wheel.
+                self.default_handler.mouse_handler.remember_position(*pos)
+                self.input_router.on_window_mouse_motion(controller, *pos)
+            return self.pointer_input_ownership.blocks_default_mouse_input()
+        if kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
+            button = event.get_button()
+            if kind == Gdk.EventType.BUTTON_PRESS and button == Gdk.BUTTON_PRIMARY:
+                pos = self.input_event_factory.event_position(event)
+                if pos is not None:
+                    self._on_canvas_press(*pos)
+            handled = self.input_router.on_window_mouse_event(controller, event)
+            if kind == Gdk.EventType.BUTTON_PRESS and not handled:
+                self._guest_buttons.add(button)
+            elif kind == Gdk.EventType.BUTTON_RELEASE and button in self._guest_buttons:
+                self._guest_buttons.remove(button)
+                GLib.idle_add(self._sync_input_route)
+                return False
+            return handled
+        return False
 
     def _on_control_display_changed(self, event):
         super()._on_control_display_changed(event)
@@ -427,6 +517,10 @@ class EmulatorWindow(MappingWindow):
             self.key_mapping_handler.forget_presses()
             if hasattr(self, "input_router") and not self.is_active():
                 self.input_router.forget_input()
+                if self._guest_buttons:
+                    # The release may be delivered to a different window.
+                    self._guest_buttons.clear()
+                    self._sync_input_route()
             self._release_mapping_input()
 
     def _ime_changed(self, visible):
@@ -616,6 +710,7 @@ class EmulatorWindow(MappingWindow):
             self.recorder.stop()
             self.profiles.begin_edit()
         super()._on_mode_changed(widget, pspec)
+        self._sync_input_route()
         self.widget_transparency_controller.apply_to_all()
         self.set_title(_("Waydroid Emulator"))
         self.toolbar.sync_mode()

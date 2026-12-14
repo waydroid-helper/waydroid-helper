@@ -1602,3 +1602,26 @@ msgid ""
 "Time to wait without mouse movement before lifting the virtual camera finger."
 msgstr ""
 "Время ожидания без движения мыши перед отпусканием виртуального пальца обзора."
+
+#: waydroid_helper/controller/app/emulator_toolbar.py:71
+msgid "More"
+msgstr "Ещё"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:52
+msgid "Device settings"
+msgstr "Настройки устройства"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:68
+msgid "Input"
+msgstr "Ввод"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:18
+msgid "Pass through unmapped keys and mouse events"
+msgstr "Прямая передача неназначенных клавиш и событий мыши"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:19
+msgid ""
+"Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
+"Wayland. Mappings and shortcuts still take priority. Input recording "
+"temporarily uses scrcpy."
+msgstr "Передавать нажатия неназначенных клавиш, щелчки мыши и прокрутку напрямую в Waydroid через Wayland. Привязки и сочетания клавиш имеют приоритет. Во время записи ввода временно используется scrcpy."

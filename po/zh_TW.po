@@ -1786,3 +1786,22 @@ msgstr "以下 systemd 使用者單元已由其他擴充功能註冊：{0}"
 #: waydroid_helper/extensions/systemd_user.py
 msgid "The systemd user unit {0} already points to {1}."
 msgstr "systemd 使用者單元“{0}”已指向“{1}”。"
+
+#: waydroid_helper/controller/app/emulator_toolbar.py:71
+msgid "More"
+msgstr "更多"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:68
+msgid "Input"
+msgstr "輸入"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:18
+msgid "Pass through unmapped keys and mouse events"
+msgstr "未對應的鍵盤與滑鼠輸入直通"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py:19
+msgid ""
+"Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
+"Wayland. Mappings and shortcuts still take priority. Input recording "
+"temporarily uses scrcpy."
+msgstr "透過 Wayland 將未對應的按鍵、滑鼠點擊與捲動事件直接傳給 Waydroid。按鍵對應與快捷鍵優先。錄製輸入時暫時使用 scrcpy。"

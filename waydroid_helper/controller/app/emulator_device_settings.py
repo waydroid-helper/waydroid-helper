@@ -8,6 +8,26 @@ from waydroid_helper.compat_widget import Dialog, ToolbarView
 from waydroid_helper.controller.app.emulator_display import DisplaySettingsPage
 
 
+def input_page(settings):
+    page = Adw.PreferencesPage()
+    group = Adw.PreferencesGroup()
+    page.add(group)
+    switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+    settings.bind("emulator-input-passthrough", switch, "active", 0)
+    row = Adw.ActionRow(
+        title=_("Pass through unmapped keys and mouse events"),
+        subtitle=_(
+            "Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
+            "Wayland. Mappings and shortcuts still take priority. Input recording temporarily "
+            "uses scrcpy."
+        ),
+        activatable_widget=switch,
+    )
+    row.add_suffix(switch)
+    group.add(row)
+    return page
+
+
 def performance_page(settings):
     page = Adw.PreferencesPage()
     group = Adw.PreferencesGroup()
@@ -45,6 +65,8 @@ class DeviceSettings(Dialog):
             (performance_page(preferences), "performance", _("Performance"),
              "power-profile-performance-symbolic", "utilities-system-monitor"),
             (self.display, "display", _("Display"), "video-display-symbolic", "video-display"),
+            (input_page(preferences), "input", _("Input"),
+             "input-keyboard-symbolic", "input-keyboard"),
         ):
             page = self.stack.add_titled(child, name, title)
             page.set_icon_name(symbolic if theme.has_icon(symbolic) else fallback)

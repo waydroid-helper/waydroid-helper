@@ -1,6 +1,6 @@
 """Allocate the nested output and map saved controls onto its visible area."""
 
-from gi.repository import GObject, Graphene, Gsk, Gtk
+from gi.repository import Gdk, GObject, Graphene, Gsk, Gtk
 
 
 class EmulatorViewport(Gtk.Widget):
@@ -23,24 +23,54 @@ class EmulatorViewport(Gtk.Widget):
         )
         self.guest = compositor
         self.canvas = canvas
+        self._input_state = None
         self.mapping_size = self.DEFAULT_WINDOW_SIZE
         self.configured_output = None
         self.output_size = None
         self.compositor.set_parent(self)
         canvas.set_parent(self)
+        self._x11_motion = None
+        if self.get_display().__gtype__.name == "GdkX11Display":
+            motion = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+            motion.connect("motion", self._track_x11_motion)
+            motion.connect("leave", self._track_x11_motion)
+            self.add_controller(motion)
 
-    def set_mapping_input(self, connected):
-        # Before scrcpy is authorized the guest must receive ordinary seat
-        # events (notably clicks on Android's RSA confirmation). GraphicsOffload
-        # and its child must both be pickable. As soon as the control handshake
-        # succeeds, the mapping canvas takes exclusive ownership of input.
-        self.canvas.set_can_target(connected)
+    def _track_x11_motion(self, controller, *position):
+        self._x11_motion = controller.get_current_event() if position else None
+
+    def set_mapping_input(self, connected, *, passthrough=False):
+        # Before authorization the guest needs both pointer and keyboard.
+        # With passthrough enabled, only pointer targeting moves to the
+        # guest. The canvas keeps keyboard focus for shortcuts and the IME.
+        state = (connected, passthrough)
+        if state == self._input_state:
+            return
+        self._input_state = state
+        self.set_pointer_target(connected and not passthrough)
         self.canvas.set_focusable(connected)
-        self.compositor.set_can_target(not connected)
-        self.guest.set_can_target(not connected)
         self.guest.set_focusable(not connected)
         if self.get_mapped():
             (self.canvas if connected else self.guest).grab_focus()
+
+    def set_pointer_target(self, canvas):
+        changed = self.canvas.get_can_target() != canvas
+        self.canvas.set_can_target(canvas)
+        self.compositor.set_can_target(not canvas)
+        self.guest.set_can_target(not canvas)
+        if changed:
+            # GTK otherwise keeps the old target until the pointer moves,
+            # e.g. on the first click after recording or pointer lock ends.
+            self.queue_allocate()
+            # On X11 a layout pass alone does not refresh the pointer target.
+            # Only requeue real motion if the pointer is still at that spot.
+            event = self._x11_motion
+            if isinstance(event, Gdk.MotionEvent) and not event.get_pointer_emulated():
+                surface = event.get_surface()
+                inside, x, y, state = surface.get_device_position(event.get_device())
+                if (inside and event.get_position() == (True, x, y)
+                        and state == event.get_modifier_state()):
+                    self.get_display().put_event(event)
 
     def set_configured_output(self, size: tuple[int, int] | None):
         """Adopt the logical extent negotiated with the Waydroid HWC."""

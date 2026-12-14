@@ -18,6 +18,10 @@
     <key name="emulator-remember-size" type="b"><default>true</default></key>
     <key name="emulator-window-width" type="i"><default>0</default></key>
     <key name="emulator-desktop-ime-enabled" type="b"><default>false</default></key>
+    <key name="emulator-input-passthrough" type="b">
+      <default>false</default>
+      <summary>Pass unmapped keyboard and mouse input to the embedded Wayland compositor</summary>
+    </key>
     <key name="emulator-confirm-close" type="b"><default>true</default></key>
     <key name="width" type="i">
       <default>640</default>

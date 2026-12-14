@@ -2,10 +2,7 @@ import asyncio
 import math
 from abc import ABC, abstractmethod
 
-from waydroid_helper.controller.android.input import (
-    AMotionEventAction,
-    AMotionEventButtons,
-)
+from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core.control_msg import (
     InjectScrollEventMsg,
     InjectTouchEventMsg,
@@ -74,18 +71,18 @@ class MouseDefault(MouseBase):
             action = AMotionEventAction.UP
         return action
 
+    def remember_position(self, x, y):
+        self._current_x = max(0, x)
+        self._current_y = max(0, y)
+        self._have_pointer_position = True
+
     def motion_processor(self, event: InputEvent) -> bool:
         if event.position is None:
             return False
 
-        x, y = event.position
+        self.remember_position(*event.position)
+        x, y = self._current_x, self._current_y
         buttons_state = self._buttons
-
-        x = max(0, x)
-        y = max(0, y)
-        self._current_x = x
-        self._current_y = y
-        self._have_pointer_position = True
         if buttons_state == 0 and (self._zoom_source is not None or event.buttons):
             return True
 

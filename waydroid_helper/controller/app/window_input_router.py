@@ -54,6 +54,7 @@ class WindowInputRouterDependencies:
     workspace_manager: "WorkspaceManager"
     finish_wheel_zoom: Callable[[], None]
     cancel_zoom: Callable[[], None]
+    native_passthrough: Callable[[], bool] = lambda: False
 
 
 class WindowInputRouter:
@@ -285,7 +286,14 @@ class WindowInputRouter:
             return True
 
         if current_mode == ModeController.MAPPING_MODE and self._dependencies.input_available():
-            if self._key_owners.get(keycode) is not self._dependencies.host:
+            deps = self._dependencies
+            owner = self._key_owners.get(keycode)
+            if deps.native_keyboard is not None and owner is deps.native_keyboard:
+                # The original press went to Casilda. Keep auto-repeat on
+                # that route even across an IME or mapping change.
+                controller.forward(owner)
+                return True
+            if owner is not deps.host:
                 return True
             self._routed_keys.add(keycode)
             input_event = self._dependencies.input_event_factory.create_key_event(
@@ -299,6 +307,13 @@ class WindowInputRouter:
                 handled = self._dependencies.event_handler_chain.process_event(input_event)
                 if handled:
                     return True
+            if deps.native_keyboard is not None and deps.native_passthrough():
+                # Keep focus on the canvas for desktop IME and shortcuts.
+                # The window capture controller forwards the matching UP,
+                # including when a dialog takes focus before release.
+                self._key_owners[keycode] = deps.native_keyboard
+                controller.forward(deps.native_keyboard)
+                return True
 
         if keyval == Gdk.KEY_Escape:
             if current_mode == ModeController.EDIT_MODE:

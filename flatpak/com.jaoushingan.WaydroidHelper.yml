@@ -128,9 +128,9 @@ modules:
         path: ..
         skip: [.git, .build, .flatpak-builder, .venv, venv, AppDir, core, build, dist, casilda, libmanette, __pycache__]
       - type: archive
-        url: https://codeload.github.com/waydroid-helper/casilda/tar.gz/ae58da1a58a3c5b04362d2e04ce207094baf0815
+        url: https://codeload.github.com/waydroid-helper/casilda/tar.gz/0f419d213c16f01e1a51bb17d45488d3565b0cb1
         dest-filename: casilda.tar.gz
-        sha256: 4b07e047963f2a44a8296797a00c17ef79d274c89834047bc2afa9ea89418d7b
+        sha256: 27c9377912f811d1830c0435a4ac1bdf2334348378c6686edc481c912f192bc2
         dest: subprojects/casilda
       - type: archive
         url: https://codeload.github.com/waydroid-helper/libmanette/tar.gz/f04d4ebaac8043dc54570769f441ef421ba7042a
