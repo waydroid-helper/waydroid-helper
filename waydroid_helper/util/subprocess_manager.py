@@ -19,6 +19,25 @@ def _command_text(command: Command) -> str:
     return command if isinstance(command, str) else shlex.join(command)
 
 
+async def _stop_child(process: asyncio.subprocess.Process) -> None:
+    """Reap a cancelled command without waiting for descendants to close its pipes."""
+    if process.returncode is None:
+        with suppress(ProcessLookupError):
+            process.kill()
+
+    # A grandchild can keep stdout or stderr open after the child exits. Discard
+    # the unread output locally, including when a full StreamReader paused I/O.
+    # asyncio.Process has no public API for closing the read ends of its pipes.
+    transport = getattr(process, "_transport", None)
+    if transport is not None:
+        for fd in (1, 2):
+            pipe = transport.get_pipe_transport(fd)
+            if pipe is not None:
+                pipe.close()
+    with suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=1.0)
+
+
 _APPIMAGE_PATH = os.environ.get("APPIMAGE") if APPIMAGE_DIR else None
 
 
@@ -276,14 +295,8 @@ class SubprocessManager:
             )
             try:
                 stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
-            except (TimeoutError, asyncio.CancelledError):
-                # The child can exit between checking its status and kill().
-                # Finish draining the pipes as well, since a paused StreamReader
-                # can otherwise prevent asyncio from completing process.wait().
-                if process.returncode is None:
-                    with suppress(ProcessLookupError):
-                        process.kill()
-                await process.communicate()
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                await _stop_child(process)
                 raise
             assert process.returncode is not None
             return process.returncode, stdout, stderr

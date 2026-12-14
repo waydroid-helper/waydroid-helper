@@ -45,8 +45,11 @@ class _Checksum:
         return None
 
     def matches_file(self, path: Path) -> bool:
+        hasher = hashlib.new(self.algorithm)
         with path.open("rb") as stream:
-            return hashlib.file_digest(stream, self.algorithm).hexdigest() == self.digest
+            while chunk := stream.read(CHUNK_SIZE):
+                hasher.update(chunk)
+        return hasher.hexdigest() == self.digest
 
 
 async def verify_checksum(
