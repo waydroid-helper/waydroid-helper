@@ -11,6 +11,18 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: waydroid_helper/extensions/ui/extensions_page.py:234
+msgid "Extension list is up to date"
+msgstr "扩展列表已是最新"
+
+#: waydroid_helper/extensions/ui/extensions_page.py:236
+msgid "Update failed. Showing the saved list."
+msgstr "更新失败，当前显示上次保存的列表"
+
+#: waydroid_helper/extensions/ui/extensions_page.py:238
+msgid "Could not update the extension list"
+msgstr "无法更新扩展列表"
+
 #: waydroid_helper/window.py:87
 msgid "_Preferences"
 msgstr "首选项"

@@ -48,15 +48,6 @@ class ExtensionRepository:
     def resolve_remote_url(self, rel_path: str) -> str:
         return f"{self.remote_base}{rel_path.lstrip('/')}"
 
-    async def load_or_fetch_index(self) -> Catalog:
-        # Browsing can use the last readable snapshot, even if it lists no releases.
-        # Refresh and install preparation call fetch_remote_index directly: a release
-        # can change its hooks without changing its version.
-        cached = await self.load_cached_index()
-        if cached is not None:
-            return cached
-        return await self.fetch_remote_index()
-
     async def _fetch_metadata(
         self, url: str, timeout: float, *, optional: bool = False,
     ) -> bytes | None:

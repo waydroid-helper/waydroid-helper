@@ -96,8 +96,13 @@ class GeneralPage(Gtk.Box):
             detail.set_tag(tag)
             view.add(detail)
             detail.set_app(self.get_root().get_application())
-        if detail not in view.get_navigation_stack():
-            view.push_by_tag(tag)
+        elif detail in view.get_navigation_stack():
+            return detail
+        else:
+            # Navigation reuses the page. Only a new visit needs another
+            # check, not a return from an extension's detail view.
+            detail.refresh_extensions()
+        view.push_by_tag(tag)
         return detail
 
     def _get_app_instance(self):

@@ -12,6 +12,18 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Poedit 3.5\n"
 
+#: waydroid_helper/extensions/ui/extensions_page.py:234
+msgid "Extension list is up to date"
+msgstr "Erweiterungsliste ist aktuell"
+
+#: waydroid_helper/extensions/ui/extensions_page.py:236
+msgid "Update failed. Showing the saved list."
+msgstr "Aktualisierung fehlgeschlagen. Gespeicherte Liste wird angezeigt."
+
+#: waydroid_helper/extensions/ui/extensions_page.py:238
+msgid "Could not update the extension list"
+msgstr "Erweiterungsliste konnte nicht aktualisiert werden"
+
 #: waydroid_helper/window.py:87
 msgid "_Preferences"
 msgstr "_Einstellungen"

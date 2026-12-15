@@ -17,7 +17,7 @@ from gi.repository import Adw, GLib, Gtk
 from waydroid_helper.controller.app.window import create_keymapper
 from .infobar import InfoBar
 from .shared_folder import SharedFoldersWidget
-from waydroid_helper.util import Task, logger
+from waydroid_helper.util import Task, connect_weakly, logger
 from waydroid_helper.util.subprocess_manager import SubprocessManager, launch_helper
 from waydroid_helper.waydroid import Waydroid, WaydroidState
 from waydroid_helper.compat_widget import MessageDialog, NavigationPage, Spinner, StackToolbar
@@ -60,6 +60,9 @@ class InstanceDetailPage(NavigationPage):
         if self._pages_created:
             return
         self._extensions_page = ExtensionsPage(self.waydroid, navigation_view=self._navigation_view)
+        manager = self._extensions_page.extension_manager
+        connect_weakly(manager, "notify::refreshing", self._sync_refresh_button)
+        self._sync_refresh_button(manager)
         self._props_page = PropsPage(self.waydroid, extensions=self._extensions_page)
         self._scripts_page = ScriptsPage()
         self._pages_created = True
@@ -121,17 +124,15 @@ class InstanceDetailPage(NavigationPage):
         self.refresh_button.set_visible(name == "extensions")
 
     def _on_refresh_button_clicked(self, button):
-        Task.create_task(self._refresh_extensions_page())
+        self.refresh_extensions()
 
-    async def _refresh_extensions_page(self):
-        self._ensure_pages_created()
-        self.refresh_button.set_sensitive(False)
-        self.refresh_btn_stack.set_visible_child_name("spin")
-        try:
-            await self._extensions_page.refresh()
-        finally:
-            self.refresh_btn_stack.set_visible_child_name("icon")
-            self.refresh_button.set_sensitive(True)
+    def refresh_extensions(self):
+        if self._extensions_page is not None:
+            Task.create_task(self._extensions_page.refresh())
+
+    def _sync_refresh_button(self, manager, *_args):
+        self.refresh_button.set_sensitive(not manager.refreshing)
+        self.refresh_btn_stack.set_visible_child_name("spin" if manager.refreshing else "icon")
 
     def _create_details_tab(self):
         box = Gtk.Box.new(orientation=Gtk.Orientation.VERTICAL, spacing=0)

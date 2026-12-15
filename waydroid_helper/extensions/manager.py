@@ -77,6 +77,7 @@ class ExtensionManager(GObject.Object):
     """High-level v2 extension manager with GObject signals for reactive GTK4 UI."""
 
     __gsignals__ = {
+        "refresh-finished": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
         "catalog-updated": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "installed-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "operation-started": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
@@ -91,6 +92,7 @@ class ExtensionManager(GObject.Object):
     }
 
     state = GObject.Property(type=object)
+    refreshing = GObject.Property(type=bool, default=False)
     waydroid: Any = GObject.Property(type=object)
 
     def __init__(
@@ -170,7 +172,8 @@ class ExtensionManager(GObject.Object):
 
         self.catalog, self.installed = catalog, installed
         self.error_message = ""
-        self.state = ExtensionManagerState.READY
+        if not was_ready:
+            self.state = ExtensionManagerState.READY
 
         if catalog_changed or not was_ready:
             self.emit("catalog-updated")
@@ -178,44 +181,65 @@ class ExtensionManager(GObject.Object):
             self.emit("installed-changed")
 
     async def initialize(self) -> None:
-        async with self._fetch_lock:
-            async with self._lock:
-                self.state = ExtensionManagerState.LOADING
-                self.error_message = ""
-            try:
-                catalog = await self.repository.load_or_fetch_index()
+        await self.refresh_catalog()
+
+    async def _load_snapshot(self) -> None:
+        # Publish local data before waiting for the network. A missing snapshot
+        # must never trigger its own download: the common refresh path below
+        # makes exactly one request, including on the very first launch.
+        self.state = ExtensionManagerState.LOADING
+        try:
+            cached = await self.repository.load_cached_index()
+            if cached is not None:
                 async with self._lock:
-                    await self._commit_catalog(catalog)
-            except Exception as exc:
-                logger.error(f"Failed to initialize ExtensionManager: {exc}")
-                async with self._lock:
-                    self.error_message = str(exc)
-                    # Installed records carry their own removal hooks and file lists.
-                    # Keep uninstall available even on the first launch without an index.
-                    try:
-                        self.installed = await self.repository.load_installed(self.catalog)
-                    except Exception as records_error:
-                        logger.error(f"Failed to load installed extensions: {records_error}")
-                    self.state = ExtensionManagerState.ERROR
-                    self.emit("installed-changed")
+                    await self._commit_catalog(cached)
+        except Exception:
+            logger.exception("Failed to load local extension data")
 
     async def _record_refresh_failure(self, error: Exception) -> None:
         logger.error("Failed to refresh v2 extension catalog: %s", error)
         async with self._lock:
             self.error_message = str(error)
-            if self.state != ExtensionManagerState.READY:
+            if self.state == ExtensionManagerState.LOADING:
+                # Without a usable index, local receipts still provide the
+                # removal hooks needed for offline uninstall.
+                try:
+                    self.installed = await self.repository.load_installed(self.catalog)
+                except Exception:
+                    logger.exception("Failed to load installed extensions")
+                self.state = ExtensionManagerState.ERROR
+                self.emit("installed-changed")
+            elif self.state != ExtensionManagerState.READY:
                 self.state = ExtensionManagerState.ERROR
 
+    async def _refresh_from_remote(self) -> bool:
+        try:
+            catalog = await self.repository.fetch_remote_index()
+            async with self._lock:
+                await self._commit_catalog(catalog)
+            return True
+        except Exception as exc:
+            await self._record_refresh_failure(exc)
+            return False
+
     async def refresh_catalog(self) -> bool:
-        async with self._fetch_lock:
-            try:
-                catalog = await self.repository.fetch_remote_index()
-                async with self._lock:
-                    await self._commit_catalog(catalog)
-                return True
-            except Exception as exc:
-                await self._record_refresh_failure(exc)
-                return False
+        # The header, retry buttons and startup all share one refresh. A lock
+        # alone would queue redundant downloads behind a slow first request.
+        if self.refreshing:
+            return False
+        self.refreshing = True
+        try:
+            async with self._fetch_lock:
+                if self.state == ExtensionManagerState.UNINITIALIZED:
+                    await self._load_snapshot()
+                success = await self._refresh_from_remote()
+        finally:
+            self.refreshing = False
+
+        # A successful check can leave the catalog unchanged. Keep feedback
+        # separate from data notifications so it never forces a list rebuild.
+        self.emit("refresh-finished", success)
+        return success
 
     # --- Query helpers ---
 

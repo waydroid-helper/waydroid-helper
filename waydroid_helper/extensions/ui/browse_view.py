@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from gettext import gettext as _
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, GLib, GObject, Gtk
 
 from waydroid_helper.extensions.manager import ExtensionManager
 from waydroid_helper.extensions.models import Category, Extension, ExtensionManagerState
@@ -99,6 +99,10 @@ class BrowseView(Gtk.Box):
         self._error_status.set_description(_("Could not fetch the extension catalog."))
         if self._on_retry is not None:
             retry_btn = Gtk.Button(label=_("Retry"))
+            manager.bind_property(
+                "refreshing", retry_btn, "sensitive",
+                GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN,
+            )
             retry_btn.add_css_class("suggested-action")
             retry_btn.add_css_class("pill")
             retry_btn.set_halign(Gtk.Align.CENTER)

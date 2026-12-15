@@ -50,7 +50,13 @@ class ExtensionsPage(Gtk.Box):
         self._outer_stack = Gtk.Stack()
         self._outer_stack.set_vexpand(True)
         self._outer_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.append(self._outer_stack)
+        self._overlay = Adw.ToastOverlay(child=self._outer_stack)
+        self.append(self._overlay)
+        self._pending_result: bool | None = None
+        self._toast: Adw.Toast | None = None
+        self.connect("map", self._show_refresh_result)
+        connect_weakly(self.extension_manager, "refresh-finished", self._on_refresh_finished)
+        connect_weakly(self.extension_manager, "notify::refreshing", self._on_refresh_started)
 
         # 1. Loading view.
         loading_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -204,6 +210,43 @@ class ExtensionsPage(Gtk.Box):
         Task.create_task(
             confirm_and_uninstall(self.get_root(), self.extension_manager, extension_id)
         )
+
+    def _on_refresh_started(self, manager: ExtensionManager, _pspec) -> None:
+        if manager.refreshing:
+            self._pending_result = None
+            if self._toast is not None:
+                self._toast.dismiss()
+                self._toast = None
+
+    def _on_refresh_finished(self, _manager: ExtensionManager, success: bool) -> None:
+        # Instance details preload this page while another tab is visible.
+        # Start the toast timeout only when the user can actually see it.
+        self._pending_result = success
+        if self.get_mapped():
+            self._show_refresh_result()
+
+    def _show_refresh_result(self, *_args) -> None:
+        success = self._pending_result
+        if success is None:
+            return
+        self._pending_result = None
+        if success:
+            title = _("Extension list is up to date")
+        elif self.extension_manager.state == ExtensionManagerState.READY:
+            title = _("Update failed. Showing the saved list.")
+        else:
+            title = _("Could not update the extension list")
+
+        toast = Adw.Toast.new(title)
+        toast.set_timeout(3 if success else 7)
+        if not success:
+            toast.set_button_label(_("Retry"))
+            connect_weakly(toast, "button-clicked", self._retry_refresh)
+        self._toast = toast
+        self._overlay.add_toast(toast)
+
+    def _retry_refresh(self, _toast: Adw.Toast) -> None:
+        Task.create_task(self.refresh())
 
     async def refresh(self) -> None:
         await self.extension_manager.refresh_catalog()
