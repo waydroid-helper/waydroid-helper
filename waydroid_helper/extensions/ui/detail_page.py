@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from gettext import gettext as _
 
-from gi.repository import Adw, GLib, GObject, Gtk
+from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from waydroid_helper.compat_widget import (
     ADW_VERSION,
@@ -29,6 +29,7 @@ from waydroid_helper.extensions.ui.confirmation import (
     confirm_operation,
     show_error,
 )
+from waydroid_helper.extensions.ui.settings_dialog import settings_button
 from waydroid_helper.extensions.ui.styles import badge_strip, create_badge, create_banner, wrapped_label
 from waydroid_helper.util import Task, connect_weakly, logger
 from waydroid_helper.util.weak_ref import WeakCallback
@@ -176,7 +177,12 @@ class ExtensionDetailPage(NavigationPage):
             rel = ext.get_release(self._selected_release_id)
             if rel is not None:
                 return rel
-        return self._manager.recommend_release(ext, self._selected_variant_id)
+        recommended = self._manager.recommend_release(ext, self._selected_variant_id)
+        if recommended:
+            return recommended
+        # Keep blocked releases inspectable even when none can be recommended.
+        releases = ext.releases_for_variant(self._selected_variant_id)
+        return releases[0] if releases else None
 
     def _init_default_selection(self) -> None:
         ext = self._extension()
@@ -242,7 +248,8 @@ class ExtensionDetailPage(NavigationPage):
         self._selected_variant_id = release.variant
         self._selected_release_id = release_id
         self._rebuild_all_sections()
-        Task.create_task(self._confirm_and_install(release_id))
+        if not self._manager.check_compatibility(release).helper_error:
+            Task.create_task(self._confirm_and_install(release_id))
 
     def _restore_active_operation_state(self) -> None:
         logs = self._manager.get_operation_logs(self._extension_id)
@@ -382,13 +389,21 @@ class ExtensionDetailPage(NavigationPage):
         if tags:
             card.append(badge_strip(tags))
         if inst:
-            line = Gtk.Box(spacing=6)
+            card.add_css_class("has-installed-row")
+            card.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL, margin_top=6))
+            # Keep the same vertical rhythm when there is no settings button.
+            line = Gtk.Box(spacing=10, height_request=34)
             line.append(create_badge(_("Installed"), "ext-pill-installed"))
             version = inst.version
             variant = ext.get_variant(inst.variant) if inst.variant else None
             if variant:
                 version = f"{version} · {variant.name}"
-            line.append(wrapped_label(version))
+            line.append(Gtk.Label(
+                label=version, xalign=0, hexpand=True, valign=Gtk.Align.CENTER,
+                ellipsize=Pango.EllipsizeMode.MIDDLE, tooltip_text=version,
+            ))
+            if inst.settings:
+                line.append(settings_button(self._manager, inst))
             card.append(line)
 
     def _refresh_catalog(self, button: Gtk.Button) -> None:
@@ -457,10 +472,14 @@ class ExtensionDetailPage(NavigationPage):
         if selected_rel is not None:
             compat = self._manager.check_compatibility(selected_rel)
             if not compat.is_compatible:
+                title = (
+                    _("Incompatible Helper version")
+                    if compat.helper_error else _("Compatibility Warning ({0})").format(selected_rel.version)
+                )
                 self._banners_box.append(
                     create_banner(
                         icon_name="dialog-warning-symbolic",
-                        title=_("Compatibility Warning ({0})").format(selected_rel.version),
+                        title=title,
                         body="\n".join(compat.messages),
                         tone_class="ext-banner-warning",
                     )
@@ -488,10 +507,10 @@ class ExtensionDetailPage(NavigationPage):
             marks = []
             if inst and inst.variant == variant.id:
                 marks.append(_("Installed"))
-            if variant.recommended:
-                marks.append(_("Recommended"))
             if not self._manager.has_compatible_release(ext, variant.id):
                 marks.append(_("Incompatible"))
+            elif variant.recommended:
+                marks.append(_("Recommended"))
             labels.append(f"{variant.name} ({', '.join(marks)})" if marks else variant.name)
             if variant.id == self._selected_variant_id:
                 idx = i
@@ -564,7 +583,12 @@ class ExtensionDetailPage(NavigationPage):
                 badges.append((_("Latest"), "ext-pill-update"))
             if is_installed:
                 badges.append((_("Installed"), "ext-pill-installed"))
-            compatible = self._manager.check_compatibility(rel).is_compatible
+            compat = self._manager.check_compatibility(rel)
+            compatible = compat.is_compatible
+            if compat.helper_error and rel != selected:
+                warning = wrapped_label(compat.helper_error)
+                warning.add_css_class("warning")
+                info.append(warning)
             if not compatible:
                 badges.append((_("Incompatible"), "ext-pill-warning"))
             if badges:
@@ -581,7 +605,7 @@ class ExtensionDetailPage(NavigationPage):
             if i == 0 and compatible and not is_installed:
                 button.add_css_class("suggested-action")
             connect_weakly(button, "clicked", self._on_install_clicked, rel.id)
-            button.set_sensitive(not busy)
+            button.set_sensitive(not busy and not compat.helper_error)
             button.set_valign(Gtk.Align.CENTER)
             content.append(button)
             if is_installed:

@@ -23,6 +23,8 @@ class ExtensionRow(Adw.ActionRow):
         category: Category | None = None,
         installed: InstalledPackage | None = None,
         update_release: Release | None = None,
+        helper_error: str = "",
+        settings: Gtk.Button | None = None,
         has_conflict: bool = False,
         is_compatible: bool = True,
         show_category: bool = False,
@@ -64,6 +66,9 @@ class ExtensionRow(Adw.ActionRow):
                 parts.append(category.name)
             if extension.summary:
                 parts.append(extension.summary)
+        if helper_error:
+            parts.append(helper_error)
+            self.set_subtitle_lines(0)
         self.set_subtitle(GLib.markup_escape_text(" · ".join(parts)))
 
         if badges:
@@ -74,6 +79,8 @@ class ExtensionRow(Adw.ActionRow):
             update = Gtk.Button(label=_("Update"), valign=Gtk.Align.CENTER)
             update.connect("clicked", lambda _button: on_update())
             self.add_suffix(update)
+        if settings:
+            self.add_suffix(settings)
         if on_uninstall:
             actions = Gio.SimpleActionGroup()
             uninstall = Gio.SimpleAction.new("uninstall", None)

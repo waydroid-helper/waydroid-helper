@@ -2,10 +2,15 @@
 
 import asyncio
 import configparser
+import json
 import os
 import shlex
 import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from .mount import call_mount_service
 from .version import app_version, version_meets
@@ -43,6 +48,19 @@ def app_cache_dir() -> Path:
     from gi.repository import GLib
 
     return Path(os.getenv("XDG_CACHE_HOME") or GLib.get_user_cache_dir()) / project_name()
+
+
+@contextmanager
+def privileged_transaction(
+    steps: list[dict[str, Any]], checkpoints: dict[int, str] | None = None, *, cache_dir: Path | None = None,
+) -> Iterator[list[str]]:
+    """Keep the transaction plan available until the host worker exits."""
+    directory = cache_dir or app_cache_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=directory) as plan:
+        json.dump({"steps": steps, "checkpoints": checkpoints or {}}, plan)
+        plan.flush()
+        yield privileged_command("run_tx", plan.name)
 
 
 def _probe_mount_service(required_version: str) -> bool:

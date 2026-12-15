@@ -40,6 +40,7 @@ waydroid_helper/extensions/__init__.py
 waydroid_helper/extensions/models.py
 waydroid_helper/extensions/repository.py
 waydroid_helper/extensions/resolver.py
+waydroid_helper/extensions/settings.py
 waydroid_helper/extensions/downloader.py
 waydroid_helper/extensions/hooks.py
 waydroid_helper/extensions/manager.py
@@ -50,6 +51,7 @@ waydroid_helper/extensions/ui/extension_row.py
 waydroid_helper/extensions/ui/installed_view.py
 waydroid_helper/extensions/ui/browse_view.py
 waydroid_helper/extensions/ui/confirmation.py
+waydroid_helper/extensions/ui/settings_dialog.py
 waydroid_helper/extensions/ui/detail_page.py
 waydroid_helper/extensions/ui/extensions_page.py
 waydroid_helper/compat_widget/file_dialog.py

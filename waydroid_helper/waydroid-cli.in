@@ -258,8 +258,8 @@ def syscall_names(names):
 
 
 @contextmanager
-def seccomp_transaction_lock():
-    # Serialize profile edits with LXC config regeneration and rollback.
+def waydroid_transaction_lock():
+    # Serialize profile and property edits with LXC regeneration and rollback.
     var.mkdir(parents=True, exist_ok=True)
     directory = os.open(var, os.O_DIRECTORY | os.O_RDONLY)
     try:
@@ -400,14 +400,27 @@ def apply_step(step, journal=None):
         run("cp", "-rT", "--remove-destination", "--", src, dest)
     elif op == "set_props":
         cfg = var / "waydroid.cfg"
-        save(var, [cfg])
         parser = configparser.ConfigParser()
-        parser.optionxform = str
         if cfg.exists():
             with cfg.open(encoding="utf-8") as fh:
                 parser.read_file(fh)
         if not parser.has_section("properties"):
             parser.add_section("properties")
+        changes = step.get("set", {})
+        if "expected" in step:
+            expected = step["expected"]
+            if (not cfg.is_file() or not isinstance(changes, dict) or not changes
+                    or not isinstance(expected, dict) or expected.keys() != changes.keys()):
+                raise ValueError("Invalid property update")
+            for key, value in changes.items():
+                if (not re.fullmatch(r"[A-Za-z0-9_.-]+", key) or not isinstance(value, str)
+                        or not value.isprintable() or value.strip() != value or "%" in value):
+                    raise ValueError("Invalid property")
+                if parser.get("properties", key, raw=True, fallback=None) != expected[key]:
+                    raise RuntimeError(f"Property {key} changed. Reopen settings and try again.")
+        save(var, [cfg])
+        if step.get("config") and not parser.has_section("waydroid"):
+            parser.add_section("waydroid")
         for key, value in step.get("config", {}).items():
             if value:
                 parser["waydroid"][key] = value
@@ -416,7 +429,10 @@ def apply_step(step, journal=None):
         props = parser["properties"]
         for key in step.get("remove", []):
             props.pop(key, None)
-        for key, value in step.get("set", {}).items():
+        preserve = step.get("preserve", {})
+        for key, value in changes.items():
+            if key in preserve and parser.get("properties", key, raw=True, fallback=None) in preserve[key]:
+                continue
             if value is None or value == "":
                 props.pop(key, None)
             else:
@@ -475,7 +491,8 @@ def transaction(plan_file):
     actions = {step["action"] for step in steps}
     if actions - allowed:
         raise ValueError("Unsupported transaction action")
-    with seccomp_transaction_lock() if actions & {"upgrade_offline", "update_seccomp"} else nullcontext():
+    needs_lock = actions & {"upgrade_offline", "update_seccomp", "set_props"}
+    with waydroid_transaction_lock() if needs_lock else nullcontext():
         run_transaction_steps(steps, checkpoints, "upgrade_offline" in actions)
 
 
@@ -522,7 +539,7 @@ try:
     if action == "run_tx":
         transaction(args[0])
     elif action == "upgrade":
-        with seccomp_transaction_lock():
+        with waydroid_transaction_lock():
             run("waydroid", "upgrade", *args)
     elif action == "rm_overlay_manifest":
         apply_step({"action": action, "files": Path(args[0]).read_text().splitlines()})
@@ -534,7 +551,7 @@ try:
         apply_step({"action": action, "paths": args})
     elif action in ("cp_to_data", "copy_to_var"):
         apply_step({"action": action, "src": args[0], "dest": args[1]})
-except (OSError, ValueError, RuntimeError, tarfile.TarError, subprocess.CalledProcessError, IndexError, KeyError) as exc:
+except (OSError, ValueError, RuntimeError, configparser.Error, tarfile.TarError, subprocess.CalledProcessError, IndexError, KeyError) as exc:
     sys.exit(f"Error: {exc}")
 PYTHON
 }

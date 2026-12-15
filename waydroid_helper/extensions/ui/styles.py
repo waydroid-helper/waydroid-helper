@@ -73,6 +73,10 @@ EXTENSIONS_CSS = """
     padding: 16px;
 }
 
+.ext-hero-card.has-installed-row {
+    padding-bottom: 6px;
+}
+
 button.link.ext-hero-link {
     padding: 0;
     min-height: 0;

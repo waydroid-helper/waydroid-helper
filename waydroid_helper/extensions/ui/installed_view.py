@@ -10,6 +10,7 @@ from gi.repository import Adw, Gtk
 from waydroid_helper.extensions.manager import ExtensionManager
 from waydroid_helper.extensions.models import InstalledPackage, Release
 from waydroid_helper.extensions.ui.extension_row import ExtensionRow
+from waydroid_helper.extensions.ui.settings_dialog import settings_button
 
 
 class InstalledView(Gtk.Box):
@@ -79,7 +80,7 @@ class InstalledView(Gtk.Box):
         prefs_page = Adw.PreferencesPage()
         prefs_page.set_vexpand(True)
 
-        updates = {ext.id: rel for ext, _pkg, rel in self._manager.list_updatable()}
+        updates = {ext.id: rel for ext, _pkg, rel in self._manager.list_updatable(include_blocked=True)}
         group = Adw.PreferencesGroup()
 
         def sort_key(pkg: InstalledPackage) -> tuple[bool, str]:
@@ -90,6 +91,7 @@ class InstalledView(Gtk.Box):
         for pkg in sorted(installed_items, key=sort_key):
             ext = self._manager.get_extension(pkg.extension_id)
             update_rel = updates.get(pkg.extension_id)
+            update_error = self._manager.check_compatibility(update_rel).helper_error if update_rel else ""
             installed_rel = ext.get_release(pkg.release_id) if ext else None
             is_compat = installed_rel is None or self._manager.check_compatibility(installed_rel).is_compatible
 
@@ -98,13 +100,15 @@ class InstalledView(Gtk.Box):
                 extension=ext,
                 installed=pkg,
                 update_release=update_rel,
+                helper_error=update_error,
+                settings=settings_button(self._manager, pkg) if pkg.settings else None,
                 is_compatible=is_compat,
                 has_conflict=bool(ext and self._manager.detect_conflicts(ext)),
                 mode="installed",
                 on_activate=(lambda eid=ext_id: self._on_open_detail(eid)) if ext else None,
                 on_update=(
                     (lambda eid=ext_id, rel=update_rel: self._on_quick_update(eid, rel))
-                    if update_rel is not None
+                    if update_rel is not None and not update_error
                     else None
                 ),
                 on_uninstall=lambda eid=ext_id: self._on_quick_uninstall(eid),

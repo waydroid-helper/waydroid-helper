@@ -169,11 +169,18 @@ class BrowseView(Gtk.Box):
         show_category: bool,
     ) -> ExtensionRow:
         eid = ext.id
+        error = ""
+        if ext.releases and not self._manager.recommend_release(ext):
+            variant = self._manager.recommend_variant(ext)
+            releases = ext.releases_for_variant(variant.id if variant else None)
+            if releases:
+                error = self._manager.check_compatibility(releases[0]).helper_error
         return ExtensionRow(
             extension=ext,
             category=cat,
             show_category=show_category,
             mode="browse",
+            helper_error=error,
             on_activate=lambda target=eid: self._on_open_detail(target),
         )
 
