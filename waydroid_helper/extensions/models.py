@@ -8,6 +8,8 @@ from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
 from typing import Any
 
+from waydroid_helper.extensions.settings import EnumSetting, minimum_version, parse_settings
+
 
 class ExtensionManagerState(IntEnum):
     UNINITIALIZED = 0
@@ -187,6 +189,8 @@ class Release:
     sources: dict[str, list[SourceSpec]] = field(default_factory=dict)
     hooks: HooksSpec = field(default_factory=HooksSpec)
     release_notes: str = ""
+    min_helper: str = ""
+    settings: tuple[EnumSetting, ...] = ()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Release:
@@ -194,6 +198,8 @@ class Release:
         for arch_key, items in (data.get("sources") or {}).items():
             sources_map[str(arch_key)] = [SourceSpec.from_dict(item) for item in items]
 
+        minimum = minimum_version(data)
+        hooks = HooksSpec.from_dict(data.get("hooks"))
         return cls(
             id=str(data["id"]),
             package_name=str(data.get("package_name") or data["id"]),
@@ -206,7 +212,9 @@ class Release:
             created_at=int(data.get("created_at") or 0),
             files=tuple(str(f) for f in (data.get("files") or [])),
             sources=sources_map,
-            hooks=HooksSpec.from_dict(data.get("hooks")),
+            hooks=hooks,
+            min_helper=minimum,
+            settings=parse_settings(data, minimum, hooks.props),
             release_notes=str(data.get("release_notes") or ""),
         )
 
@@ -361,7 +369,10 @@ class Catalog:
             updated_releases: list[Release] = []
             for rel in ext.releases:
                 if rel.id == release_id and rel.hooks != hooks:
-                    updated_releases.append(replace(rel, hooks=hooks))
+                    settings = rel.settings
+                    if any(hooks.props.get(item.property) not in item.choices for item in settings):
+                        settings = ()
+                    updated_releases.append(replace(rel, hooks=hooks, settings=settings))
                     ext_changed = True
                 else:
                     updated_releases.append(rel)
@@ -395,6 +406,8 @@ class InstalledPackage:
     installed_at: int = field(default_factory=lambda: int(time.time()))
     legacy_dir_name: str | None = None
     gpu_driver: str = ""
+    min_helper: str = ""
+    settings: tuple[EnumSetting, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -412,10 +425,14 @@ class InstalledPackage:
             "installed_at": self.installed_at,
             "legacy_dir_name": self.legacy_dir_name,
             "gpu_driver": self.gpu_driver,
+            **({"min_helper": self.min_helper} if self.min_helper else {}),
+            **({"settings": [item.to_dict() for item in self.settings]} if self.settings else {}),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> InstalledPackage:
+        minimum = minimum_version(data)
+        hooks = HooksSpec.from_dict(data.get("hooks"))
         return cls(
             extension_id=str(data["extension_id"]),
             release_id=str(data["release_id"]),
@@ -426,7 +443,9 @@ class InstalledPackage:
             props=[str(p) for p in (data.get("props") or [])],
             provides=[str(p) for p in (data.get("provides") or [])],
             conflicts=[str(c) for c in (data.get("conflicts") or [])],
-            hooks=HooksSpec.from_dict(data.get("hooks")),
+            hooks=hooks,
+            min_helper=minimum,
+            settings=parse_settings(data, minimum, hooks.props),
             installed_at=int(data.get("installed_at") or 0),
             gpu_driver=str(data.get("gpu_driver") or ""),
             legacy_dir_name=str(data["legacy_dir_name"]) if data.get("legacy_dir_name") else None,
@@ -497,10 +516,11 @@ class CompatibilityReport:
     supported_android_versions: tuple[str, ...] = ()
     current_android_version: str = ""
     messages: tuple[str, ...] = ()
+    helper_error: str = ""
 
     @property
     def is_compatible(self) -> bool:
-        return self.arch_compatible and self.android_compatible
+        return self.arch_compatible and self.android_compatible and not self.helper_error
 
 
 @dataclass(frozen=True)

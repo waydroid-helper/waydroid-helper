@@ -2938,3 +2938,62 @@ msgid ""
 "Wayland. Mappings and shortcuts still take priority. Input recording "
 "temporarily uses scrcpy."
 msgstr "通过 Wayland 将未映射的按键、鼠标点击和滚轮事件直接传给 Waydroid。按键映射和快捷键优先。录制输入时暂时使用 scrcpy。"
+
+#: waydroid_helper/extensions/settings.py
+msgid "This release declares an invalid minimum Helper version."
+msgstr "此发布版声明的最低 Helper 版本无效。"
+
+#: waydroid_helper/extensions/settings.py
+#, python-brace-format
+msgid "Requires Waydroid Helper {0} or later. The current version is unknown."
+msgstr "需要 Waydroid Helper {0} 或更高版本。无法确定当前版本。"
+
+#: waydroid_helper/extensions/settings.py
+#, python-brace-format
+msgid "Requires Waydroid Helper {0} or later. You have {1}. Update Helper to continue."
+msgstr "需要 Waydroid Helper {0} 或更高版本。当前版本为 {1}，请先更新 Helper。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "The installed extension changed. Reopen its settings."
+msgstr "已安装的扩展发生了变化，请重新打开扩展设置。"
+
+#: waydroid_helper/extensions/manager.py
+msgid "Invalid extension setting."
+msgstr "扩展设置无效。"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Could not open extension settings"
+msgstr "无法打开扩展设置"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Extension Settings"
+msgstr "扩展设置"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Not set"
+msgstr "未指定"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+#, python-brace-format
+msgid "Custom ({0})"
+msgstr "自定义（{0}）"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Restore Defaults"
+msgstr "恢复默认设置"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Could not save extension settings"
+msgstr "无法保存扩展设置"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Restart Waydroid?"
+msgstr "要重启 Waydroid 吗？"
+
+#: waydroid_helper/extensions/ui/settings_dialog.py
+msgid "Save and Restart"
+msgstr "保存并重启"
+
+#: waydroid_helper/extensions/ui/detail_page.py
+msgid "Incompatible Helper version"
+msgstr "Helper 版本不兼容"

@@ -6,14 +6,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-import os
 from typing import Any
 
 from gi.repository import GLib, GObject
 
 from waydroid_helper.util import Task, logger
-
-CONFIG_PATH = os.environ.get("WAYDROID_CONFIG", "/var/lib/waydroid/waydroid.cfg")
 
 # Import new architecture components
 from waydroid_helper.model_controller import ModelController
@@ -98,12 +95,10 @@ class PrivilegedPropsCompat(_PropertyAdapter):
         """Reset properties (compatibility method)"""
         await self._controller.reset_privileged_properties()
 
-    async def save(self):
-        """Save properties (compatibility method)"""
-        success = await self._controller.save_all_privileged_properties()
-        if success:
-            return await self._controller.upgrade(offline=True)
-        return False
+    async def save(
+        self, properties: dict[str, str] | None = None, *, expected: dict[str, str | None] | None = None,
+    ) -> bool:
+        return await self._controller.save_privileged_properties(properties, expected=expected)
 
     async def restore(self):
         """Restore properties (compatibility method)"""
@@ -236,9 +231,14 @@ class WaydroidCompat(GObject.Object):
         """Refresh a persist property from Waydroid"""
         return await self._controller.refresh_persist_property(name)
 
-    async def save_privileged_props(self):
-        """Save privileged properties"""
-        return await self.privileged_props.save()
+    def get_privileged_props(self, keys: list[str]) -> dict[str, str | None]:
+        return self._controller.get_privileged_properties(keys)
+
+    async def save_privileged_props(
+        self, properties: dict[str, str] | None = None, *, expected: dict[str, str | None] | None = None,
+    ) -> bool:
+        """Apply named [properties] or the current Privileged Options draft."""
+        return await self.privileged_props.save(properties, expected=expected)
 
     async def restore_privileged_props(self):
         """Restore privileged properties"""
@@ -263,14 +263,6 @@ class WaydroidCompat(GObject.Object):
     async def restore_waydroid_props(self):
         """Restore waydroid config properties"""
         return await self._controller.restore_waydroid_properties()
-
-    async def set_extension_props(self, pairs: dict[str, Any]):
-        """Set extension properties"""
-        return await self._controller.set_extension_properties(pairs)
-
-    async def remove_extension_props(self, keys: list[str]):
-        """Remove extension properties"""
-        return await self._controller.remove_extension_properties(keys)
 
     def get_android_version(self):
         """Get Android version"""

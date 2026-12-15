@@ -196,11 +196,20 @@ def build_install_execution_plan(
     # Avoid removing keys that the newly installed release is immediately setting.
     effective_remove = sorted(props_to_remove - set(props_to_set.keys()))
     if effective_remove or props_to_set:
+        # Check the persisted value under the worker's lock, just before writing defaults.
+        preserve = {}
+        if existing_installed and existing_installed.variant == target_release.variant:
+            previous = {(item.id, item.property): item for item in existing_installed.settings}
+            for item in target_release.settings:
+                old = previous.get((item.id, item.property))
+                if old and item.property in existing_installed.props:
+                    preserve[item.property] = [v for v in item.choices if v in old.choices]
         plan.host_steps.append(
             {
                 "action": "set_props",
                 "set": props_to_set,
                 "remove": effective_remove,
+                **({"preserve": preserve} if preserve else {}),
             }
         )
         plan.host_steps.append({"action": "upgrade_offline"})

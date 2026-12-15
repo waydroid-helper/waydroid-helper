@@ -239,6 +239,7 @@ module_files = {
         'repository.py',
         'resolver.py',
         'runner.py',
+        'settings.py',
         'systemd_user.py',
     ],
     'extensions/ui': [
@@ -249,6 +250,7 @@ module_files = {
         'extension_row.py',
         'extensions_page.py',
         'installed_view.py',
+        'settings_dialog.py',
         'styles.py',
     ],
     'tools': [

@@ -48,12 +48,13 @@ from waydroid_helper.extensions.resolver import (
     recommend_variant,
 )
 from waydroid_helper.extensions.runner import CommandRunner, default_command_runner
+from waydroid_helper.extensions.settings import helper_requirement
 from waydroid_helper.extensions.systemd_user import SystemdUserTransaction
 from waydroid_helper.models import SessionState as WaydroidState
 from waydroid_helper.util.arch import host as detect_host_arch
 from waydroid_helper.util.host import (
     app_cache_dir, check_host_components, cli_path, host_command,
-    privileged_command, waydroid_data_dir,
+    privileged_transaction, waydroid_data_dir,
 )
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.numeric import clamp
@@ -313,13 +314,17 @@ class ExtensionManager(GObject.Object):
             return None
         return find_available_update(ext, inst, self.arch, self.current_android_version)
 
-    def list_updatable(self) -> list[tuple[Extension, InstalledPackage, Release]]:
+    def list_updatable(
+        self, *, include_blocked: bool = False,
+    ) -> list[tuple[Extension, InstalledPackage, Release]]:
         updates: list[tuple[Extension, InstalledPackage, Release]] = []
         for ext_id, inst in self.installed.items():
             ext = self.catalog.get_extension(ext_id)
             if ext is None:
                 continue
-            newer = find_available_update(ext, inst, self.arch, self.current_android_version)
+            newer = find_available_update(
+                ext, inst, self.arch, self.current_android_version, include_blocked=include_blocked,
+            )
             if newer is not None:
                 updates.append((ext, inst, newer))
         return updates
@@ -358,6 +363,10 @@ class ExtensionManager(GObject.Object):
                     await self._commit_catalog(catalog)
                 raise
 
+            if error := helper_requirement(rel.min_helper):
+                async with self._lock:
+                    await self._commit_catalog(catalog)
+                raise RuntimeError(error)
             hooks = await self.repository.fetch_release_hooks(rel)
             fresh_catalog = catalog.with_release_hooks(extension_id, release_id, hooks)
 
@@ -620,24 +629,62 @@ class ExtensionManager(GObject.Object):
                 )
             return None
 
-        tx_dir = self.cache_dir / "extensions_v2" / "tx"
-        tx_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=tx_dir) as plan:
-            json.dump({"steps": steps, "checkpoints": checkpoints}, plan)
-            plan.flush()
-            try:
-                rc = await self._run_command(privileged_command("run_tx", plan.name), None, on_line)
-                if phase_error:
-                    raise phase_error
-                if rc == 126 and not current_phase and not last_error:
-                    raise RuntimeError(_("Administrator authorization was cancelled."))
-                if rc != 0 or not completed:
-                    raise RuntimeError(last_error or _("Privileged transaction failed with exit code {0}").format(rc))
-            except BaseException:
-                if current_phase:
-                    await systemd.restore()
-                    await self._set_session(was_running)
-                raise
+        try:
+            tx_dir = self.cache_dir / "extensions_v2" / "tx"
+            with privileged_transaction(steps, checkpoints, cache_dir=tx_dir) as command:
+                rc = await self._run_command(command, None, on_line)
+            if phase_error:
+                raise phase_error
+            if rc == 126 and not current_phase and not last_error:
+                raise RuntimeError(_("Administrator authorization was cancelled."))
+            if rc != 0 or not completed:
+                raise RuntimeError(last_error or _("Privileged transaction failed with exit code {0}").format(rc))
+        except BaseException:
+            if current_phase:
+                await systemd.restore()
+                await self._set_session(was_running)
+            raise
+
+    def read_settings(self, installed: InstalledPackage) -> dict[str, str | None]:
+        if self.waydroid is None:
+            raise RuntimeError(_("Waydroid is not initialized"))
+        props = self.waydroid.get_privileged_props([item.property for item in installed.settings])
+        return {item.id: props[item.property] for item in installed.settings}
+
+    async def save_settings(
+        self, installed: InstalledPackage, original: dict[str, str | None], changes: dict[str, str],
+        *, confirm_restart: Callable[[], Awaitable[bool]],
+    ) -> bool:
+        """Apply the selected properties only after the user accepts any interruption."""
+        if not changes:
+            return False
+        async with self._lock:
+            extension_id = installed.extension_id
+            if error := helper_requirement(installed.min_helper):
+                raise RuntimeError(error)
+            settings = {item.id: item for item in installed.settings}
+            values, expected = {}, {}
+            for name, value in changes.items():
+                item = settings.get(name)
+                if (
+                    item is None or item.property not in installed.props
+                    or name not in original or value not in item.choices
+                ):
+                    raise ValueError(_("Invalid extension setting."))
+                values[item.property] = value
+                expected[item.property] = original[name]
+
+            if self.waydroid is None or self.waydroid.state == WaydroidState.UNINITIALIZED:
+                raise RuntimeError(_("Waydroid is not initialized"))
+            await check_host_components()
+            if self.waydroid.state != WaydroidState.STOPPED and not await confirm_restart():
+                return False
+            records = await asyncio.to_thread(self.repository.load_local_records)
+            if self.installed.get(extension_id) != installed or records.get(extension_id) != installed:
+                raise RuntimeError(_("The installed extension changed. Reopen its settings."))
+            if not await self.waydroid.save_privileged_props(values, expected=expected):
+                raise RuntimeError(_("Could not save extension settings"))
+            return True
 
     # --- Public transactional operations ---
 
@@ -655,6 +702,8 @@ class ExtensionManager(GObject.Object):
 
         async with self._lock:
             plan = self.plan_install(extension_id, release_id)
+            if plan.compatibility and plan.compatibility.helper_error:
+                raise RuntimeError(plan.compatibility.helper_error)
             if plan != confirmed_plan:
                 raise RuntimeError(_("The installation plan changed. Select the release again."))
             assert plan.target_release is not None
@@ -773,6 +822,8 @@ class ExtensionManager(GObject.Object):
                     provides=list(plan.extension.provides),
                     conflicts=list(plan.extension.conflicts),
                     hooks=release.hooks,
+                    min_helper=release.min_helper,
+                    settings=release.settings,
                     installed_at=int(time.time()),
                     legacy_dir_name=legacy_dir_name,
                 )

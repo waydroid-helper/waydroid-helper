@@ -13,12 +13,13 @@ import configparser
 import os
 import re
 from dataclasses import dataclass
+from gettext import gettext as _
 
 from gi.repository.GObject import ParamSpec
 
 from waydroid_helper.util.android_image import get_image_android_version, get_image_vendor_build
 from waydroid_helper.util.host import (
-    app_cache_dir, cli_path, host_app_file, host_command, privileged_command,
+    cli_path, host_app_file, host_command, privileged_command, privileged_transaction,
 )
 from waydroid_helper.util import SubprocessError, SubprocessJob, SubprocessManager, logger
 from waydroid_helper.models import SessionState
@@ -300,22 +301,22 @@ class ConfigManager:
             logger.warning("Could not locate host-provided Waydroid images: %s", error)
         return "/var/lib/waydroid/images"
     
-    def load_config(self, config_path: str = "/var/lib/waydroid/waydroid.cfg") -> bool:
+    @staticmethod
+    def _read_config(config_path: str | None = None) -> configparser.ConfigParser:
+        config = configparser.ConfigParser()
+        with open(config_path or "/var/lib/waydroid/waydroid.cfg", encoding="utf-8") as stream:
+            config.read_file(stream)
+        return config
+
+    def read_privileged_properties(self, keys: list[str]) -> dict[str, str | None]:
+        """Read current values for a checked edit, independent of the cached snapshot."""
+        config = self._read_config()
+        return {key: config.get("properties", key, raw=True, fallback=None) for key in keys}
+
+    def load_config(self, config_path: str | None = None) -> bool:
         """Load Waydroid configuration file with improved error handling"""
         try:
-            # Check if config file exists
-            if not os.path.exists(config_path):
-                logger.warning(f"Config file does not exist: {config_path}")
-                # Try to create a minimal config
-                return self._create_minimal_config()
-
-            # Check if config file is readable
-            if not os.access(config_path, os.R_OK):
-                logger.error(f"Config file is not readable: {config_path}")
-                return False
-
-            self._config_cache = configparser.ConfigParser()
-            self._config_cache.read(config_path)
+            self._config_cache = self._read_config(config_path)
 
             # Verify config has required sections
             if not self._config_cache.has_section("properties"):
@@ -327,6 +328,9 @@ class ConfigManager:
                 self._config_cache.add_section("waydroid")
 
             return True
+        except PermissionError as e:
+            logger.error(f"Config file is not readable: {e}")
+            return False
         except Exception as e:
             logger.error(f"Failed to load config: {e}")
             # Try to create a minimal config as fallback
@@ -392,100 +396,32 @@ class ConfigManager:
 
         return property_values
 
-
-    def set_waydroid_property(self, property_nick: str, raw_value: str):
-        """Set a waydroid property in config (in memory only)"""
-        if not self._config_cache:
-            if not self.load_config():
-                return
-        
-        if raw_value == "":
-            # Remove empty properties
-            self._config_cache.remove_option("waydroid", property_nick)
-        else:
-            self._config_cache.set("waydroid", property_nick, raw_value)
-
-    def set_privileged_property(self, property_nick: str, raw_value: str):
-        """Set a privileged property in config (in memory only)"""
-        if not self._config_cache:
-            if not self.load_config():
-                return
-        
-        if raw_value == "":
-            # Remove empty properties
-            self._config_cache.remove_option("properties", property_nick)
-        else:
-            self._config_cache.set("properties", property_nick, raw_value)
-    
-    def set_multiple_privileged_properties(self, properties: dict[str, str]):
-        """Set multiple privileged properties in config (in memory only)"""
-        if not self._config_cache:
-            if not self.load_config():
-                logger.error("Failed to load config for setting privileged properties")
-                return
-
-        for property_nick, raw_value in properties.items():
-            if raw_value == "":
-                if self._config_cache.has_option("properties", property_nick):
-                    self._config_cache.remove_option("properties", property_nick)
-            else:
-                self._config_cache.set("properties", property_nick, raw_value)
-
-    def set_multiple_waydroid_properties(self, properties: dict[str, str]):
-        """Set multiple waydroid config properties in [waydroid] section (in memory only)"""
-        if not self._config_cache:
-            if not self.load_config():
-                logger.error("Failed to load config for setting waydroid properties")
-                return
-
-        # Ensure [waydroid] section exists
-        if not self._config_cache.has_section("waydroid"):
-            self._config_cache.add_section("waydroid")
-
-        for property_nick, raw_value in properties.items():
-            if raw_value == "":
-                if self._config_cache.has_option("waydroid", property_nick):
-                    self._config_cache.remove_option("waydroid", property_nick)
-            else:
-                self._config_cache.set("waydroid", property_nick, raw_value)
-
-    # def reset_waydroid_properties(self, param_specs: list[ParamSpec]):
-    #     """Reset waydroid properties to defaults"""
-    #     if not self._config_cache:
-    #         if not self.load_config():
-    #             logger.error("Failed to load config for resetting waydroid properties")
-    #             return
-
-    #     # Ensure [waydroid] section exists
-    #     if not self._config_cache.has_section("waydroid"):
-    #         self._config_cache.add_section("waydroid")
-
-    #     for p in param_specs:
-    #         self._config_cache.set("waydroid", p.get_nick(), p.get_default_value())
-
-    async def save_config(self) -> bool:
-        """Save config to file using privileged access"""
-        if not self._config_cache:
-            logger.error("No config loaded to save")
-            return False
-        
+    async def save_config(
+        self, *, properties: dict[str, str] | None = None, config: dict[str, str] | None = None,
+        expected: dict[str, str | None] | None = None,
+    ) -> None:
+        """Merge named keys into the latest cfg, applying [properties] via Waydroid."""
+        if not properties and not config:
+            return
+        step = {"action": "set_props", "set": properties or {}, "config": config or {}}
+        if expected is not None:
+            if not properties or properties.keys() != expected.keys():
+                raise ValueError("Expected values must cover exactly the changed properties")
+            step["expected"] = expected
+        steps = [step]
+        if properties:
+            # Keep the write and rebuild under one authorization, lock and rollback journal.
+            steps.append({"action": "upgrade_offline"})
         try:
-            # Save to cache directory first
-            cache_dir = app_cache_dir()
-            cache_config_path = os.path.join(cache_dir, "waydroid.cfg")
-            
-            os.makedirs(cache_dir, exist_ok=True)
-            with open(cache_config_path, "w") as f:
-                self._config_cache.write(f)
-            
-            # Copy to system location with pkexec
-            cmd = privileged_command("copy_to_var", cache_config_path, "waydroid.cfg")
-            await self._subprocess.submit(cmd, flag=True, shell=False).get()
-            return True
-        except SubprocessError as e:
-            logger.error(f"Failed to save config: {e}")
-            return False
-    
+            with privileged_transaction(steps) as command:
+                await self._subprocess.submit(command, flag=True, shell=False).get()
+        except SubprocessError as exc:
+            if exc.returncode == 126:
+                raise RuntimeError(_("Administrator authorization was cancelled.")) from exc
+            message = exc.stderr.strip().removeprefix("Error: ")
+            raise RuntimeError(message or str(exc)) from exc
+        self.load_config()
+
     def _image_path(self, image: str) -> str:
         if not self._config_cache and not self.load_config():
             return ""
@@ -499,13 +435,3 @@ class ConfigManager:
 
     async def get_vendor_build(self) -> str:
         return await get_image_vendor_build(self._image_path("vendor.img"), self._subprocess)
-
-    # def reset_privileged_properties(self):
-    #     """Reset all privileged properties to defaults (in memory only)"""
-    #     if not self._config_cache:
-    #         if not self.load_config():
-    #             return
-        
-    #     # 清空 [properties] 下面的所有内容, 但保留 section
-    #     for option in self._config_cache.options("properties"):
-    #         self._config_cache.remove_option("properties", option)

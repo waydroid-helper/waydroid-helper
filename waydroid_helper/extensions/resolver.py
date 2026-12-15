@@ -15,6 +15,7 @@ from waydroid_helper.extensions.models import (
     Release,
     Variant,
 )
+from waydroid_helper.extensions.settings import helper_requirement
 
 
 def check_compatibility(
@@ -22,7 +23,8 @@ def check_compatibility(
     current_arch: str,
     current_android_version: str,
 ) -> CompatibilityReport:
-    messages: list[str] = []
+    helper_error = helper_requirement(release.min_helper)
+    messages: list[str] = [helper_error] if helper_error else []
 
     arch_ok = True
     if release.arch and current_arch and current_arch not in release.arch:
@@ -54,6 +56,7 @@ def check_compatibility(
         supported_android_versions=release.android_versions,
         current_android_version=current_android_version,
         messages=tuple(messages),
+        helper_error=helper_error,
     )
 
 
@@ -111,15 +114,15 @@ def recommend_release(
         effective_variant = rec_var.id if rec_var else None
 
     candidates = extension.releases_for_variant(effective_variant)
-    if not candidates:
-        candidates = list(extension.releases)
-    if not candidates:
-        return None
-
+    fallback = None
     for rel in candidates:
-        if check_compatibility(rel, current_arch, current_android_version).is_compatible:
+        report = check_compatibility(rel, current_arch, current_android_version)
+        if report.is_compatible:
             return rel
-    return candidates[0]
+        # Architecture and Android mismatches can be acknowledged by the user.
+        if not report.helper_error and fallback is None:
+            fallback = rel
+    return fallback
 
 
 def detect_conflicts(
@@ -161,35 +164,22 @@ def find_available_update(
     installed: InstalledPackage,
     current_arch: str,
     current_android_version: str,
+    *,
+    include_blocked: bool = False,
 ) -> Release | None:
-    """Return a newer compatible release for the same extension & variant, if any."""
-    variant_releases = extension.releases_for_variant(installed.variant)
-    compatible = [
-        r
-        for r in variant_releases
-        if check_compatibility(r, current_arch, current_android_version).is_compatible
-    ]
-    if not compatible:
-        return None
-
-    latest = compatible[0]
-    if latest.id == installed.release_id:
-        return None
-
-    # Releases are ordered newest-first; if installed release is present later in list, latest is newer.
-    installed_idx = next(
-        (idx for idx, r in enumerate(variant_releases) if r.id == installed.release_id),
-        None,
-    )
-    latest_idx = next(
-        (idx for idx, r in enumerate(variant_releases) if r.id == latest.id),
-        None,
-    )
-    if installed_idx is not None and latest_idx is not None:
-        return latest if latest_idx < installed_idx else None
-
-    # Installed version not in catalog (e.g. removed historical version); suggest latest compatible.
-    return latest
+    """Prefer a usable update. The installed view can also show a blocked update."""
+    blocked = None
+    for release in extension.releases_for_variant(installed.variant):
+        if release.id == installed.release_id:
+            break
+        if release.variant != installed.variant:
+            continue
+        report = check_compatibility(release, current_arch, current_android_version)
+        if report.is_compatible:
+            return release
+        if report.arch_compatible and report.android_compatible and blocked is None:
+            blocked = release
+    return blocked if include_blocked else None
 
 
 def classify_install_operation(

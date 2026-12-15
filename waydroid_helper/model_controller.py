@@ -47,6 +47,8 @@ class ModelController(GObject.Object):
         self.waydroid_sdk = WaydroidSDK()
         self.property_manager = PropertyManager()
         self.config_manager = ConfigManager()
+        # Device presets include properties without individual controls.
+        self._device_properties: dict[str, str] = {}
 
         # Task management
         self._status_update_lock = asyncio.Lock()
@@ -262,6 +264,7 @@ class ModelController(GObject.Object):
             if not self.config_manager.load_config():
                 raise Exception("Failed to load config")
 
+            self._device_properties.clear()
             property_values = self.config_manager.get_all_privileged_properties(
                 self.property_model.get_privileged_properties()
             )
@@ -423,26 +426,29 @@ class ModelController(GObject.Object):
             logger.error(f"Failed to refresh persist property {property_name}: {e}")
             return False
 
-    async def save_all_privileged_properties(self) -> bool:
-        """Save all privileged properties to config file"""
+    def get_privileged_properties(self, keys: list[str]) -> dict[str, str | None]:
+        return self.config_manager.read_privileged_properties(keys)
+
+    async def save_privileged_properties(
+        self, properties: dict[str, str] | None = None, *, expected: dict[str, str | None] | None = None,
+    ) -> bool:
+        """Save either the property page's draft or just the supplied keys."""
+        props = self.property_model.get_privileged_properties()
+        if properties is not None:
+            await self.config_manager.save_config(properties=properties, expected=expected)
+            for prop in props:
+                if prop.get_nick() in properties:
+                    self.property_model.set_property_raw_value(prop.get_name(), properties[prop.get_nick()])
+            return True
+
         try:
-            # Prepare all privileged properties for saving
-            privileged_props = self.property_model.get_privileged_properties()
-            properties_to_save = {}
-
-            for prop in privileged_props:
-                nick = prop.get_nick()
-                raw_value = self.property_model.get_property_raw_value(prop.get_name())
-                properties_to_save[nick] = raw_value
-
-            # Set all properties in config
-            self.config_manager.set_multiple_privileged_properties(properties_to_save)
-
-            # Save config file
-            success = await self.config_manager.save_config()
-
-            return success
-
+            values = self._device_properties | {
+                prop.get_nick(): self.property_model.get_property_raw_value(prop.get_name())
+                for prop in props
+            }
+            await self.config_manager.save_config(properties=values)
+            await self._load_privileged_properties_with_retry()
+            return True
         except Exception as e:
             logger.error(f"Failed to save privileged properties: {e}")
             return False
@@ -483,47 +489,28 @@ class ModelController(GObject.Object):
         try:
             self.property_model.reset_to_defaults(PropertyCategory.PRIVILEGED)
 
-            props = self.property_model.get_privileged_properties()
-            for prop in props:
-                self.config_manager.set_privileged_property(prop.get_nick(), "")
-
-            success = await self.config_manager.save_config()
-            if success:
-                return await self.upgrade(offline=True)
-
-            self.property_model.set_property("privileged-state", ModelState.READY)
-            return success
-
+            defaults = {prop.get_nick(): "" for prop in self.property_model.get_privileged_properties()}
+            await self.config_manager.save_config(properties=defaults)
+            await self._load_privileged_properties_with_retry()
+            return True
         except Exception as e:
             logger.error(f"Failed to reset privileged properties: {e}")
             self.property_model.set_property("privileged-state", ModelState.ERROR)
             return False
 
+    def _waydroid_config_values(self) -> dict[str, str]:
+        return {
+            prop.get_nick(): self.property_model.get_property_raw_value(prop.get_name())
+            for prop in self.property_model.get_waydroid_properties()
+        }
+
     async def save_all_waydroid_properties(self) -> bool:
         """Save all waydroid config properties to [waydroid] section"""
         try:
-            # Prepare all waydroid properties for saving
-            waydroid_props = self.property_model.get_waydroid_properties()
-            properties_to_save = {}
-
-            for prop in waydroid_props:
-                nick = prop.get_nick()
-                raw_value = self.property_model.get_property_raw_value(prop.get_name())
-                properties_to_save[nick] = raw_value
-
-            # Set all properties in config
-            self.config_manager.set_multiple_waydroid_properties(properties_to_save)
-
-            # Save config file
-            success = await self.config_manager.save_config()
-
-            if success:
-                # Trigger restart container to apply changes
-                await self.waydroid_sdk.stop_session(wait=True)
-                await self.waydroid_sdk.restart_container(wait=True)
-
-            return success
-
+            await self.config_manager.save_config(config=self._waydroid_config_values())
+            await self.waydroid_sdk.stop_session(wait=True)
+            await self.waydroid_sdk.restart_container(wait=True)
+            return True
         except Exception as e:
             logger.error(f"Failed to save waydroid properties: {e}")
             return False
@@ -535,19 +522,8 @@ class ModelController(GObject.Object):
             self.property_model.reset_to_defaults(PropertyCategory.WAYDROID)
             await self.refresh_images_path()
 
-            props = self.property_model.get_waydroid_properties()
-            for prop in props:
-                nick = prop.get_nick()
-                raw_value = self.property_model.get_property_raw_value(prop.get_name())
-                self.config_manager.set_waydroid_property(nick, raw_value)
-
-            success = await self.config_manager.save_config()
-            if success:
-                return await self.upgrade(offline=True)
-
-            self.property_model.set_property("waydroid-state", ModelState.READY)
-            return success
-
+            await self.config_manager.save_config(config=self._waydroid_config_values())
+            return await self.upgrade(offline=True)
         except Exception as e:
             logger.error(f"Failed to reset waydroid properties: {e}")
             self.property_model.set_property("waydroid-state", ModelState.ERROR)
@@ -600,45 +576,14 @@ class ModelController(GObject.Object):
     async def set_device_info(self, device_properties: dict[str, Any]) -> bool:
         """Set device information properties"""
         try:
-            # Update model
-            for prop_name, value in device_properties.items():
-                # Convert property names (e.g., "ro.product.brand" -> "ro_product_brand")
-                model_prop_name = prop_name.replace(".", "_")
-                _ = self.property_model.set_property_raw_value(model_prop_name, value)
-            self.config_manager.set_multiple_privileged_properties(device_properties)
+            self._device_properties = device_properties.copy()
+            for prop in self.property_model.get_privileged_properties():
+                if prop.get_nick() in device_properties:
+                    self.property_model.set_property_raw_value(prop.get_name(), device_properties[prop.get_nick()])
             return True
 
         except Exception as e:
             logger.error(f"Failed to set device info: {e}")
-            return False
-
-    async def set_extension_properties(self, properties: dict[str, Any]) -> bool:
-        """Set extension properties"""
-        try:
-            # Set properties in config
-            self.config_manager.set_multiple_privileged_properties(properties)
-
-            success = await self.config_manager.save_config()
-
-            return success
-
-        except Exception as e:
-            logger.error(f"Failed to set extension properties: {e}")
-            return False
-
-    async def remove_extension_properties(self, property_keys: list[str]) -> bool:
-        """Remove extension properties"""
-        try:
-            # Remove properties from config
-            empty_properties = {key: "" for key in property_keys}
-            self.config_manager.set_multiple_privileged_properties(empty_properties)
-
-            success = await self.config_manager.save_config()
-
-            return success
-
-        except Exception as e:
-            logger.error(f"Failed to remove extension properties: {e}")
             return False
 
     # Session management
