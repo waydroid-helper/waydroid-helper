@@ -69,6 +69,17 @@ Many widgets offer additional configurations through their setting panel:
 - Use the resize handles to match widget sizes with in-game elements
 - Switch back to Edit Mode (`F1`) anytime you need to make adjustments
 
+### Switching Key Map Profiles Mid-Game
+
+You can assign up to 10 saved layout files to `F1` + digit hotkeys for quick switching during gameplay (useful for games with different control modes, such as on-foot vs. driving).
+
+1. Open **Key Mapping Settings** and find the **Profile Switching** group.
+2. For each `F1 + 1` … `F1 + 0` slot, click the file button and choose a layout `.json` file.
+3. While playing, hold `F1` and press a digit (`1`–`9`, or `0` for slot 10).
+4. A notification confirms the loaded profile, or warns when the slot is unassigned.
+
+Pressing and releasing `F1` without a digit still toggles between Edit Mode and Mapping Mode. Profile assignments are stored in GSettings with the rest of the key mapping preferences.
+
 ## Available Control Widgets
 
 ### 1. Single Click

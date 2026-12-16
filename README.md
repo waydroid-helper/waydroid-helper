@@ -10,6 +10,7 @@ Waydroid Helper is a graphical user interface application written in Python usin
 - **Key Mapper**: Keyboard and mouse mapping for Android apps and games
   - Multiple control widgets (buttons, directional pad, aim controls, macros)
   - Customizable key bindings and layouts
+  - Switch layouts mid-game with F1 + digit profile hotkeys
   - Support for complex gaming scenarios (FPS, MOBA)
   - See the [Key Mapping Guide](docs/KEY_MAPPING.md) for detailed instructions
 - Install extensions for Waydroid
