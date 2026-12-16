@@ -143,6 +143,7 @@ class InstanceDetailPage(NavigationPage):
         shared_folders_widget = SharedFoldersWidget()
         prefs_page.add(shared_folders_widget)
 
+        self._action_button_size_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.BOTH)
         key_mapping_group = self._create_key_mapping_group()
         prefs_page.add(key_mapping_group)
 
@@ -160,6 +161,12 @@ class InstanceDetailPage(NavigationPage):
         box.append(prefs_page)
         box.append(self.infobar)
         return box
+
+    def _create_action_button(self, label: str) -> Gtk.Button:
+        button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+        button.set_size_request(160, 40)
+        self._action_button_size_group.add_widget(button)
+        return button
 
     def _create_key_mapping_group(self):
         group = Adw.PreferencesGroup.new()
@@ -184,10 +191,9 @@ class InstanceDetailPage(NavigationPage):
         self.key_mapping_settings_button.set_child(settings_icon)
         self.key_mapping_settings_button.set_tooltip_text(_("Key Mapping Settings"))
 
-        self.key_mapping_toggle_button = Gtk.Button.new_with_label(_("Open"))
+        self.key_mapping_toggle_button = self._create_action_button(_("Open"))
         self.key_mapping_toggle_button.set_sensitive(False)
         self.key_mapping_toggle_button.add_css_class("suggested-action")
-        self.key_mapping_toggle_button.set_size_request(160, 40)  # 统一宽度
         self.key_mapping_toggle_button.connect(
             "clicked", self.on_key_mapping_toggle_clicked
         )
@@ -205,8 +211,7 @@ class InstanceDetailPage(NavigationPage):
             title=_("Embedded Waydroid window (experimental)"),
             subtitle=_("Use Android and its key mappings together in a Casilda window."),
         )
-        open_embedded = Gtk.Button(label=_("Try embedded window"), valign=Gtk.Align.CENTER)
-        open_embedded.set_size_request(160, 40)
+        open_embedded = self._create_action_button(_("Try embedded window"))
         open_embedded.connect(
             "clicked", lambda button: Task.create_task(self._open_embedded_window(button))
         )
@@ -453,9 +458,8 @@ class InstanceDetailPage(NavigationPage):
             _("Retrieve Google Services Framework ID for Google Play registration")
         )
 
-        self.gsf_id_button = Gtk.Button.new_with_label(_("Retrieve GSF ID"))
+        self.gsf_id_button = self._create_action_button(_("Retrieve GSF ID"))
         self.gsf_id_button.add_css_class("suggested-action")
-        self.gsf_id_button.set_size_request(160, 40)
         self.gsf_id_button.connect("clicked", self._on_gsf_id_button_clicked)
 
         gsf_id_row.add_suffix(self.gsf_id_button)
