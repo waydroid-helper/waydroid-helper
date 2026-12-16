@@ -10,6 +10,8 @@ from waydroid_helper.util.numeric import clamp
 
 
 class PlacedPath:
+    KEYCAP_HALF_WIDTH = 18
+    KEYCAP_HALF_HEIGHT = 14
     PLACEMENT_HINT = _("Drag on the Android screen to record a swipe")
     PLACED_HINT = _(
         "Press the key or button that should replay this swipe"
@@ -56,7 +58,8 @@ class PlacedPath:
         # padding beyond the last point. Fit the editor chrome inside the
         # allocation without moving any recorded Android coordinates.
         x, y = self.endpoint
-        return (clamp(x, 18, self.width - 18), clamp(y, 14, self.height - 14))
+        half_w, half_h = self.KEYCAP_HALF_WIDTH, self.KEYCAP_HALF_HEIGHT
+        return clamp(x, half_w, self.width - half_w), clamp(y, half_h, self.height - half_h)
 
     def get_editable_regions(self):
         x, y = self.keycap_center
@@ -84,23 +87,27 @@ class PlacedPath:
             return False
         cx, cy = self.keycap_center
         return (
-            abs(x - cx) <= 19
-            and abs(y - cy) <= 16
+            abs(x - cx) <= self.KEYCAP_HALF_WIDTH + 1
+            and abs(y - cy) <= self.KEYCAP_HALF_HEIGHT + 2
             or self.is_point_in_settings_button(x, y)
             or self.is_point_in_delete_button(x, y)
         )
 
-    def draw_widget_content(self, cr, width, height):
-        if self.is_selected or self.is_hovered:
-            points = [(x * width, y * height) for x, y in self.placed_points()]
-            cr.set_source_rgb(0.45, 0.86, 1)
-            cr.set_line_width(1.5)
-            cr.move_to(*points[0])
-            for point in points[1:]:
-                cr.line_to(*point)
-            cr.stroke()
+    def _keycap_outline(self, cr):
         x, y = self.keycap_center
-        art.rounded(cr, x - 18, y - 14, 36, 28, 14)
+        half_w, half_h = self.KEYCAP_HALF_WIDTH, self.KEYCAP_HALF_HEIGHT
+        art.rounded(cr, x - half_w, y - half_h, 2 * half_w, 2 * half_h, half_h)
+
+    def snapshot_editor(self, snapshot):
+        if self.is_selected or self.is_hovered:
+            width, height = self.get_width(), self.get_height()
+            points = [(x * width, y * height) for x, y in self.placed_points()]
+            art.snapshot_path(snapshot, points, 1.5)
+        super().snapshot_editor(snapshot)
+
+    def draw_widget_content(self, cr, width, height):
+        x, y = self.keycap_center
+        self._keycap_outline(cr)
         cr.set_source_rgba(0.16, 0.19, 0.25, 0.86)
         cr.fill()
         cr.set_line_width(2)
@@ -110,8 +117,7 @@ class PlacedPath:
         cr.stroke()
 
     def draw_selection_border(self, cr, width, height):
-        x, y = self.keycap_center
-        art.rounded(cr, x - 18, y - 14, 36, 28, 14)
+        self._keycap_outline(cr)
         cr.set_source_rgb(*((0.02, 0.76, 0.99) if self.is_selected else (1, 1, 1)))
         cr.set_line_width(2)
         cr.stroke()

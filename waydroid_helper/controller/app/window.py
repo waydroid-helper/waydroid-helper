@@ -16,7 +16,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 
 from gi.events import GLibEventLoopPolicy
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk
 
 from waydroid_helper.util.task import Task
 from waydroid_helper.compat_widget import PropertyAnimationTarget
@@ -76,14 +76,12 @@ if TYPE_CHECKING:
 Adw.init()
 
 
-class CircleOverlay(Gtk.DrawingArea):
+class CircleOverlay(Gtk.Widget):
     """Circular overlay for drawing skill release range indicators."""
 
     def __init__(self):
-        # A mapped DrawingArea creates a full-size Cairo node even when empty.
         super().__init__(visible=False)
         self.circle_data: dict | None = None
-        self.set_draw_func(self._draw_circle, None)
 
     def set_circle_data(self, data):
         self.circle_data = data
@@ -91,15 +89,16 @@ class CircleOverlay(Gtk.DrawingArea):
         if data:
             self.queue_draw()
 
-    def _draw_circle(self, widget, cr, width, height, user_data):
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        width, height = self.get_width(), self.get_height()
         if not self.circle_data:
             return
 
-        radius_world = float(self.circle_data.get("circle_radius", 5.0) or 5.0)
-        tilt_deg = float(self.circle_data.get("tilt_angle", 45.0) or 45.0)
-        fov_deg = float(self.circle_data.get("camera_fov", 36.0) or 36.0)
-        origin_x_ratio = float(self.circle_data.get("origin_x", 50.0) or 50.0) / 100.0
-        origin_y_ratio = float(self.circle_data.get("origin_y", 50.0) or 50.0) / 100.0
+        radius_world = float(self.circle_data.get("circle_radius", 5.0))
+        tilt_deg = float(self.circle_data.get("tilt_angle", 45.0))
+        fov_deg = float(self.circle_data.get("camera_fov", 36.0))
+        origin_x_ratio = float(self.circle_data.get("origin_x", 50.0)) / 100.0
+        origin_y_ratio = float(self.circle_data.get("origin_y", 50.0)) / 100.0
 
         if width <= 0 or height <= 0 or radius_world <= 0:
             return
@@ -112,42 +111,46 @@ class CircleOverlay(Gtk.DrawingArea):
         tilt_rad = math.radians(tilt_deg)
         cam_dist = 13.66
 
-        def world_to_screen(wx: float, wz: float) -> tuple[float, float] | None:
-            depth = cam_dist + wz * math.cos(tilt_rad)
-            if depth <= 1e-3:
-                return None
-            sx = origin_sx + wx * focal / depth
-            sy = origin_sy - wz * math.sin(tilt_rad) * focal / depth
-            return sx, sy
-
-        points: list[tuple[float, float]] = []
-        for i in range(241):
-            t = 2.0 * math.pi * i / 240
-            projected = world_to_screen(
-                radius_world * math.cos(t),
-                radius_world * math.sin(t),
-            )
-            if projected is not None:
-                points.append(projected)
-
-        if len(points) < 3:
+        # Projecting the ground circle gives an axis-aligned ellipse. With
+        # q = radius * cos(tilt) / camera_distance, its vertical extrema
+        # relative to the origin are -h/(1+q) and h/(1-q). The projected
+        # origin is therefore NOT the ellipse center. Keep the dot fixed at
+        # the origin used by SkillCasting._map_circle_to_circle.
+        q = radius_world * math.cos(tilt_rad) / cam_dist
+        denominator = 1 - q * q
+        if denominator <= 0:
             return
+        scale = radius_world * focal / cam_dist
+        rx = scale / math.sqrt(denominator)
+        ry = scale * math.sin(tilt_rad) / denominator
+        center_y = origin_sy + ry * q
 
-        cr.set_source_rgba(0.6, 0.6, 0.6, 0.8)
-        cr.set_line_width(3)
-        first_x, first_y = points[0]
-        cr.move_to(first_x, first_y)
-        for x, y in points[1:]:
-            cr.line_to(x, y)
-        cr.close_path()
-        cr.stroke()
+        # A rounded rectangle with half-size corners is an ellipse. GSK can
+        # composite its border directly without a viewport-sized Cairo upload,
+        # even while the radius slider is moving. Expand by half the stroke
+        # because GSK draws borders inside their outline.
+        snapshot.push_clip(Graphene.Rect().init(0, 0, width, height))
+        rx += 1.5
+        ry += 1.5
+        bounds = Graphene.Rect().init(origin_sx - rx, center_y - ry, 2 * rx, 2 * ry)
+        corner = Graphene.Size().init(rx, ry)
+        outline = Gsk.RoundedRect()
+        outline.init(bounds, corner, corner, corner, corner)
+        stroke = Gdk.RGBA()
+        stroke.red = stroke.green = stroke.blue = 0.6
+        stroke.alpha = 0.8
+        snapshot.append_border(outline, [3.0] * 4, [stroke] * 4)
 
-        center_sp = world_to_screen(0.0, 0.0)
-        if center_sp is not None:
-            cx, cy = center_sp
-            cr.set_source_rgba(0.5, 0.5, 0.5, 0.9)
-            cr.arc(cx, cy, 4, 0, 2 * math.pi)
-            cr.fill()
+        dot = Graphene.Rect().init(origin_sx - 4, origin_sy - 4, 8, 8)
+        clip = Gsk.RoundedRect()
+        clip.init_from_rect(dot, 4)
+        color = Gdk.RGBA()
+        color.red = color.green = color.blue = 0.5
+        color.alpha = 0.9
+        snapshot.push_rounded_clip(clip)
+        snapshot.append_color(color, dot)
+        snapshot.pop()
+        snapshot.pop()
 
 
 class MappingWindow(Adw.Window):
@@ -620,6 +623,15 @@ class MappingWindow(Adw.Window):
 
 class TransparentWindow(MappingWindow):
     """Legacy maximized overlay for an independently displayed Android surface."""
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        # The standalone overlay has no guest image underneath its controls.
+        # When the last control disappears, an empty snapshot can skip the
+        # Wayland buffer commit and leave the previous pixels on screen.
+        # Keep one transparent color node so GTK still damages and clears
+        # the old bounds, without a full-window Cairo surface or a timer.
+        snapshot.append_color(Gdk.RGBA(), Graphene.Rect().init(0, 0, 1, 1))
+        Adw.Window.do_snapshot(self, snapshot)
 
     def build_canvas(self, overlay):
         overlay.set_child(self.fixed)

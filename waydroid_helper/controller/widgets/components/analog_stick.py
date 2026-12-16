@@ -177,16 +177,6 @@ class AnalogStick(PanAnchorMixin, TouchControl):
             else self._anchor_local_coords_for_size(width, height)
         )
         radius = self._radius(width, height)
-        # The movement wheel represents the entire analog range. A camera
-        # stick keeps a fixed-size knob and reveals its pan bounds on selection.
-        if not movement:
-            if self.is_selected:
-                art.range_guides(cr, width, height, anchor=(x, y))
-            elif self.is_hovered:
-                cr.set_source_rgba(0.85, 0.91, 0.98, 0.28)
-                cr.set_line_width(1)
-                cr.rectangle(2, 2, width - 4, height - 4)
-                cr.stroke()
         art.disc(cr, x, y, radius, art.BODY, art.OUTLINE)
         art.disc(cr, x, y, radius * 0.77, (0.08, 0.10, 0.14, 0.54))
         art.compass(cr, x, y, radius * 0.63)

@@ -73,6 +73,7 @@ class SkillCasting(PositionedTouchControl):
 
     # 映射模式固定尺寸
     MAPPING_MODE_HEIGHT = 30
+    _PROJECTION_KEYS = ("circle_radius", "tilt_angle", "camera_fov", "origin_x", "origin_y")
 
     cancel_button_widget = {"widget": None}
     cancel_button_config = create_switch_config(
@@ -128,7 +129,7 @@ class SkillCasting(PositionedTouchControl):
         self._install_radius_drag()
 
         # 监听选中状态变化，用于圆形绘制通知
-        self.connect("notify::is-selected", self._on_selection_changed)
+        self.connect("notify::is-selected", self._update_circle_overlay)
 
         self.event_bus.subscribe(EventType.MOUSE_MOTION, self._on_mouse_motion, subscriber=self)
         self.event_bus.subscribe(EventType.CANCEL_CASTING, self._on_cancel_casting, subscriber=self)
@@ -346,14 +347,15 @@ class SkillCasting(PositionedTouchControl):
         self.add_config_item(cast_timing_config)
         self.add_config_item(self.cancel_button_config)
 
-        for key in ("circle_radius", "tilt_angle", "camera_fov", "origin_x", "origin_y"):
+        for key in self._PROJECTION_KEYS:
             self.add_config_change_callback(key, self._on_projection_changed)
         self.add_config_change_callback(
             "enable_cancel_button", self._on_cancel_button_config_changed
         )
 
     def _on_projection_changed(self, key, value, restoring):
-        self._update_circle_if_selected()
+        if self.is_selected:
+            self._update_circle_overlay()
         if key == "circle_radius":
             self.queue_draw()
 
@@ -391,44 +393,15 @@ class SkillCasting(PositionedTouchControl):
         )
         self.cancel_button_widget["widget"] = None
 
-    def _update_circle_if_selected(self):
-        """如果当前组件被选中，更新圆形绘制"""
+    def _update_circle_overlay(self, *_args):
+        circle_data = {
+            "widget_id": id(self),
+            "widget_type": "skill_casting",
+            "action": "show" if self.is_selected else "hide",
+        }
         if self.is_selected:
-            circle_data = {
-                "widget_id": id(self),
-                "widget_type": "skill_casting",
-                "circle_radius": self.get_config_value("circle_radius"),
-                "tilt_angle": self.get_config_value("tilt_angle"),
-                "camera_fov": self.get_config_value("camera_fov"),
-                "origin_x": self.get_config_value("origin_x"),
-                "origin_y": self.get_config_value("origin_y"),
-                "action": "show",
-            }
-            self.event_bus.emit(Event(EventType.WIDGET_SELECTION_OVERLAY, self, circle_data))
-
-    def _on_selection_changed(self, widget, pspec):
-        """当选中状态变化时的回调"""
-        if self.is_selected:
-            # 发送显示圆形的事件
-            circle_data = {
-                "widget_id": id(self),
-                "widget_type": "skill_casting",
-                "circle_radius": self.get_config_value("circle_radius"),
-                "tilt_angle": self.get_config_value("tilt_angle"),
-                "camera_fov": self.get_config_value("camera_fov"),
-                "origin_x": self.get_config_value("origin_x"),
-                "origin_y": self.get_config_value("origin_y"),
-                "action": "show",
-            }
-            self.event_bus.emit(Event(EventType.WIDGET_SELECTION_OVERLAY, self, circle_data))
-        else:
-            # 发送隐藏圆形的事件
-            circle_data = {
-                "widget_id": id(self),
-                "widget_type": "skill_casting",
-                "action": "hide",
-            }
-            self.event_bus.emit(Event(EventType.WIDGET_SELECTION_OVERLAY, self, circle_data))
+            circle_data.update({key: self.get_config_value(key) for key in self._PROJECTION_KEYS})
+        self.event_bus.emit(Event(EventType.WIDGET_SELECTION_OVERLAY, self, circle_data))
 
     def get_edit_chrome_radius(self):
         return clamp(min(self.width, self.height) / 2 - 4, 5, 24)
@@ -533,22 +506,15 @@ class SkillCasting(PositionedTouchControl):
         if window_width <= 0 or window_height <= 0:
             return (self.center_x, self.center_y)
 
-        # 读取透视相关配置
-        radius_world = float(self.get_config_value("circle_radius") or 5.0)
-        tilt_deg = float(self.get_config_value("tilt_angle") or 45.0)
-        fov_deg = float(self.get_config_value("camera_fov") or 36.0)
-        origin_x_percent = float(self.get_config_value("origin_x") or 50.0)
-        origin_y_percent = float(self.get_config_value("origin_y") or 50.0)
-        origin_x_ratio = origin_x_percent / 100.0
-        origin_y_ratio = origin_y_percent / 100.0
-
-        # 屏幕上的地面原点（像素）
-        origin_sx = origin_x_ratio * window_width
-        origin_sy = origin_y_ratio * window_height
+        # The sliders supply validated defaults. Zero is a valid origin at the
+        # left or top edge and must match the position shown by CircleOverlay.
+        radius_world = float(self.get_config_value("circle_radius"))
+        tilt_deg = float(self.get_config_value("tilt_angle"))
+        fov_deg = float(self.get_config_value("camera_fov"))
+        origin_sx = float(self.get_config_value("origin_x")) / 100.0 * window_width
+        origin_sy = float(self.get_config_value("origin_y")) / 100.0 * window_height
 
         # 垂直 FOV -> 焦距（以窗口高度为参考）
-        if fov_deg <= 0 or fov_deg >= 180:
-            fov_deg = 36.0
         fov_rad = math.radians(fov_deg)
         focal = (window_height / 2.0) / math.tan(fov_rad / 2.0)
 

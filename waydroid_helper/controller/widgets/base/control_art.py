@@ -1,4 +1,4 @@
-"""Cairo artwork for placed controls, in GTK logical pixels."""
+"""Artwork for placed controls, in GTK logical pixels."""
 
 import math
 
@@ -29,6 +29,40 @@ def disc(cr, x, y, radius, fill, outline=None, weight=1.5):
         cr.stroke()
     else:
         cr.new_path()
+
+
+def snapshot_path(snapshot, points, width):
+    """Draw the editor preview directly from the recorded samples."""
+    from gi.repository import Gdk, Graphene
+
+    if len(points) < 2:
+        return
+    rgb = (0.45, 0.86, 1.0)
+    if len(points) == 2:
+        # A diagonal between two targets can span the entire display.
+        # Rotate a thin rectangle instead of allocating its bounding bitmap.
+        (x, y), (x2, y2) = points
+        color = Gdk.RGBA()
+        color.red, color.green, color.blue = rgb
+        color.alpha = 1.0
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(x, y))
+        snapshot.rotate(math.degrees(math.atan2(y2 - y, x2 - x)))
+        snapshot.append_color(color, Graphene.Rect().init(0, -width / 2, math.dist(*points), width))
+        snapshot.restore()
+        return
+
+    # Limit Cairo's surface to the stroke and its antialiased edges.
+    xs, ys = zip(*points)
+    x, y = min(xs) - width, min(ys) - width
+    bounds = Graphene.Rect().init(x, y, max(xs) - x + width, max(ys) - y + width)
+    cr = snapshot.append_cairo(bounds)
+    cr.set_source_rgb(*rgb)
+    cr.set_line_width(width)
+    cr.set_line_join(LINE_JOIN_ROUND)
+    for point in points:
+        cr.line_to(*point)
+    cr.stroke()
 
 
 def guide(cr, points):
@@ -110,22 +144,27 @@ def sights(cr, x, y, radius):
         cr.restore()
 
 
-def range_guides(cr, width, height, anchor=None):
-    ax, ay = anchor if anchor is not None else (width / 2, height / 2)
-    cr.set_source_rgba(0.85, 0.91, 0.98, 0.14)
-    cr.rectangle(2, 2, width - 4, height - 4)
-    cr.fill()
-    cr.set_source_rgba(0.85, 0.91, 0.98, 0.45)
-    cr.set_line_width(1)
-    cr.rectangle(2, 2, width - 4, height - 4)
-    cr.stroke()
-    cr.set_source_rgba(0.85, 0.91, 0.98, 0.6)
-    cr.set_line_width(1)
-    cr.move_to(ax, 2)
-    cr.line_to(ax, height - 2)
-    cr.move_to(2, ay)
-    cr.line_to(width - 2, ay)
-    cr.stroke()
+def snapshot_range_guides(snapshot, width, height, anchor, selected):
+    """Composite the pan range directly without a canvas-sized bitmap."""
+    from gi.repository import Gdk, Graphene, Gsk
+
+    color = Gdk.RGBA()
+    color.red, color.green, color.blue = 0.85, 0.91, 0.98
+    if selected:
+        color.alpha = 0.14
+        snapshot.append_color(color, Graphene.Rect().init(2, 2, width - 4, height - 4))
+
+    # GSK borders are inset, while the original one-pixel Cairo stroke was
+    # centered on the range outline. Preserve its half-pixel outer edge.
+    color.alpha = 0.45 if selected else 0.28
+    border = Gsk.RoundedRect()
+    border.init_from_rect(Graphene.Rect().init(1.5, 1.5, width - 3, height - 3), 0)
+    snapshot.append_border(border, [1.0] * 4, [color] * 4)
+    if selected:
+        ax, ay = anchor
+        color.alpha = 0.6
+        snapshot.append_color(color, Graphene.Rect().init(ax - 0.5, 2, 1, height - 4))
+        snapshot.append_color(color, Graphene.Rect().init(2, ay - 0.5, width - 4, 1))
 
 
 def cross_pad(cr, x, y, radius):

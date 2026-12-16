@@ -31,6 +31,7 @@ from waydroid_helper.controller.widgets.base.decorator_contracts import (
     ResizableWidgetBehavior,
     WidgetDecoratorBehavior,
 )
+from waydroid_helper.controller.widgets.base.draw_overlay import snapshot_artwork
 from waydroid_helper.controller.widgets.base.mode_layout import WidgetModeLayout
 from waydroid_helper.controller.widgets.config import (
     ConfigManager,
@@ -58,7 +59,7 @@ class EditableRegion(TypedDict):
     set_keys: Callable[[set[KeyCombination]], None]
 
 
-class BaseWidget(Gtk.DrawingArea):
+class BaseWidget(Gtk.Widget):
     """基础可拖动调整大小组件"""
 
     # 组件元数据 - 子类可以覆盖这些属性
@@ -147,9 +148,6 @@ class BaseWidget(Gtk.DrawingArea):
             WidgetDecoratorBehavior,
         ] = {}
 
-        # 设置绘制函数
-        self.set_draw_func(self.draw_func, None)
-
         # 添加事件控制器
         self.setup_event_controllers()
 
@@ -220,7 +218,7 @@ class BaseWidget(Gtk.DrawingArea):
             return x - width / 2, y - height / 2
 
         # A point binding labels its target from the lower right. GTK positions
-        # the entire DrawingArea, which also includes transparent padding. Use
+        # the entire widget, which also includes transparent padding. Use
         # the painted badge bounds so switching to a longer key or a custom
         # note never puts that padding between the target and its label.
         badge_w, badge_h = self._mapping_badge_size(width, height)
@@ -409,49 +407,61 @@ class BaseWidget(Gtk.DrawingArea):
 
     def _on_leave(self, controller):
         """处理鼠标离开删除按钮事件"""
-        self.is_hovered = False
-        self.hover_region = None
-        self.queue_draw()
+        if self.is_hovered:
+            self.is_hovered = False
+            self.hover_region = None
+            self.queue_draw()
         self._edit_interaction.handle_leave(self)
 
-    def draw_func(self, widget:Gtk.DrawingArea, cr:'Context[Surface]', width:int, height:int, user_data:Any):
-        """基础绘制函数 - 调用子类的具体绘制方法"""
-        from waydroid_helper.controller.widgets.base import control_art
-
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        # Omit invisible hints before creating a render node. A transparent
+        # bitmap still costs a texture and a blend over the moving guest.
+        # Keeping the widget allocated preserves input and target geometry.
         if self.mapping_mode:
-            # 映射模式下的精简绘制
-            if not self.HAS_MAPPING_HINT or self.get_config_value("show_hint") is False:
-                return
-            note = self.get_config_value("hint_note")
-            if note:
-                # Fit the custom hint into the existing mapping badge. The
-                # control's Android target geometry is independent of the text.
-                badge_w, badge_h = self._mapping_badge_size(width, height)
-                control_art.rounded(cr, (width - badge_w) / 2, (height - badge_h) / 2,
-                                    badge_w, badge_h, 8)
-                cr.set_source_rgba(.16, .17, .18, .80)
-                cr.fill()
-                from gi.repository import Pango, PangoCairo
+            if self.HAS_MAPPING_HINT and self.get_config_value("show_hint") is not False:
+                snapshot_artwork(self, snapshot, self._draw_hint)
+            return
+        self.snapshot_editor(snapshot)
 
-                layout = self.create_pango_layout(note)
-                layout.set_width(width * Pango.SCALE)
-                layout.set_alignment(Pango.Alignment.CENTER)
-                layout.set_ellipsize(Pango.EllipsizeMode.END)
-                cr.set_source_rgb(1, 1, 1)
-                cr.move_to(0, max(0, (height - layout.get_pixel_size()[1]) / 2))
-                PangoCairo.show_layout(cr, layout)
-            else:
-                self.draw_mapping_mode(cr, width, height)
+    def snapshot_editor(self, snapshot: Gtk.Snapshot) -> None:
+        snapshot_artwork(self, snapshot, self._draw_editor)
+        if self.is_selected:
+            resize = self.get_widget_behavior(ResizableWidgetBehavior)
+            if resize is not None:
+                resize.snapshot_handles(snapshot)
+
+    def _draw_hint(self, cr, width: int, height: int) -> None:
+        note = self.get_config_value("hint_note")
+        if note:
+            # Fit the custom hint into the existing mapping badge. The
+            # control's Android target geometry is independent of the text.
+            badge_w, badge_h = self._mapping_badge_size(width, height)
+            art.rounded(
+                cr, (width - badge_w) / 2, (height - badge_h) / 2, badge_w, badge_h, 8
+            )
+            cr.set_source_rgba(.16, .17, .18, .80)
+            cr.fill()
+            from gi.repository import Pango, PangoCairo
+
+            layout = self.create_pango_layout(note)
+            layout.set_width(width * Pango.SCALE)
+            layout.set_alignment(Pango.Alignment.CENTER)
+            layout.set_ellipsize(Pango.EllipsizeMode.END)
+            cr.set_source_rgb(1, 1, 1)
+            cr.move_to(0, max(0, (height - layout.get_pixel_size()[1]) / 2))
+            PangoCairo.show_layout(cr, layout)
         else:
-            # 编辑模式下的正常绘制
-            self.draw_widget_content(cr, width, height)
-            if self.supports_editing_interaction():
-                from waydroid_helper.controller.widgets.base import binding_art
-                for region in self.get_editable_regions():
-                    binding_art.paint(self, cr, region)
-            else:
-                self.draw_text_content(cr, width, height)
-            self.draw_selection_indicators(cr, width, height)
+            self.draw_mapping_mode(cr, width, height)
+
+    def _draw_editor(self, cr: Context[Surface], width: int, height: int) -> None:
+        self.draw_widget_content(cr, width, height)
+        if self.supports_editing_interaction():
+            from waydroid_helper.controller.widgets.base import binding_art
+            for region in self.get_editable_regions():
+                binding_art.paint(self, cr, region)
+        else:
+            self.draw_text_content(cr, width, height)
+        self.draw_selection_indicators(cr, width, height)
 
     def draw_widget_content(self, cr, width, height):
         art.disc(cr, width / 2, height / 2, min(width, height)/2 - 6,

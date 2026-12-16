@@ -7,10 +7,7 @@
 import gi
 
 gi.require_version('Gdk', '4.0')
-from waydroid_helper.util.log import logger
-from waydroid_helper.controller.widgets.base.draw_overlay import (
-    add_decorator_draw_overlay,
-)
+from gi.repository import Gdk, Graphene
 from waydroid_helper.controller.widgets.base.decorator_contracts import (
     ResizableWidgetBehavior,
 )
@@ -48,14 +45,6 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         self.current_resize_strategy = self._strategy_for(widget)
         
         super().__init__(widget, **kwargs)
-    
-    def _setup_decorator(self):
-        """设置可调整大小的功能"""
-        # 立即Hook绘制函数
-        self._hook_draw_function()
-        
-        logger.debug(f"ResizableDecorator applied to {type(self._wrapped_widget).__name__}")
-        logger.debug(f"Resizable Hook draw function: {self._wrapped_widget.draw_func}")
     
     def _strategy_for(self, widget):
         strategy = self.resize_strategy
@@ -136,8 +125,6 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         self._wrapped_widget.x = resize_result.x
         self._wrapped_widget.y = resize_result.y
         self._wrapped_widget.set_size_request(resize_result.width, resize_result.height)
-        self._wrapped_widget.set_content_height(resize_result.height)
-        self._wrapped_widget.set_content_width(resize_result.width)
 
         parent = self._wrapped_widget.get_parent()
         if parent:
@@ -148,27 +135,18 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         
         self._wrapped_widget.queue_draw()
     
-    def _hook_draw_function(self):
-        """Hook绘制函数，在原绘制完成后添加调整大小装饰"""
-        def resize_draw(cr, width, height):
-            if self._wrapped_widget.is_selected and not self._wrapped_widget.mapping_mode:
-                self.draw_resize_decorations(cr, width, height)
-
-        add_decorator_draw_overlay(self._wrapped_widget, resize_draw)
-    
-    def draw_resize_decorations(self, cr, width, height):
-        """绘制调整大小的装饰元素（手柄等）"""
-        self.draw_resize_handles(cr, width, height)
-    
-    def draw_resize_handles(self, cr, width, height):
-        """绘制调整大小的手柄"""
+    def snapshot_handles(self, snapshot):
+        # The handles span opposite edges of the resize area. Keep them out
+        # of the knob texture so resizing only uploads the knob's pixels.
+        width, height = self._wrapped_widget.get_width(), self._wrapped_widget.get_height()
         size = self._geometry.HANDLE_SIZE
         anchor_getter = getattr(self._wrapped_widget, "get_resize_handle_anchor", None)
         anchor = anchor_getter(width, height) if anchor_getter is not None else None
+        color = Gdk.RGBA()
+        color.red, color.green, color.blue, color.alpha = .82, .86, .9, .88
         for _, x, y in self._geometry.handles(width, height, anchor=anchor):
-            cr.rectangle(x-size/2, y-size/2, size, size)
-            cr.set_source_rgba(.82, .86, .9, .88)
-            cr.fill()
+            bounds = Graphene.Rect().init(x - size / 2, y - size / 2, size, size)
+            snapshot.append_color(color, bounds)
 
 
 # 创建参数化装饰器函数

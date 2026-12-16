@@ -32,8 +32,7 @@ class WidgetModeLayout:
     """Apply edit-mode and mapping-mode geometry to a widget host.
 
     BaseWidget owns the domain state, while this collaborator owns the GTK
-    layout side effects: parent movement, requested size, optional content size,
-    and redraw scheduling.
+    parent movement, requested size and redraw scheduling.
     """
 
     def set_mapping_mode(self, host: ModeLayoutHost, mapping_mode: bool) -> bool:
@@ -77,17 +76,3 @@ class WidgetModeLayout:
             parent.move(host, geometry.x, geometry.y)
 
         host.set_size_request(geometry.width, geometry.height)
-        self._set_optional_content_size(host, geometry)
-
-    def _set_optional_content_size(
-        self,
-        host: ModeLayoutHost,
-        geometry: WidgetGeometry,
-    ) -> None:
-        set_content_width = getattr(host, "set_content_width", None)
-        if set_content_width is not None:
-            set_content_width(geometry.width)
-
-        set_content_height = getattr(host, "set_content_height", None)
-        if set_content_height is not None:
-            set_content_height(geometry.height)

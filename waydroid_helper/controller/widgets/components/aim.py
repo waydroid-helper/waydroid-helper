@@ -549,13 +549,6 @@ class Aim(PanAnchorMixin, BaseWidget):
 
     def draw_widget_content(self, cr, width, height):
         ax, ay = self._anchor_local_coords_for_size(width, height)
-        if self.is_selected:
-            art.range_guides(cr, width, height, anchor=(ax, ay))
-        elif self.is_hovered:
-            cr.set_source_rgba(0.85, 0.91, 0.98, 0.28)
-            cr.set_line_width(1)
-            cr.rectangle(2, 2, width - 4, height - 4)
-            cr.stroke()
         art.disc(cr, ax, ay, self.CIRCLE_RADIUS, art.BODY, art.OUTLINE)
         art.sights(cr, ax, ay, self.CIRCLE_RADIUS)
 

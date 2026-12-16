@@ -5,6 +5,7 @@ from gi.repository import Gdk, GObject, Graphene, Gsk, Gtk
 
 class EmulatorViewport(Gtk.Widget):
     output_size = GObject.Property(type=object)
+    canvas_scale = GObject.Property(type=object)
     DEFAULT_WINDOW_SIZE = (960, 540)
 
     def __init__(self, compositor, canvas):
@@ -111,9 +112,12 @@ class EmulatorViewport(Gtk.Widget):
 
         # Stored controls have their own stable coordinate system. Their GTK
         # transform maps both drawing and pointer events to the visible output.
-        self.canvas.allocate(
-            map_w, map_h, -1, position.scale(view_w / map_w, view_h / map_h)
-        )
+        canvas_scale = (view_w / map_w, view_h / map_h)
+        self.canvas.allocate(map_w, map_h, -1, position.scale(*canvas_scale))
+        # GTK can reuse child snapshots when only the ancestor transform
+        # changes. Let the workspace invalidate just its scaled artwork.
+        if self.canvas_scale != canvas_scale:
+            self.canvas_scale = canvas_scale
         if self.output_size != (guest_w, guest_h):
             self.output_size = (guest_w, guest_h)
 

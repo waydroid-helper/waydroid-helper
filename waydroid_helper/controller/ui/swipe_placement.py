@@ -4,18 +4,19 @@ import math
 import time
 
 from gi.repository import Gdk, Gtk
+
+from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.util.numeric import clamp
 
 
-class SwipePlacement(Gtk.DrawingArea):
+class SwipePlacement(Gtk.Widget):
     def __init__(self, completed, cancelled, endpoints_only=False):
-        super().__init__(hexpand=True, vexpand=True, focusable=True)
+        super().__init__(hexpand=True, vexpand=True, focusable=True, overflow=Gtk.Overflow.HIDDEN)
         self.cancelled = cancelled
         self.endpoints_only = endpoints_only
         self.completed = completed
         self.points = []
         self.set_cursor_from_name("crosshair")
-        self.set_draw_func(self._draw)
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
         drag.connect("drag-begin", self._begin)
         drag.connect("drag-update", self._update)
@@ -24,7 +25,8 @@ class SwipePlacement(Gtk.DrawingArea):
         self.add_controller(drag)
 
     def _reset(self):
-        self.points.clear()
+        # A completion callback may keep the finished samples for replay.
+        self.points = []
         self.queue_draw()
 
     def _point(self, x, y):
@@ -58,12 +60,5 @@ class SwipePlacement(Gtk.DrawingArea):
             self.completed(self.points, round((time.monotonic() - self.started) * 1000))
         self._reset()
 
-    def _draw(self, _area, cr, width, height):
-        if not self.points:
-            return
-        cr.move_to(*self.points[0])
-        for point in self.points[1:]:
-            cr.line_to(*point)
-        cr.set_source_rgb(0.45, 0.86, 1)
-        cr.set_line_width(2)
-        cr.stroke()
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        art.snapshot_path(snapshot, self.points, 2)

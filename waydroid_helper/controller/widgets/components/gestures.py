@@ -33,6 +33,7 @@ class Swipe(PlacedPath, TimedGesture):
         self.add_config_item(
             create_switch_config("straight", _("Use a straight line"), False)
         )
+        self.add_config_change_callback("straight", lambda *_: self.queue_draw())
 
     def set_recorded_path(self, points, duration, canvas_width, canvas_height):
         self.set_config_value("duration", clamp(duration, 16, 3000))

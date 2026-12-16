@@ -64,7 +64,6 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         self._wrapped_widget.connect('notify::is-selected', self._on_selection_changed)
         
         logger.debug(f"EditableDecorator applied to {type(self._wrapped_widget).__name__}")
-        logger.debug(f"Editable Hook draw function: {self._wrapped_widget.draw_func}")
         logger.debug(f"Component focusable: {self._wrapped_widget.get_focusable()}")
     
     def should_keep_editing_on_click(self, x, y):

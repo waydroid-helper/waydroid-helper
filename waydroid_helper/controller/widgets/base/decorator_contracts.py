@@ -7,6 +7,8 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from gi.repository import Gtk
+
     from waydroid_helper.controller.core.key_system import KeyCombination
     from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
@@ -43,6 +45,10 @@ class EditableWidgetBehavior(WidgetDecoratorBehavior):
 
 class ResizableWidgetBehavior(WidgetDecoratorBehavior):
     """Behavior contract for widgets that support edit-mode resizing."""
+
+    @abstractmethod
+    def snapshot_handles(self, snapshot: Gtk.Snapshot) -> None:
+        ...
 
     @abstractmethod
     def check_resize_direction(self, x: float, y: float) -> str | None:

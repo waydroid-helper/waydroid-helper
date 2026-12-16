@@ -4,6 +4,7 @@ import math
 
 from waydroid_helper.controller.core.camera_pan import PanBounds
 from waydroid_helper.controller.core.utils import is_point_in_rect
+from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.config import create_slider_config
 from waydroid_helper.util.numeric import clamp
 
@@ -66,6 +67,14 @@ class PanAnchorMixin:
         if not self._is_look_mode():
             return self.height / 2.0
         return self._anchor_local_coords_for_size(self.width, self.height)[1]
+
+    def snapshot_editor(self, snapshot):
+        # Draw the range behind the knob without rasterizing the whole pan area.
+        if self._is_look_mode() and (self.is_selected or self.is_hovered):
+            width, height = self.get_width(), self.get_height()
+            anchor = self._anchor_local_coords_for_size(width, height)
+            art.snapshot_range_guides(snapshot, width, height, anchor, self.is_selected)
+        super().snapshot_editor(snapshot)
 
     def get_resize_handle_anchor(self, width, height):
         if not self._is_look_mode():

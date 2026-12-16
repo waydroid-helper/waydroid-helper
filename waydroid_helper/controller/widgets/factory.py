@@ -14,8 +14,6 @@ from typing import TYPE_CHECKING, Any
 from waydroid_helper.util.log import logger
 
 if TYPE_CHECKING:
-    from types import ModuleType
-
     from waydroid_helper.controller.widgets.base import BaseWidget
     from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 
@@ -46,6 +44,8 @@ class WidgetFactory:
     
     def _load_widget_from_module(self, module_name: str):
         """从模块中加载widget类"""
+        from waydroid_helper.controller.widgets.base import BaseWidget
+
         try:
             # 动态导入模块
             module_path = f"waydroid_helper.controller.widgets.components.{module_name}"
@@ -53,29 +53,13 @@ class WidgetFactory:
             
             # 查找模块中的widget类
             for name, obj in inspect.getmembers(module, inspect.isclass):
-                if self._is_widget_class(obj, module):
+                if obj.__module__ == module.__name__ and issubclass(obj, BaseWidget):
                     widget_type = self._extract_widget_type(name)
                     self.widget_classes[widget_type] = obj
                     self.widget_metadata[widget_type] = self._extract_metadata(obj)
                     
         except Exception as e:
             logger.error(f"Failed to load module {module_name}: {e}")
-    
-    def _is_widget_class(self, cls: type["BaseWidget"], module: 'ModuleType') -> bool:
-        """判断是否为有效的widget类"""
-        # 检查类是否定义在当前模块中（不是导入的）
-        if cls.__module__ != module.__name__:
-            return False
-            
-        # 检查是否继承了BaseWidget（通过检查方法签名）
-        if not hasattr(cls, 'draw_func'):
-            return False
-            
-        # 检查是否有__init__方法
-        if not hasattr(cls, '__init__'):
-            return False
-            
-        return True
     
     def _extract_widget_type(self, class_name: str) -> str:
         """从类名提取widget类型"""

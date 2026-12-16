@@ -6,9 +6,11 @@ from math import dist
 
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion
 from waydroid_helper.controller.widgets.base import control_art as art
+from waydroid_helper.controller.widgets.base.draw_overlay import snapshot_artwork
 from waydroid_helper.controller.widgets.base.trigger_path import TriggerPath
 from waydroid_helper.controller.widgets.base.trigger_thresholds import TriggerThresholds
 from waydroid_helper.controller.widgets.config import create_slider_config
+from waydroid_helper.util.numeric import clamp
 
 
 class TriggerSlider(TriggerPath):
@@ -77,11 +79,49 @@ class DualStageTrigger(TriggerPath):
 
     def draw_widget_content(self, cr, width, height):
         super().draw_widget_content(cr, width, height)
-        px, py = self.placed_points()[0]
-        art.disc(cr, px * width, py * height, 9, art.BODY, art.OUTLINE)
-        art.caption(cr, px * width, py * height, "1", 10)
+        # Use the side opposite the first contact. Reserve one disc diameter
+        # on the left for its label when the screen clips the control.
         x, y = self.keycap_center
-        art.caption(cr, x - 13, y - 9, "2", 8)
+        above = self.placed_points()[0][1] * height <= y
+        art.caption(cr, max(18, x - 10), y + (8 if above else -8), "2", 8)
+
+    def snapshot_editor(self, snapshot):
+        super().snapshot_editor(snapshot)
+        # Distant contacts need only two small textures when the guide is hidden.
+        snapshot_artwork(self, snapshot, self._draw_first_target)
+
+    def _draw_first_target(self, cr, width, height):
+        px, py = self.placed_points()[0]
+        point = (px * width, py * height)
+        x = clamp(point[0], 10, width - 10)
+        y = clamp(point[1], 10, height - 10)
+
+        # Reserve the keycap and its two buttons as a single rectangle.
+        # Move only the label, keeping the recorded contact at the line tip.
+        cx, cy = self.keycap_center
+        left = cx - self.KEYCAP_HALF_WIDTH - 10
+        sx, sy, sw, sh = self.get_settings_button_bounds()
+        right = sx + sw + 10
+        top = self.get_delete_button_bounds()[1] - 10
+        bottom = sy + sh + 10
+        if left < x < right and top < y < bottom:
+            edges = [(left, y), (right, y), (x, top), (x, bottom)]
+            x, y = min(
+                ((u, v) for u, v in edges if 10 <= u <= width - 10 and 10 <= v <= height - 10),
+                key=lambda pos: dist(point, pos),
+                default=(9, 9 if point[1] <= cy else height - 9),
+            )
+
+        distance = dist(point, (x, y))
+        if distance > 9:
+            cr.set_source_rgb(0.45, 0.86, 1)
+            cr.set_line_width(1)
+            cr.move_to(x + 9 * (point[0] - x) / distance, y + 9 * (point[1] - y) / distance)
+            cr.line_to(*point)
+            cr.stroke()
+            art.disc(cr, *point, 2, (0.45, 0.86, 1, 1))
+        art.disc(cr, x, y, 9, art.BODY, art.OUTLINE)
+        art.caption(cr, x, y, "1", 10)
 
     def apply_travel(self, travel):
         percent = travel * 100

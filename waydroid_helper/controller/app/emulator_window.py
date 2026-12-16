@@ -76,6 +76,7 @@ class EmulatorWindow(MappingWindow):
         self.extension_repository = ExtensionRepository()
         prepare_embedded_display(self.get_display(), self.extension_repository)
         self.viewport = EmulatorViewport(compositor_type()(socket=self.session.socket), self.canvas)
+        self.viewport.connect("notify::canvas-scale", self._redraw_controls)
         self.viewport.set_mapping_input(False)
         self.screen_geometry.set_host_resolution(*self.viewport.mapping_size)
         self.notification_box.set_margin_top(12)
@@ -94,7 +95,7 @@ class EmulatorWindow(MappingWindow):
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
-            self.gamepad = GamepadInput(self, self._redraw_gamepad_keycaps)
+            self.gamepad = GamepadInput(self, self._redraw_controls)
         profiles = app_config_dir() / "profiles"
         self.profiles = ProfileWorkspace(self, profiles)
         self.foreground_package = "home"
@@ -573,7 +574,7 @@ class EmulatorWindow(MappingWindow):
             widget.enable_trigger_repeat(self.gamepad.available_triggers)
         super()._on_widget_settings_requested(event)
 
-    def _redraw_gamepad_keycaps(self):
+    def _redraw_controls(self, *_args):
         for widget in self.workspace_manager.iter_widgets():
             widget.queue_draw()
 
