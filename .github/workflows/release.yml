@@ -86,9 +86,62 @@ jobs:
           path: .build/flatpak/dist/waydroid-helper-host.tar.gz
           if-no-files-found: error
 
+  build-deb:
+    name: Build .deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debhelper devscripts meson ninja-build pkg-config \
+            libgtk-4-dev libwayland-dev wayland-protocols libdrm-dev \
+            libpixman-1-dev libxkbcommon-dev gobject-introspection \
+            libgudev-1.0-dev libevdev-dev libhidapi-dev libadwaita-1-dev \
+            libgirepository1.0-dev gcc libcairo2-dev python3-dev gettext \
+            libdbus-1-dev desktop-file-utils
+
+      - name: Set package version from release tag
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+ ]]; then
+            DEBEMAIL="ayasa0520@gmail.com" DEBFULLNAME="Rikka" \
+              dch -b --newversion "${version}-1" "Release ${version}"
+          fi
+
+      - name: Build .deb
+        run: |
+          dpkg-buildpackage -b -us -uc
+          mkdir -p dist-deb
+          mv ../waydroid-helper_*.deb dist-deb/
+          ls -la dist-deb
+
+      - name: Store the Debian package
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist-deb/*.deb
+          if-no-files-found: error
+
   github-release:
     name: GitHub Release
-    needs: [build-linux, build-flatpak]
+    needs: [build-linux, build-flatpak, build-deb]
     runs-on: ubuntu-latest
     permissions:
       contents: write
