@@ -403,12 +403,15 @@ class MappingWindow(Adw.Window):
         self.notification_label.set_max_width_chars(54)
         self.notification_label.set_justify(Gtk.Justification.CENTER)
 
-        self.notification_box = Gtk.Box()
+        # A wrapped label can be narrower than the notification background.
+        # Justification centers the lines inside the label, while CenterBox
+        # centers the label itself without changing where the text wraps.
+        self.notification_box = Gtk.CenterBox()
         self.notification_box.set_name("mode-notification-box")
         self.notification_box.set_halign(Gtk.Align.CENTER)
         self.notification_box.set_valign(Gtk.Align.START)
         self.notification_box.set_margin_top(60)
-        self.notification_box.append(self.notification_label)
+        self.notification_box.set_center_widget(self.notification_label)
         self.notification_box.set_opacity(0.0)
         self.notification_box.set_can_target(False)
         overlay.add_overlay(self.notification_box)
