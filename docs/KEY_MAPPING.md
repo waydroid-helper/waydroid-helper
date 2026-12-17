@@ -126,7 +126,7 @@ Drag and position it on the virtual d-pad to control movement direction. After a
 - **Configuration**: 
   - Operation Modes:
     - **Slide control:** Simulates sliding from the center of the d-pad to trigger the movement
-    - **Click control**
+    - **Click control** presses directly at the target position and lifts when you release the key. Changing direction lifts the touch before pressing at the new position.
 
 
 

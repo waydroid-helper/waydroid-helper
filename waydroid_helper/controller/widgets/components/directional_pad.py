@@ -93,9 +93,8 @@ class DirectionalPad(PositionedTouchControl):
             direction: False for direction in self.DIRECTIONS
         }
 
-        self._joystick_active: bool = False  # 摇杆是否已离开中心
-
-        self._current_position: tuple[float, float] = (x + width / 2, y + height / 2)
+        self._joystick_active = False
+        self._current_position = self.center
 
         # region 异步移动系统
         self._movement_task: asyncio.Task[None] | None = None
@@ -137,10 +136,8 @@ class DirectionalPad(PositionedTouchControl):
         """滑动半径系数设置"""
         self.swipehold_radius_factor = event.data
 
-        # 如果摇杆处于激活状态且有按键按下，立即移动到新的目标位置
-        if self._joystick_active and any(self.pressed_directions.values()):
-            new_target = self._get_target_position()
-            self._move_to(new_target, smooth=False)     
+        if any(self.pressed_directions.values()):
+            self._update_gesture()
 
     def set_movement_params(self, interval: int, max_steps: int):
         """设置平滑移动的参数"""
@@ -149,6 +146,11 @@ class DirectionalPad(PositionedTouchControl):
 
     def set_movement_mode(self, mode: str):
         self.config_manager.set_visible("pan_speed", mode == MovementMode.PAN.value)
+        if any(self.pressed_directions.values()):
+            # A slide may already have reached the click target. Finish that
+            # contact before applying the new mode to the still-held keys.
+            self._release_touch()
+            self._update_gesture()
 
     async def _pan_camera(self, target):
         # A keyboard direction represents velocity. Integrate elapsed time so
@@ -201,18 +203,46 @@ class DirectionalPad(PositionedTouchControl):
         factor = self.swipehold_radius_factor
         return self.center_x + dx * rx * factor, self.center_y + dy * ry * factor
 
-    def _move_to(self, target: tuple[float, float], smooth: bool = False):
+    def _press_at(self, position: tuple[float, float]) -> bool:
+        if self.pointer_id_manager.allocate(self) is None:
+            return False
+        self._joystick_active = True
+        self._current_position = position
+        self._emit_touch_event(AMotionEventAction.DOWN)
+        return True
+
+    def _release_touch(self) -> None:
+        if self._joystick_active:
+            self._emit_touch_event(AMotionEventAction.UP)
+            self.pointer_id_manager.release(self)
+            self._joystick_active = False
+            self._current_position = self.center
+
+    def _update_gesture(self) -> bool:
         self._cancel_movement_task()
+        target = self._get_target_position()
         mode = self.get_config_value("movement_mode")
+        if mode == MovementMode.INSTANT.value:
+            # Even a single MOVE from the center is a drag. Each click stays
+            # at its DOWN position until the direction or radius changes.
+            # Opposite keys lift the finger but keep both keys held so that
+            # releasing either one can press the remaining direction again.
+            if self._joystick_active and self._current_position == target:
+                return True
+            self._release_touch()
+            return target == self.center or self._press_at(target)
+
+        starting = not self._joystick_active
+        if starting and not self._press_at(self.center):
+            return False
         if mode == MovementMode.PAN.value:
-            if self._joystick_active:
-                self._movement_task = asyncio.create_task(self._pan_camera(target))
-        elif smooth and mode == MovementMode.SMOOTH.value:
+            self._movement_task = asyncio.create_task(self._pan_camera(target))
+        elif starting:
             self._movement_task = asyncio.create_task(self._smooth_move_to(target))
         else:
             self._current_position = target
-            if self._joystick_active:
-                self._emit_touch_event(AMotionEventAction.MOVE)
+            self._emit_touch_event(AMotionEventAction.MOVE)
+        return True
 
     async def _smooth_move_to(self, target: tuple[float, float]) -> None:
         start_x, start_y = self._current_position
@@ -230,11 +260,7 @@ class DirectionalPad(PositionedTouchControl):
 
     def stop_gesture(self) -> None:
         self._cancel_movement_task()
-        if self._joystick_active:
-            self._emit_touch_event(AMotionEventAction.UP)
-            self.pointer_id_manager.release(self)
-        self._joystick_active = False
-        self._current_position = self.center
+        self._release_touch()
         for direction in self.pressed_directions:
             self.pressed_directions[direction] = False
 
@@ -362,17 +388,9 @@ class DirectionalPad(PositionedTouchControl):
         direction = self.get_direction_from_key(key_combination)
         if direction:
             self.pressed_directions[direction] = True
-            target = self._get_target_position()
-            if not self._joystick_active:
-                pointer_id = self.pointer_id_manager.allocate(self)
-                if pointer_id is None:
-                    return False
-                self._joystick_active = True
-                self._current_position = self.center
-                self._emit_touch_event(AMotionEventAction.DOWN, position=self.center)
-                self._move_to(target, smooth=True)
-            else:
-                self._move_to(target, smooth=False)
+            if not self._update_gesture():
+                self.pressed_directions[direction] = False
+                return False
 
             # 这里可以调用具体的方向处理方法
             self.on_direction_triggered(direction, key_combination)
@@ -392,8 +410,7 @@ class DirectionalPad(PositionedTouchControl):
             if not any(self.pressed_directions.values()):
                 self.stop_gesture()
             else:
-                # 还有其他键按下: 更新目标位置并瞬移
-                self._move_to(self._get_target_position(), smooth=False)
+                self._update_gesture()
             # 这里可以调用具体的方向处理方法
             self.on_direction_released(direction, key_combination)
             return True
@@ -416,8 +433,5 @@ class DirectionalPad(PositionedTouchControl):
 
     def on_delete(self):
         """清理资源"""
-        # 取消异步任务
-        self._cancel_movement_task()
-        # 取消事件订阅
-        self.event_bus.unsubscribe_by_subscriber(self)
+        self.stop_gesture()
         return super().on_delete()
