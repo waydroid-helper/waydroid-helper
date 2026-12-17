@@ -327,6 +327,16 @@ class CommandParser:
 
     POINT_COMMANDS = {"click", "press", "release", "switch"}
 
+    @staticmethod
+    def split_actions(text: str) -> tuple[str, str, str]:
+        """Return the press block, original separator and release block.
+
+        The first release_actions marker can share a line with a command.
+        Split before processing lines during both import and execution so
+        a release still identifies its press by the same scaled coordinates.
+        """
+        return text.partition("release_actions")
+
     @classmethod
     def scale_coordinates(cls, text: str, sx: float, sy: float) -> str:
         """Scale only point arguments, keeping the original source editable.
@@ -356,7 +366,11 @@ class CommandParser:
                 return line
             return line[:start] + scaled + line[start + len(args):]
 
-        return "".join(scale_line(line) for line in text.splitlines(keepends=True))
+        def scale_block(block: str) -> str:
+            return "".join(scale_line(line) for line in block.splitlines(keepends=True))
+
+        press, separator, release = cls.split_actions(text)
+        return scale_block(press) + separator + scale_block(release)
 
     @staticmethod
     def parse_command_lines(lines: list[str]) -> list[Command]:
@@ -590,20 +604,10 @@ class Macro(BaseWidget):
 
     def on_macro_command_changed(self, config_manager):
         """当宏命令文本框内容改变时，解析并存储预解析的命令对象"""
-        parts = self.config_manager.get_value("macro_command").split(
-            "release_actions", 1
-        )
-
-        # 解析按下命令
-        self.press_commands = CommandParser.parse_command_lines(parts[0].strip().splitlines())
-
-        # 解析释放命令
-        if len(parts) > 1:
-            self.release_commands = CommandParser.parse_command_lines(
-                parts[1].strip().splitlines()
-            )
-        else:
-            self.release_commands = []
+        text = self.config_manager.get_value("macro_command")
+        press, _, release = CommandParser.split_actions(text)
+        self.press_commands = CommandParser.parse_command_lines(press.splitlines())
+        self.release_commands = CommandParser.parse_command_lines(release.splitlines())
 
     def restore_config(self, config, scale_x: float, scale_y: float) -> None:
         # A profile may be restored repeatedly at different canvas sizes.
