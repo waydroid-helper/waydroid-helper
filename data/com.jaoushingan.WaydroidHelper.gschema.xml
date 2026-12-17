@@ -87,6 +87,36 @@
     <key name="default-handler-mouse-hover" type="b">
       <default>false</default>
     </key>
+    <key name="profile-switch-1" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-2" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-3" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-4" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-5" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-6" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-7" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-8" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-9" type="s">
+      <default>''</default>
+    </key>
+    <key name="profile-switch-10" type="s">
+      <default>''</default>
+    </key>
   </schema>
   <schema id="com.jaoushingan.WaydroidHelper.Gamepad">
     <key name="name" type="s"><default>''</default></key>

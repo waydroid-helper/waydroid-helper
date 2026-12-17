@@ -339,3 +339,7 @@ class ContextMenuManager:
             lambda: self.parent_window.on_clear_widgets(None),
             self.parent_window.attach_widget_at_position,
         )
+
+    def load_layout_from_path(self, path: str, widget_factory: WidgetFactoryView) -> int:
+        """Load a layout from a JSON file path (callable programmatically)."""
+        return self.open_layout(path, widget_factory)

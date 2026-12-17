@@ -315,6 +315,7 @@ class MappingWindow(Adw.Window):
                 input_available=lambda: not self._is_closing and self.server.input_available(),
                 get_current_mode=lambda: self.current_mode,
                 switch_mode=self.switch_mode,
+                switch_to_profile=self.switch_to_profile,
                 toggle_widget_transparency=self.toggle_all_widgets_transparency,
                 clear_selections=self.clear_all_selections,
                 show_widget_creation_menu=self._show_widget_creation_menu,
@@ -590,6 +591,20 @@ class MappingWindow(Adw.Window):
             return True
         self.set_property("current-mode", new_mode)
         return True
+
+    def switch_to_profile(self, slot: int) -> None:
+        """Switch to a profile layout by slot number (1-10)."""
+        self.config.load_from_settings()
+        prop_name = f"profile_{slot}"
+        layout_path = self.config.profile_switch.get_property(prop_name)
+        display_digit = str(slot) if slot < 10 else "0"
+        if not layout_path:
+            self.show_notification(
+                _("No profile assigned to F1 + {0}").format(display_digit)
+            )
+            return
+        self.menu_manager.load_layout_from_path(layout_path, self.widget_factory)
+        self.show_notification(_("Profile {0} loaded").format(display_digit))
 
     def register_widget_key_mapping(
         self,

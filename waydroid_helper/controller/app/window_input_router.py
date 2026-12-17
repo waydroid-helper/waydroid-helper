@@ -44,6 +44,7 @@ class WindowInputRouterDependencies:
     input_available: Callable[[], bool]
     get_current_mode: Callable[[], str]
     switch_mode: Callable[[str], bool]
+    switch_to_profile: Callable[[int], None]
     toggle_widget_transparency: Callable[[], bool]
     clear_selections: Callable[[], None]
     show_widget_creation_menu: Callable[[float, float], None]
@@ -66,6 +67,20 @@ class WindowInputRouter:
         self._routed_keys: set[int] = set()
         self._routed_buttons: dict[int, int] = {}
         self._buttons = 0
+        self._f1_pressed = False
+        self._f1_digit_used = False
+        self._digit_keyvals = {
+            Gdk.KEY_1: 1,
+            Gdk.KEY_2: 2,
+            Gdk.KEY_3: 3,
+            Gdk.KEY_4: 4,
+            Gdk.KEY_5: 5,
+            Gdk.KEY_6: 6,
+            Gdk.KEY_7: 7,
+            Gdk.KEY_8: 8,
+            Gdk.KEY_9: 9,
+            Gdk.KEY_0: 10,
+        }
 
     def suspend_input(self):
         for code, owner in self._key_owners.items():
@@ -77,6 +92,8 @@ class WindowInputRouter:
 
     def forget_input(self):
         self._key_owners.clear()
+        self._f1_pressed = False
+        self._f1_digit_used = False
         self.suspend_input()
 
     def install(self) -> None:
@@ -276,9 +293,14 @@ class WindowInputRouter:
     def on_global_key_press(self, controller, keyval, keycode, state):
         current_mode = self._dependencies.get_current_mode()
         if self._dependencies.mode_controller.is_mode_switch_key(keyval):
-            self._dependencies.switch_mode(
-                self._dependencies.mode_controller.toggle(current_mode)
-            )
+            # Defer the mode toggle to F1 release so F1+digit profile
+            # switching can be detected while F1 is held.
+            self._f1_pressed = True
+            return True
+
+        if self._f1_pressed and keyval in self._digit_keyvals:
+            self._f1_digit_used = True
+            self._dependencies.switch_to_profile(self._digit_keyvals[keyval])
             return True
 
         if self._is_mapping_transparency_toggle_key(keyval):
@@ -327,6 +349,16 @@ class WindowInputRouter:
         return False
 
     def on_global_key_release(self, controller, keyval, keycode, state):
+        if self._dependencies.mode_controller.is_mode_switch_key(keyval):
+            if not self._f1_digit_used:
+                current_mode = self._dependencies.get_current_mode()
+                self._dependencies.switch_mode(
+                    self._dependencies.mode_controller.toggle(current_mode)
+                )
+            self._f1_pressed = False
+            self._f1_digit_used = False
+            return True
+
         if keycode not in self._routed_keys:
             return True
         self._routed_keys.remove(keycode)
