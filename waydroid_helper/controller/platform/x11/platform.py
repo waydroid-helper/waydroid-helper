@@ -5,12 +5,10 @@ X11 平台实现
 
 import ctypes
 import ctypes.util
-import threading
-import os
 from typing import Callable
 import time
 
-from gi.repository import GObject, Gdk, GLib, GdkX11, Gtk
+from gi.repository import GLib, GdkX11, Gtk
 
 from ..base import PlatformBase
 from waydroid_helper.util.log import logger
@@ -75,8 +73,9 @@ class X11Platform(PlatformBase):
         self._relative_pointer_callback = callback
     
     def cleanup(self):
-        """清理 X11 相关资源"""
-        pass
+        if self.pointer_locked:
+            self.unlock_pointer()
+        self.widget.remove_controller(self.motion_controller)
 
     def on_motion(self, controller, x, y):
         if not self.pointer_locked:

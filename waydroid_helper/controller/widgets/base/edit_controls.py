@@ -131,7 +131,7 @@ class EditControls:
         x, y, w, h = host.get_settings_button_bounds()
         center_x, center_y = x + w / 2, y + h / 2
 
-        symbol = getattr(host, "SETTINGS_SYMBOL", "gear")
+        symbol = host.SETTINGS_SYMBOL
         if symbol == "record":
             cr.set_source_rgba(.12, .14, .19, .94)
             cr.arc(center_x, center_y, w / 2, 0, math.tau)

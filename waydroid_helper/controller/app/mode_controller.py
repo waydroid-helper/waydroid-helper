@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 from gettext import gettext as _
-from typing import Callable, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from gi.repository import Gdk
 
-from waydroid_helper.controller.app import widget_capabilities as capabilities
 from waydroid_helper.controller.core.constants import APP_TITLE
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
+
+
+if TYPE_CHECKING:
+    from waydroid_helper.controller.widgets.base import BaseWidget
 
 
 class ModeController:
@@ -24,7 +27,7 @@ class ModeController:
         *,
         window,
         event_bus: EventBus,
-        iter_widgets: Callable[[], Iterable[object]],
+        iter_widgets: Callable[[], Iterable[BaseWidget]],
         clear_selections: Callable[[], None],
         restore_widget_opacity: Callable[[], bool],
         notify: Callable[[str], None],
@@ -39,7 +42,7 @@ class ModeController:
     def apply_mode(self, new_mode: str) -> None:
         mapping_mode = new_mode == self.MAPPING_MODE
         for child in self.iter_widgets():
-            capabilities.set_mapping_mode(child, mapping_mode)
+            child.set_mapping_mode(mapping_mode)
 
         if new_mode == self.MAPPING_MODE:
             self.clear_selections()

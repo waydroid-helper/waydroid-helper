@@ -1,7 +1,5 @@
 """Persist the normalized touch path. Recording belongs to the guest canvas."""
 
-from gi.repository import Gtk
-
 from waydroid_helper.controller.widgets.config import ConfigItem
 
 
@@ -17,14 +15,3 @@ class StrokeConfig(ConfigItem):
                 for point in value
             )
         )
-
-    def create_ui_widget(self, changed):
-        # The property remains in the layout for old profiles and is edited by
-        # the placement gesture, never through a second coordinate system.
-        return Gtk.Box(visible=False)
-
-    def get_value_from_ui(self, widget):
-        return self.value
-
-    def set_value_to_ui(self, widget, value):
-        pass

@@ -61,15 +61,14 @@ def _bool_to_str(b: bool, flag: int = 0) -> str:
         return "1" if b else "0"
     return str(b)
 
-def categorized_property(*, category=None, transform_in=None, transform_out=None, **kwargs):
-    """
-    包装 GObject.Property，增加 category 字段
-    """
-    prop = GObject.Property(**kwargs)
-    prop._category = category
-    prop._transform_in = transform_in if transform_in is not None else lambda x: x
-    prop._transform_out = transform_out if transform_out is not None else lambda x: str(x)
-    return prop
+class CategorizedProperty(GObject.Property):
+    """A GObject property with the conversion rules for its storage backend."""
+
+    def __init__(self, *, category: PropertyCategory, transform_in=None, transform_out=str, **kwargs):
+        super().__init__(**kwargs)
+        self.category = category
+        self.transform_in = transform_in or (lambda value: value)
+        self.transform_out = transform_out
 
 
 class PropertyModel(GObject.Object):
@@ -87,7 +86,7 @@ class PropertyModel(GObject.Object):
     privileged_state = GObject.Property(type=object)  # For privileged props
     waydroid_state = GObject.Property(type=object)  # For waydroid config props
     boot_completed = GObject.Property(type=bool, default=False)
-    multi_windows = categorized_property(
+    multi_windows = CategorizedProperty(
         type=bool,
         default=False,
         nick="persist.waydroid.multi_windows",
@@ -96,7 +95,7 @@ class PropertyModel(GObject.Object):
         transform_in=_str_to_bool,
         transform_out=partial(_bool_to_str, flag=1),
    )
-    cursor_on_subsurface = categorized_property(
+    cursor_on_subsurface = CategorizedProperty(
         type=bool,
         default=False,
         nick="persist.waydroid.cursor_on_subsurface",
@@ -105,7 +104,7 @@ class PropertyModel(GObject.Object):
         transform_in=_str_to_bool,
         transform_out=partial(_bool_to_str, flag=1),
     )
-    invert_colors = categorized_property(
+    invert_colors = CategorizedProperty(
         type=bool,
         default=False,
         nick="persist.waydroid.invert_colors",
@@ -114,7 +113,7 @@ class PropertyModel(GObject.Object):
         transform_in=_str_to_bool,
         transform_out=partial(_bool_to_str, flag=1),
     )
-    suspend = categorized_property(
+    suspend = CategorizedProperty(
         type=bool,
         default=False,
         nick="persist.waydroid.suspend",
@@ -123,7 +122,7 @@ class PropertyModel(GObject.Object):
         transform_in=_str_to_bool,
         transform_out=partial(_bool_to_str, flag=1),
     )
-    uevent = categorized_property(
+    uevent = CategorizedProperty(
         type=bool,
         default=False,
         nick="persist.waydroid.uevent",
@@ -132,7 +131,7 @@ class PropertyModel(GObject.Object):
         transform_in=_str_to_bool,
         transform_out=partial(_bool_to_str, flag=1),
     )
-    fake_touch = categorized_property(
+    fake_touch = CategorizedProperty(
         type=str,
         default="",
         nick="persist.waydroid.fake_touch",
@@ -140,7 +139,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PERSIST,
     )
     
-    fake_wifi = categorized_property(
+    fake_wifi = CategorizedProperty(
         type=str,
         default="",
         nick="persist.waydroid.fake_wifi",
@@ -148,7 +147,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PERSIST,
     )
 
-    height_padding = categorized_property(
+    height_padding = CategorizedProperty(
         type=str,
         default="",
         nick="persist.waydroid.height_padding",
@@ -156,7 +155,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PERSIST,
     )
     
-    width_padding = categorized_property(
+    width_padding = CategorizedProperty(
         type=str,
         default="",
         nick="persist.waydroid.width_padding",
@@ -164,7 +163,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PERSIST,
     )
     
-    height = categorized_property(
+    height = CategorizedProperty(
         type=str,
         default="",
         nick="persist.waydroid.height",
@@ -172,7 +171,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PERSIST,
     )
     
-    width = categorized_property(
+    width = CategorizedProperty(
         type=str,
         default="",
         nick="persist.waydroid.width",
@@ -180,7 +179,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PERSIST,
     )
 
-    qemu_hw_mainkeys = categorized_property(
+    qemu_hw_mainkeys = CategorizedProperty(
         type=bool,
         default=False,
         nick="qemu.hw.mainkeys",
@@ -190,7 +189,7 @@ class PropertyModel(GObject.Object):
         transform_out=partial(_bool_to_str, flag=2),
     )
 
-    ro_product_brand = categorized_property(
+    ro_product_brand = CategorizedProperty(
         type=str,
         default="",
         nick="ro.product.brand",
@@ -198,7 +197,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PRIVILEGED,
     )
 
-    ro_product_manufacturer = categorized_property(
+    ro_product_manufacturer = CategorizedProperty(
         type=str,
         default="",
         nick="ro.product.manufacturer",
@@ -206,7 +205,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PRIVILEGED,
     )
     
-    ro_product_model = categorized_property(
+    ro_product_model = CategorizedProperty(
         type=str,
         default="",
         nick="ro.product.model",
@@ -214,7 +213,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PRIVILEGED,
     )
     
-    ro_product_device = categorized_property(
+    ro_product_device = CategorizedProperty(
         type=str,
         default="",
         nick="ro.product.device",
@@ -222,7 +221,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.PRIVILEGED,
     )
 
-    mount_overlays = categorized_property(
+    mount_overlays = CategorizedProperty(
         type=bool,
         default=True,
         nick="mount_overlays",
@@ -232,7 +231,7 @@ class PropertyModel(GObject.Object):
         transform_out=partial(_bool_to_str, flag=0),
     )
     
-    auto_adb = categorized_property(
+    auto_adb = CategorizedProperty(
         type=bool,
         default=False,
         nick="auto_adb",
@@ -242,7 +241,7 @@ class PropertyModel(GObject.Object):
         transform_out=partial(_bool_to_str, flag=0),
     )
 
-    images_path = categorized_property(
+    images_path = CategorizedProperty(
         type=str,
         default="/var/lib/waydroid/images",
         nick="images_path",
@@ -250,7 +249,7 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.WAYDROID,
     )
 
-    gpu = categorized_property(
+    gpu = CategorizedProperty(
         type=str,
         default="",
         nick="drm_device",
@@ -258,98 +257,56 @@ class PropertyModel(GObject.Object):
         category=PropertyCategory.WAYDROID,
     )
 
+    # GTK exposes canonical hyphenated names while Python callers also use
+    # underscores. Index the declared descriptors once, keeping GTK's property
+    # order when enumerating the settings in a category.
+    _definitions = {
+        name: prop for name, prop in locals().items() if isinstance(prop, CategorizedProperty)
+    }
+
     def __init__(self):
         super().__init__()
-        # self._properties: Dict[str, Any] = {}
-        # self._property_definitions: Dict[str, PropertyDefinition] = {}
-        # self._change_listeners: Set[Callable[[str, Any], None]] = set()
         self.set_property("state", ModelState.UNINITIALIZED)
         self.set_property("privileged-state", ModelState.UNINITIALIZED)
         self.set_property("waydroid-state", ModelState.UNINITIALIZED)
-        # self._setup_property_definitions()
-    
-    
+
+    def _definition(self, name: str) -> CategorizedProperty | None:
+        return self._definitions.get(name.replace("-", "_"))
+
     def get_property_raw_value(self, name: str) -> Any:
-        """Get current property value"""
-        prop = self.get_property(name)
-        attr_name = name.replace("-", "_")
-        prop_obj = getattr(PropertyModel, attr_name, None)
-        if prop_obj is None:
-            logger.warning(f"Unknown property: {name}")
+        definition = self._definition(name)
+        if definition is None:
+            logger.warning("Unknown property: %s", name)
             return None
-        return prop_obj._transform_out(prop)
-    
+        return definition.transform_out(self.get_property(name))
+
     def set_property_raw_value(self, name: str, raw_value: str) -> bool:
-        """
-        Set property value and emit change signal.
-        Returns True if value was changed, False if it was the same.
-        """
-
-        attr_name = name.replace("-", "_")
-        prop_obj = getattr(PropertyModel, attr_name, None)
-        if prop_obj is None:
-            logger.warning(f"Unknown property: {name}")
+        definition = self._definition(name)
+        if definition is None:
+            logger.warning("Unknown property: %s", name)
             return False
-        self.set_property(name, prop_obj._transform_in(raw_value))
+        self.set_property(name, definition.transform_in(raw_value))
         return True
-    
-    # def _emit_property_changed(self, name: str, value: Any):
-    #     """Emit property changed signal to all listeners"""
-    #     for listener in self._change_listeners:
-    #         try:
-    #             listener(name, value)
-    #         except Exception as e:
-    #             logger.error(f"Error in property change listener: {e}")
-    
-    # def add_change_listener(self, listener: Callable[[str, Any], None]):
-    #     """Add a listener for property changes"""
-    #     self._change_listeners.add(listener)
-    
-    # def remove_change_listener(self, listener: Callable[[str, Any], None]):
-    #     """Remove a property change listener"""
-    #     self._change_listeners.discard(listener)
-    
-    def get_persist_properties(self):
-        """Get all persist properties (non-privileged)"""
 
-        props = self.list_properties()
-        result = []
-        for prop in props:
-            attr_name = prop.name.replace("-", "_")
-            prop_obj = getattr(PropertyModel, attr_name, None)
-            if prop_obj is not None and getattr(prop_obj, "_category", None) == PropertyCategory.PERSIST:
-                result.append(prop)
-        return result
-    
+    def properties_in(self, category: PropertyCategory):
+        return [
+            prop for prop in self.list_properties()
+            if (definition := self._definition(prop.name)) and definition.category == category
+        ]
+
+    def get_persist_properties(self):
+        return self.properties_in(PropertyCategory.PERSIST)
+
     def get_privileged_properties(self):
-        """Get all privileged properties"""
-        props = self.list_properties()
-        result = []
-        for prop in props:
-            attr_name = prop.name.replace("-", "_")
-            prop_obj = getattr(PropertyModel, attr_name, None)
-            if prop_obj is not None and getattr(prop_obj, "_category", None) == PropertyCategory.PRIVILEGED:
-                result.append(prop)
-        return result
+        return self.properties_in(PropertyCategory.PRIVILEGED)
 
     def get_waydroid_properties(self):
-        """Get all waydroid config properties"""
-        props = self.list_properties()
-        result = []
-        for prop in props:
-            attr_name = prop.name.replace("-", "_")
-            prop_obj = getattr(PropertyModel, attr_name, None)
-            if prop_obj is not None and getattr(prop_obj, "_category", None) == PropertyCategory.WAYDROID:
-                result.append(prop)
-        return result
+        return self.properties_in(PropertyCategory.WAYDROID)
 
     def reset_to_defaults(self, category: PropertyCategory):
-        props = self.list_properties()
-        for prop in props:
-            attr_name = prop.name.replace("-", "_")
-            prop_obj = getattr(PropertyModel, attr_name, None)
-            if prop_obj is not None and getattr(prop_obj, "_category", None) == category:
-                self.set_property(prop.name, prop.get_default_value())
+        for prop in self.properties_in(category):
+            self.set_property(prop.name, prop.get_default_value())
+
 
 class SessionModel(GObject.Object):
     """

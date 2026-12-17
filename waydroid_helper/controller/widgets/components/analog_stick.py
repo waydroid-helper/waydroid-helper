@@ -6,6 +6,7 @@ from gettext import gettext as _, pgettext
 
 from gi.repository import GLib
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion
 from waydroid_helper.controller.core.camera_pan import (
     CameraPanSession,
@@ -33,9 +34,9 @@ def _stick_resize_strategy(stick):
 
 @Resizable(resize_strategy=_stick_resize_strategy)
 class AnalogStick(PanAnchorMixin, TouchControl):
+    SPEC = SPECS["analogstick"]
     CENTER_MAPPING_HINT = True
     MAPPING_MODE_WIDTH = MAPPING_MODE_HEIGHT = 54
-    EMBEDDED_ONLY = True
     DEFAULT_STICK = "left"
     DEFAULT_ACTION = "move"
     LOOK_KNOB_RADIUS = 24
@@ -95,7 +96,6 @@ class AnalogStick(PanAnchorMixin, TouchControl):
                 sensitive=self.DEFAULT_ACTION == "look",
             )
         )
-        self._setup_pan_anchor()
         self.device = None
         self.vector = (0.0, 0.0)
         self.timer = 0
@@ -110,6 +110,7 @@ class AnalogStick(PanAnchorMixin, TouchControl):
             reset_delay_ms=0.0,
             recenter=True,
         )
+        self._setup_pan_anchor(self._pan_session, self._cancel_pan_followup)
         self.add_config_change_callback("action", self._on_pan_config_changed)
         self.add_config_change_callback("recenter", self._on_pan_config_changed)
         self.add_config_change_callback("reset_delay_ms", self._on_pan_config_changed)
@@ -374,6 +375,7 @@ class AnalogStick(PanAnchorMixin, TouchControl):
 
 
 class RightStick(AnalogStick):
+    SPEC = SPECS["rightstick"]
     WIDGET_NAME = _("Right stick")
     PLACED_HINT = _(
         "Place the right stick where you swipe to turn the camera"

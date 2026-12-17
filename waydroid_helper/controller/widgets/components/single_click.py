@@ -6,6 +6,7 @@
 
 from gettext import pgettext
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
@@ -23,6 +24,7 @@ class SingleClick(BaseWidget):
 
     # 组件元数据
     EDIT_REGION_NAME = "按键映射"
+    SPEC = SPECS["singleclick"]
     WIDGET_NAME = pgettext("Controller Widgets", "Single Click")
     PLACED_HINT = pgettext(
         "Controller Widgets",

@@ -3,27 +3,18 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any
 
 from waydroid_helper.controller.core.key_system import Key, KeyCombination, KeyRegistry
+from waydroid_helper.controller.widgets.spec import Bindings
 
-
-@runtime_checkable
-class KeyLayoutProvider(Protocol):
-    def get_layout_key_mappings(self) -> set[KeyCombination]:
-        ...
-
-
-@runtime_checkable
-class DirectionalKeyLayoutProvider(Protocol):
-    def get_layout_direction_keys(self) -> dict[str, KeyCombination | None]:
-        ...
+if TYPE_CHECKING:
+    from waydroid_helper.controller.widgets.base import BaseWidget
 
 
 class WidgetLayoutKeyCodec:
     """Keeps layout key mapping shape out of UI menu code."""
 
-    DIRECTIONAL_PAD_TYPE = "directionalpad"
     DIRECTION_KEYS_FIELD = "direction_keys"
     DEFAULT_KEYS_FIELD = "default_keys"
     DIRECTIONS = ("up", "down", "left", "right")
@@ -48,20 +39,23 @@ class WidgetLayoutKeyCodec:
                 keys.append(key)
         return KeyCombination(keys) if keys else None
 
-    def serialize_widget_keys(self, widget_type: str, widget: Any) -> dict[str, Any]:
-        if widget_type == self.DIRECTIONAL_PAD_TYPE:
-            return self._serialize_directional_pad_keys(widget)
-
-        if hasattr(widget, "get_layout_binding_rows"):
-            return {"binding_rows": {
-                direction: [self.serialize_key_combination(c) for c in sorted(keys, key=str)]
-                for direction, keys in widget.get_layout_binding_rows().items()
+    def serialize_widget_keys(self, widget: BaseWidget) -> dict[str, Any]:
+        # The legacy D-pad format stores one chord per direction. Paired
+        # controls retain all chords assigned to either row in older layouts.
+        rows = widget.get_layout_binding_rows()
+        if widget.SPEC.bindings == Bindings.DIRECTIONS:
+            return {self.DIRECTION_KEYS_FIELD: {
+                name: self.serialize_key_combination(next(iter(rows[name]), None))
+                for name in self.DIRECTIONS
             }}
 
-        if not isinstance(widget, KeyLayoutProvider):
-            return {}
+        if widget.SPEC.bindings == Bindings.ROWS:
+            return {"binding_rows": {
+                direction: [self.serialize_key_combination(c) for c in sorted(keys, key=str)]
+                for direction, keys in rows.items()
+            }}
 
-        default_keys = widget.get_layout_key_mappings()
+        default_keys = rows["default"]
         if not default_keys:
             return {}
 
@@ -74,15 +68,15 @@ class WidgetLayoutKeyCodec:
 
     def apply_widget_keys_to_create_kwargs(
         self,
-        widget_type: str,
+        bindings: Bindings,
         widget_data: dict[str, Any],
         create_kwargs: dict[str, Any],
     ) -> None:
-        if widget_type == self.DIRECTIONAL_PAD_TYPE:
+        if bindings == Bindings.DIRECTIONS:
             self._apply_directional_pad_keys(widget_data, create_kwargs)
             return
 
-        if widget_type in ("scroll", "pinch") and "binding_rows" in widget_data:
+        if bindings == Bindings.ROWS and "binding_rows" in widget_data:
             rows = widget_data["binding_rows"]
             create_kwargs["binding_rows"] = {
                 d: {combo for names in rows.get(d, [])
@@ -97,23 +91,6 @@ class WidgetLayoutKeyCodec:
             if key_combination:
                 default_keys.append(key_combination)
         create_kwargs[self.DEFAULT_KEYS_FIELD] = default_keys
-
-    def _serialize_directional_pad_keys(self, widget: Any) -> dict[str, Any]:
-        if not isinstance(widget, DirectionalKeyLayoutProvider):
-            return {}
-
-        direction_keys = widget.get_layout_direction_keys()
-        if not direction_keys:
-            return {}
-
-        return {
-            self.DIRECTION_KEYS_FIELD: {
-                direction: self.serialize_key_combination(
-                    direction_keys.get(direction)
-                )
-                for direction in self.DIRECTIONS
-            }
-        }
 
     def _apply_directional_pad_keys(
         self,

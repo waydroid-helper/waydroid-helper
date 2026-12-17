@@ -27,14 +27,15 @@ class OperationKind(str, Enum):
     UNINSTALL = "uninstall"
 
 
-HOOK_PHASES = (
-    "pre_install",
-    "post_install",
-    "pre_upgrade",
-    "post_upgrade",
-    "pre_remove",
-    "post_remove",
-)
+_PHASE_STEPS = {
+    "pre_install": lambda hooks: hooks.pre_install,
+    "post_install": lambda hooks: hooks.post_install,
+    "pre_upgrade": lambda hooks: hooks.pre_upgrade,
+    "post_upgrade": lambda hooks: hooks.post_upgrade,
+    "pre_remove": lambda hooks: hooks.pre_remove,
+    "post_remove": lambda hooks: hooks.post_remove,
+}
+HOOK_PHASES = tuple(_PHASE_STEPS)
 
 
 @dataclass(frozen=True)
@@ -139,12 +140,7 @@ class HooksSpec:
             raise ValueError("seccomp_allow expects a list of syscall names")
         return cls(
             props={str(k): str(v) for k, v in (raw.get("props") or {}).items()},
-            pre_install=list(raw.get("pre_install") or []),
-            post_install=list(raw.get("post_install") or []),
-            pre_upgrade=list(raw.get("pre_upgrade") or []),
-            post_upgrade=list(raw.get("post_upgrade") or []),
-            pre_remove=list(raw.get("pre_remove") or []),
-            post_remove=list(raw.get("post_remove") or []),
+            **{phase: list(raw.get(phase) or []) for phase in HOOK_PHASES},
             notices={str(k): str(v) for k, v in (raw.get("notices") or {}).items()},
             seccomp_allow=tuple(syscalls),
             systemd_user=SystemdUserHooks.from_dict(raw.get("systemd_user", {})),
@@ -153,12 +149,7 @@ class HooksSpec:
     def to_dict(self) -> dict[str, Any]:
         return {
             "props": dict(self.props),
-            "pre_install": list(self.pre_install),
-            "post_install": list(self.post_install),
-            "pre_upgrade": list(self.pre_upgrade),
-            "post_upgrade": list(self.post_upgrade),
-            "pre_remove": list(self.pre_remove),
-            "post_remove": list(self.post_remove),
+            **{phase: self.phase_steps(phase) for phase in HOOK_PHASES},
             "notices": dict(self.notices),
             "seccomp_allow": list(self.seccomp_allow),
             "systemd_user": {
@@ -168,7 +159,8 @@ class HooksSpec:
         }
 
     def phase_steps(self, phase: str) -> list[dict[str, Any]]:
-        return list(getattr(self, phase, []))
+        steps = _PHASE_STEPS.get(phase)
+        return list(steps(self)) if steps else []
 
     def active_phases(self) -> list[str]:
         return [phase for phase in HOOK_PHASES if self.phase_steps(phase)]

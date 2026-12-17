@@ -68,7 +68,8 @@ async def _content_pipe(serial, user, package, command, uri):
 
 
 class HostIme:
-    def __init__(self, window):
+    def __init__(self, window, on_ime_changed):
+        self._on_ime_changed = on_ime_changed
         self.window = window
         self.editor = None
         self.writer = None
@@ -177,7 +178,7 @@ class HostIme:
             private = editor["private"] or purpose in (Gtk.InputPurpose.PASSWORD, Gtk.InputPurpose.PIN)
             self.context.props.input_purpose = purpose
             self.context.props.input_hints = Gtk.InputHints.PRIVATE if private else Gtk.InputHints(0)
-        self.window._ime_changed(editor is not None)
+        self._on_ime_changed(editor is not None)
         self.sync_focus()
 
     def sync_focus(self, *_):

@@ -4,15 +4,16 @@ from enum import Enum
 from gettext import pgettext
 from typing import TYPE_CHECKING, Any
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.widgets.base import control_art as art
 
 if TYPE_CHECKING:
-    from cairo import Context, Surface
     from waydroid_helper.controller.platform import PlatformBase
 
 from waydroid_helper.controller.android.input import (AMotionEventAction,
                                                       AMotionEventButtons)
+from waydroid_helper.controller.core.event_bus import AimHandoff
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
@@ -45,6 +46,7 @@ class Fire(BaseWidget):
     MAPPING_MODE_WIDTH = 30
     MAPPING_MODE_HEIGHT = 30
     EDIT_REGION_NAME = "按键映射"
+    SPEC = SPECS["fire"]
     WIDGET_NAME = pgettext("Controller Widgets", "Fire")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -205,18 +207,9 @@ class Fire(BaseWidget):
         )
         
     def _on_mouse_button_changed(self, key: str, value: str, restoring: bool) -> None:
-        # Mapping ownership is injected with the widget runtime. The component
-        # never reaches through its GTK root to discover application services.
-        key_mapping_manager = self.runtime_context.key_mapping_service
-        key_mapping_manager.unsubscribe(self)
-        if value == "right":
-            right_mouse_key = KeyCombination([self.key_registry.get_by_name("Mouse_Right")])
-            self.final_keys = set([right_mouse_key])
-            key_mapping_manager.subscribe(self, right_mouse_key)
-        else:
-            left_mouse_key = KeyCombination([self.key_registry.get_by_name("Mouse_Left")])
-            self.final_keys = set([left_mouse_key])
-            key_mapping_manager.subscribe(self, left_mouse_key)
+        name = "Mouse_Right" if value == "right" else "Mouse_Left"
+        self.final_keys = {KeyCombination([self.key_registry.get_by_name(name)])}
+        self.sync_key_mappings()
         self.queue_draw()
 
     def _on_enable_drag_shot_changed(
@@ -295,19 +288,12 @@ class Fire(BaseWidget):
 
     async def _wait_for_aim_handoff(
         self, event_type: EventType
-    ) -> dict[str, Any] | None:
+    ) -> AimHandoff | None:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[bool] = loop.create_future()
-        payload: dict[str, Any] = {
-            "owner": self,
-            "target": self._active_aim_source,
-            "future": future,
-            "handled": False,
-            "pointer_platform": self.platform,
-        }
-
+        payload = AimHandoff(self, self._active_aim_source, self.platform, future)
         self.event_bus.emit(Event(event_type, self, payload))
-        if not payload["handled"]:
+        if not payload.handled:
             return None
 
         try:
@@ -319,14 +305,9 @@ class Fire(BaseWidget):
             return None
 
     def _request_aim_resume_without_wait(self) -> bool:
-        payload: dict[str, Any] = {
-            "owner": self,
-            "target": self._active_aim_source,
-            "handled": False,
-            "pointer_platform": self.platform,
-        }
+        payload = AimHandoff(self, self._active_aim_source, self.platform)
         self.event_bus.emit(Event(EventType.AIM_RESUME_REQUEST, self, payload))
-        return bool(payload["handled"])
+        return bool(payload.handled)
 
     def _adopt_pointer_session_for_drag(self, pointer_platform: Any) -> bool:
         """Route an already-locked Aim pointer session to Fire.
@@ -503,7 +484,7 @@ class Fire(BaseWidget):
                 return
 
             aim_suspended = True
-            handoff_platform = handoff.get("pointer_platform")
+            handoff_platform = handoff.pointer_platform
             if not self.aim_triggered:
                 # Aim exited during the handoff after transferring ownership to
                 # Fire. Bind the handed-off platform so cleanup destroys the

@@ -5,11 +5,13 @@
 """
 
 import asyncio
+import re
 from abc import ABC, abstractmethod
 from gettext import pgettext
 from typing import NamedTuple
 
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.android import AMotionEventAction
 from waydroid_helper.controller.widgets.base.touch_control import emit_primary_touch
@@ -323,6 +325,53 @@ class OtherCommand(Command):
 class CommandParser:
     """命令解析器 - 负责解析命令字符串为命令对象"""
 
+    POINT_COMMANDS = {"click", "press", "release", "switch"}
+
+    @staticmethod
+    def split_actions(text: str) -> tuple[str, str, str]:
+        """Return the press block, original separator and release block.
+
+        The first release_actions marker can share a line with a command.
+        Split before processing lines during both import and execution so
+        a release still identifies its press by the same scaled coordinates.
+        """
+        return text.partition("release_actions")
+
+    @classmethod
+    def scale_coordinates(cls, text: str, sx: float, sy: float) -> str:
+        """Scale only point arguments, keeping the original source editable.
+
+        Key lists and touch coordinates both use commas. Retain whitespace,
+        case, comments and group delimiters instead of serializing commands
+        back from their execution objects. A toggle group contains two lists
+        of commands, separated by a pipe, with semicolons inside each list.
+        """
+        if sx == sy == 1:
+            return text
+
+        def point(match: re.Match) -> str:
+            x, y = match.groups()
+            return f"{int(int(x) * sx)},{int(int(y) * sy)}"
+
+        def scale_line(line: str) -> str:
+            command, sep, args = line.partition("#")[0].lstrip().partition(" ")
+            if not sep:
+                return line
+            start = len(line) - len(line.lstrip()) + len(command) + 1
+            if command.lower() == "toggle_group":
+                scaled = "".join(scale_line(part) for part in re.split(r"([;|])", args))
+            elif command.lower() in cls.POINT_COMMANDS:
+                scaled = re.sub(r"(?<!\S)(-?\d+),(-?\d+)(?!\S)", point, args)
+            else:
+                return line
+            return line[:start] + scaled + line[start + len(args):]
+
+        def scale_block(block: str) -> str:
+            return "".join(scale_line(line) for line in block.splitlines(keepends=True))
+
+        press, separator, release = cls.split_actions(text)
+        return scale_block(press) + separator + scale_block(release)
+
     @staticmethod
     def parse_command_lines(lines: list[str]) -> list[Command]:
         """解析命令行列表为Command对象列表"""
@@ -340,7 +389,7 @@ class CommandParser:
             # 处理参数
             if command_type in ["key_press", "key_release", "key_switch"] and args_str:
                 args = [k.strip() for k in args_str.split(",")]
-            elif command_type in ["click", "press", "release", "switch"] and args_str:
+            elif command_type in CommandParser.POINT_COMMANDS and args_str:
                 args = args_str.split()
             elif command_type == "toggle_group" and args_str:
                 args = [args_str]  # toggle_group 需要保持完整字符串，在工厂中再分割
@@ -450,6 +499,8 @@ class Macro(BaseWidget):
     """宏按钮组件 - 圆形半透明按钮"""
 
     # 组件元数据
+    SPEC = SPECS["macro"]
+    SETTINGS_SYMBOL = "pencil"
     EDIT_REGION_NAME = "按键映射"
     WIDGET_NAME = pgettext("Controller Widgets", "Macro")
     PLACED_HINT = pgettext(
@@ -553,22 +604,19 @@ class Macro(BaseWidget):
 
     def on_macro_command_changed(self, config_manager):
         """当宏命令文本框内容改变时，解析并存储预解析的命令对象"""
-        parts = self.config_manager.get_value("macro_command").split(
-            "release_actions", 1
-        )
+        text = self.config_manager.get_value("macro_command")
+        press, _, release = CommandParser.split_actions(text)
+        self.press_commands = CommandParser.parse_command_lines(press.splitlines())
+        self.release_commands = CommandParser.parse_command_lines(release.splitlines())
 
-        # 解析按下命令
-        self.press_commands = CommandParser.parse_command_lines(parts[0].strip().splitlines())
-
-        # 解析释放命令
-        if len(parts) > 1:
-            self.release_commands = CommandParser.parse_command_lines(
-                parts[1].strip().splitlines()
-            )
-        else:
-            self.release_commands = []
-
-    SETTINGS_SYMBOL = "pencil"
+    def restore_config(self, config, scale_x: float, scale_y: float) -> None:
+        # A profile may be restored repeatedly at different canvas sizes.
+        # Copy only the changed leaf and its parent to keep source coordinates.
+        item = config.get("macro_command", {})
+        if isinstance(item.get("value"), str):
+            value = CommandParser.scale_coordinates(item["value"], scale_x, scale_y)
+            config = {**config, "macro_command": {**item, "value": value}}
+        super().restore_config(config, scale_x, scale_y)
 
     def draw_widget_content(self, cr, width, height):
         from waydroid_helper.controller.widgets.base import control_art as art

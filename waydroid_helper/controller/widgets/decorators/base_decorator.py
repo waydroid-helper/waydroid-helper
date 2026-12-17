@@ -36,71 +36,24 @@ class WidgetDecorator:
         return self.BEHAVIOR_CONTRACTS
 
 
-def _apply_widget_decorator(widget, decorator: WidgetDecorator) -> None:
-    for contract in decorator.iter_behavior_contracts():
-        widget.register_widget_behavior(contract, decorator)
-
-
 def widget_decorator(decorator_class):
-    """装饰器工厂函数，用于创建类装饰器"""
+    """Install the behavior after the component has built its own state."""
 
-    def class_decorator(widget_class):
-        """类装饰器"""
-        original_init = widget_class.__init__
+    def configure(widget_class=None, **options):
+        def decorate(cls):
+            original_init = cls.__init__
 
-        @wraps(original_init)
-        def new_init(self, *args, **kwargs):
-            # 先调用原始的初始化
-            original_init(self, *args, **kwargs)
+            @wraps(original_init)
+            def initialize(self, *args, **kwargs):
+                original_init(self, *args, **kwargs)
+                behavior = decorator_class(self, **options)
+                for contract in behavior.iter_behavior_contracts():
+                    self.register_widget_behavior(contract, behavior)
 
-            decorator_instance = decorator_class(self)
-            _apply_widget_decorator(self, decorator_instance)
+            cls.__init__ = initialize
+            return cls
 
-        widget_class.__init__ = new_init
-        return widget_class
+        # Both @Editable and @Editable(max_keys=1) use the same installer.
+        return decorate if widget_class is None else decorate(widget_class)
 
-    return class_decorator
-
-
-def parameterized_widget_decorator(decorator_class):
-    """参数化装饰器工厂函数，支持带参数的装饰器"""
-
-    def decorator_factory(*args, **kwargs):
-        """装饰器工厂，可以带参数调用，也可以不带参数调用"""
-
-        # 如果第一个参数是类，说明是不带参数的装饰器使用
-        if len(args) == 1 and len(kwargs) == 0 and isinstance(args[0], type):
-            # 不带参数的使用方式: @SomeDecorator
-            widget_class = args[0]
-            return _create_parameterized_decorator(decorator_class, {})(widget_class)
-        else:
-            # 带参数的使用方式: @SomeDecorator(param1=value1, param2=value2)
-            def parametrized_decorator(widget_class):
-                return _create_parameterized_decorator(decorator_class, kwargs)(
-                    widget_class
-                )
-
-            return parametrized_decorator
-
-    return decorator_factory
-
-
-def _create_parameterized_decorator(decorator_class, decorator_kwargs):
-    """创建参数化装饰器的内部函数"""
-
-    def class_decorator(widget_class):
-        """类装饰器"""
-        original_init = widget_class.__init__
-
-        @wraps(original_init)
-        def new_init(self, *args, **kwargs):
-            # 先调用原始的初始化
-            original_init(self, *args, **kwargs)
-
-            decorator_instance = decorator_class(self, **decorator_kwargs)
-            _apply_widget_decorator(self, decorator_instance)
-
-        widget_class.__init__ = new_init
-        return widget_class
-
-    return class_decorator
+    return configure

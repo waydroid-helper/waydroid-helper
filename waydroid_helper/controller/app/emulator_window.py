@@ -5,6 +5,7 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+from waydroid_helper.controller.widgets.spec import EditingContext
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.android.input import AKeyEventAction, AMotionEventAction
 from waydroid_helper.controller.android.keycodes import AKeyCode
@@ -64,6 +65,10 @@ class EmulatorWindow(MappingWindow):
         self.fixed.set_visible(False)
         overlay.add_overlay(self.fixed)
         overlay.set_focusable(True)
+        return overlay
+
+    def control_display(self):
+        return self.session.socket
 
     def setup_window(self):
         # The emulator uses a display-specific application ID. Register the
@@ -90,19 +95,28 @@ class EmulatorWindow(MappingWindow):
         self.last_display_mode = load_display_mode(
             self.preferences, "emulator-last-display-mode"
         )
-        self.tools = EmulatorTools(self)
-        self.recorder = InputRecording(self, on_recording_changed=self._sync_input_route)
+        self.tools = EmulatorTools(self, self.adb)
+        self.recorder = InputRecording(
+            self,
+            read_input_windows=self.adb.read_input_windows,
+            on_recording_changed=self._sync_input_route,
+        )
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
             self.gamepad = GamepadInput(self, self._redraw_controls)
         profiles = app_config_dir() / "profiles"
-        self.profiles = ProfileWorkspace(self, profiles)
+        self._editor_refresh = 0
+        self.profiles = ProfileWorkspace(
+            profiles,
+            capture=lambda: self.layout_service.serialize_layout(self.workspace_manager.iter_widgets()),
+            restore=lambda data: self.layout_service.restore_layout(
+                data, self.widget_factory, lambda: self.on_clear_widgets(None), self.attach_widget_at_position
+            ),
+            release_input=self._release_mapping_input,
+        )
         self.foreground_package = "home"
         self.profile_dialog = None
-        self.connect("notify::is-active", self._on_input_focus_changed)
-        if self.find_property("visible-dialog"):
-            self.connect("notify::visible-dialog", self._on_input_focus_changed)
         self.preferences.connect(
             "changed::emulator-hint-opacity", self._sync_hint_opacity
         )
@@ -111,9 +125,9 @@ class EmulatorWindow(MappingWindow):
         self.mini_width = None
         self._pending_resize = 0
         self.android_tasks = None
-        self.host_ime = HostIme(self)
+        self.host_ime = HostIme(self, self._ime_changed)
         self.ime_setup = DesktopImeSetup(self, self.host_ime)
-        self.toolbar = EmulatorToolbar(self)
+        self.toolbar = EmulatorToolbar(self, self.adb)
         self.status_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL,
             spacing=6,
@@ -222,6 +236,11 @@ class EmulatorWindow(MappingWindow):
             "items-changed", lambda *_: self.queue_editor_refresh()
         )
         self.startup = None
+        return self.viewport.guest
+
+    def start_window(self):
+        if self.find_property("visible-dialog"):
+            self.connect("notify::visible-dialog", self._on_input_focus_changed)
         self.connect("map", self._on_map)
         self.switch_mode(self.MAPPING_MODE)
 
@@ -350,24 +369,24 @@ class EmulatorWindow(MappingWindow):
             mode = self.selected_display_mode()
             address = await self._start_with_display_mode(mode)
             service = self.scrcpy_lifecycle
-            service.adb_helper.serial = f"{address}:5555"
-            await self._wait_for_adb_authorization(service.adb_helper)
-            await apply_android_mode(service.adb_helper.serial, mode)
+            self.adb.serial = f"{address}:5555"
+            await self._wait_for_adb_authorization(self.adb)
+            await apply_android_mode(self.adb.serial, mode)
             self._set_active_display_mode(mode)
             service.start()
             self.android_tasks = AndroidTasks(
-                service.adb_helper.serial,
+                self.adb.serial,
                 self._tasks_changed,
                 self.show_notification,
                 unavailable=lambda: self.toolbar.tabs.update_tasks([], 0),
             )
             observer = asyncio.create_task(self.android_tasks.observe())
             try:
-                await self.tools.location.attach(service.adb_helper.serial)
+                await self.tools.location.attach(self.adb.serial)
             except Exception as error:
                 logger.exception("Could not restore virtual GPS on %s", self.session.socket)
                 self.show_notification(str(error))
-            self.ime_setup.attach(service.adb_helper.serial)
+            self.ime_setup.attach(self.adb.serial)
             await asyncio.shield(self.session.launcher.task())
             raise ConnectionError(_("Waydroid session ended."))
         except Exception as error:
@@ -495,12 +514,14 @@ class EmulatorWindow(MappingWindow):
         self.retry.set_label(_("Reconnect Android input"))
         self.status_box.set_visible(True)
 
+    def dialog_visible(self):
+        # Adw.Window versions predating Adw.Dialog have no visible-dialog.
+        return bool(self.find_property("visible-dialog") and self.get_property("visible-dialog"))
+
     def _on_input_focus_changed(self, *_):
-        if not self.is_active() or (
-            hasattr(self, "get_visible_dialog") and self.get_visible_dialog()
-        ):
+        if not self.is_active() or self.dialog_visible():
             self.key_mapping_handler.forget_presses()
-            if hasattr(self, "input_router") and not self.is_active():
+            if not self.is_active():
                 self.input_router.forget_input()
                 if self._guest_buttons:
                     # The release may be delivered to a different window.
@@ -557,29 +578,32 @@ class EmulatorWindow(MappingWindow):
             )
         self.profile_dialog.present()
 
+    def editing_context(self):
+        return EditingContext(self.profiles.kind, lambda: self.gamepad.available_triggers if self.gamepad else set())
+
+    def place_at_point(self, widget, x, y):
+        width, height = self.screen_geometry.get_host_resolution()
+        x = round(clamp(x - widget.width / 2, 0, width - widget.width))
+        y = round(clamp(y - widget.height / 2, 0, height - widget.height))
+        self.create_widget_at_position(widget, x, y)
+        self.workspace_manager.clear_all_selections()
+        widget.set_selected(True)
+        widget.grab_focus()
+
     def attach_widget_at_position(self, widget, x, y):
-        widget.profile_kind = self.profiles.kind
         widget.enable_hint_settings()
-        if widget.profile_kind == "gamepad" and hasattr(widget, "enable_trigger_repeat"):
-            widget.enable_trigger_repeat(self.gamepad.available_triggers)
         super().attach_widget_at_position(widget, x, y)
         widget.get_config_manager().connect(
             "config-changed", lambda *_: self.queue_editor_refresh()
         )
         self.queue_editor_refresh()
 
-    def _on_widget_settings_requested(self, event):
-        widget = event.source
-        if widget.profile_kind == "gamepad" and hasattr(widget, "enable_trigger_repeat"):
-            widget.enable_trigger_repeat(self.gamepad.available_triggers)
-        super()._on_widget_settings_requested(event)
-
     def _redraw_controls(self, *_args):
         for widget in self.workspace_manager.iter_widgets():
             widget.queue_draw()
 
     def queue_editor_refresh(self):
-        if self.profiles.edit and not getattr(self, "_editor_refresh", 0):
+        if self.profiles.edit and not self._editor_refresh:
 
             def update():
                 self._editor_refresh = 0
@@ -701,7 +725,7 @@ class EmulatorWindow(MappingWindow):
         self.toolbar.sync_mode()
 
     def _on_shortcut(self, controller, keyval, keycode, state):
-        if hasattr(self, "get_visible_dialog") and self.get_visible_dialog():
+        if self.dialog_visible():
             return False
         if self.profiles.edit:
             if keyval == Gdk.KEY_Menu or (

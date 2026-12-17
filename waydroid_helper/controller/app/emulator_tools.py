@@ -39,7 +39,8 @@ def _write_file_stream(src: Path, dest: Path) -> None:
 
 
 class EmulatorTools:
-    def __init__(self, window):
+    def __init__(self, window, adb):
+        self.adb = adb
         self.window = window
         self.location = VirtualLocation(window.preferences)
         self.location_window = None
@@ -49,7 +50,7 @@ class EmulatorTools:
 
     @property
     def serial(self):
-        return self.window.scrcpy_lifecycle.adb_helper.serial
+        return self.adb.serial
 
     def pick_file(self, title, pattern, callback, suggested=None):
         chooser = FileDialog(parent=self.window, title=title, modal=True)
@@ -201,7 +202,8 @@ class EmulatorTools:
             "lock",
             str((orientation + 1) % 4),
         )
-        self.window._queue_resolution_refresh()
+        # The control server publishes DISPLAY_STATE after Android applies
+        # rotation. Its dimensions and input epoch must advance together.
 
     async def _open_android_folder(self, panel, selected):
         from urllib.parse import quote
@@ -306,7 +308,7 @@ class EmulatorTools:
         )
         info = (
             f"Android {release.decode().strip()}\n{mode.width} × {mode.height} · {mode.dpi} DPI"
-            f"\nADB {self.serial}\nWayland {self.window.session.socket}"
+            f"\nADB {self.serial}\nWayland {self.window.control_display()}"
         )
         dialog = EmulatorPreferences(self.window, _("Device diagnostics"), height=240)
         details = Adw.PreferencesGroup()

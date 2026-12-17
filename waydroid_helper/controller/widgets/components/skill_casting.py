@@ -9,6 +9,7 @@ import math
 from enum import Enum
 from gettext import pgettext
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.core.utils import timed_steps
 from waydroid_helper.controller.widgets.base import control_art as art
 
@@ -18,6 +19,7 @@ from waydroid_helper.util.log import logger
 from gi.repository import Gtk
 
 from waydroid_helper.controller.android.input import AMotionEventAction
+from waydroid_helper.controller.core.event_bus import CircleProjection, WidgetPlacement
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
@@ -60,6 +62,7 @@ class SkillCasting(PositionedTouchControl):
     """技能释放按钮组件 - 圆形半透明按钮"""
 
     # 组件元数据
+    SPEC = SPECS["skillcasting"]
     EDIT_REGION_NAME = "按键映射"
     WIDGET_NAME = pgettext("Controller Widgets", "Skill Casting")
     PLACED_HINT = pgettext(
@@ -179,8 +182,8 @@ class SkillCasting(PositionedTouchControl):
             self._key_released_during_moving = True
         return True
 
-    def _on_cancel_casting(self, event: Event) -> None:
-        target = (event.data["x"], event.data["y"])
+    def _on_cancel_casting(self, event: Event[tuple[float, float]]) -> None:
+        target = event.data
         if self._skill_state == SkillState.MOVING:
             # Finish the initial stroke before moving to the cancel button.
             self._cancel_target_position = target
@@ -373,14 +376,11 @@ class SkillCasting(PositionedTouchControl):
 
         w, h = self.screen_geometry.get_host_resolution()
         # 发送事件通知window创建取消按钮
-        create_data = {
-            "widget": CancelCasting(runtime_context=self.runtime_context),
-            "x": 0.8 * w,
-            "y": h / 2,
-        }
-
-        self.event_bus.emit(Event(EventType.CREATE_WIDGET, self, create_data))
-        self.cancel_button_widget["widget"] = create_data["widget"]
+        placement = WidgetPlacement(
+            CancelCasting(runtime_context=self.runtime_context), 0.8 * w, h / 2
+        )
+        self.event_bus.emit(Event(EventType.CREATE_WIDGET, self, placement))
+        self.cancel_button_widget["widget"] = placement.widget
 
     def _disable_cancel_button(self):
         """禁用取消施法按钮"""
@@ -394,13 +394,11 @@ class SkillCasting(PositionedTouchControl):
         self.cancel_button_widget["widget"] = None
 
     def _update_circle_overlay(self, *_args):
-        circle_data = {
-            "widget_id": id(self),
-            "widget_type": "skill_casting",
-            "action": "show" if self.is_selected else "hide",
-        }
+        circle_data = None
         if self.is_selected:
-            circle_data.update({key: self.get_config_value(key) for key in self._PROJECTION_KEYS})
+            circle_data = CircleProjection(**{
+                key: float(self.get_config_value(key)) for key in self._PROJECTION_KEYS
+            })
         self.event_bus.emit(Event(EventType.WIDGET_SELECTION_OVERLAY, self, circle_data))
 
     def get_edit_chrome_radius(self):

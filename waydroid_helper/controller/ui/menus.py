@@ -11,8 +11,8 @@ import gi
 from gi.repository import Gdk, Gtk
 
 from waydroid_helper.controller.ui.layout_file_actions import LayoutFileActions
-from waydroid_helper.util.log import logger
-from waydroid_helper.util.numeric import clamp
+from waydroid_helper.controller.widgets.factory import WidgetFactory
+from waydroid_helper.controller.widgets.spec import EditingContext
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -25,27 +25,15 @@ class WidgetSource(Protocol):
 class ContextMenuHost(Protocol):
     workspace_manager: WidgetSource
 
-    def create_widget_at_position(self, widget: Any, x: int, y: int) -> None: ...
+    embedded: bool
+
+    def editing_context(self) -> EditingContext: ...
+
+    def place_control(self, widget_type: str, x: float, y: float) -> None: ...
 
     def attach_widget_at_position(self, widget: Any, x: float, y: float) -> None: ...
 
     def on_clear_widgets(self, button: Gtk.Button | None) -> None: ...
-
-    def begin_swipe_placement(self, widget: Any) -> None: ...
-
-
-class WidgetFactoryView(Protocol):
-    widget_classes: dict[str, type[Any]]
-
-    def get_available_types(self) -> list[str]: ...
-
-    def get_widget_metadata(self, widget_type: str) -> dict[str, Any]: ...
-
-    def create_widget(self, widget_type: str, **kwargs: Any) -> Any | None: ...
-
-    def reload_widgets(self) -> None: ...
-
-    def print_discovered_widgets(self) -> None: ...
 
 
 class WidgetLayoutOperations(Protocol):
@@ -54,31 +42,10 @@ class WidgetLayoutOperations(Protocol):
     def load_layout(
         self,
         file_path: str,
-        widget_factory: WidgetFactoryView,
+        widget_factory: WidgetFactory,
         clear_widgets: Callable[[], None],
         create_widget_at_position: Callable[[Any, int, int], None],
     ) -> int: ...
-
-
-EMBEDDED_CONTROL_ICONS = {
-    "singleclick": "mapping-tap-symbolic",
-    "repeatedclick": "mapping-repeat-tap-symbolic",
-    "triggerslider": "mapping-trigger-slider-symbolic",
-    "dualstagetrigger": "mapping-dual-stage-symbolic",
-    "swipe": "mapping-swipe-symbolic",
-    "directionalpad": "mapping-d-pad-symbolic",
-    "analogstick": "mapping-left-stick-symbolic",
-    "rightstick": "mapping-right-stick-symbolic",
-    "aim": "find-location-symbolic",
-    "fire": "mapping-fire-symbolic",
-    "scroll": "mapping-scroll-symbolic",
-    "pinch": "mapping-pinch-symbolic",
-    "rightclicktowalk": "mapping-right-click-symbolic",
-    "macro": "mapping-macro-symbolic",
-    "recordedaction": "mapping-recorded-action-symbolic",
-    "gamepadskillcasting": "mapping-cast-symbolic",
-    "skillcasting": "mapping-cast-symbolic",
-}
 
 
 class ContextMenuManager:
@@ -101,7 +68,7 @@ class ContextMenuManager:
         self._tool_flow: "Gtk.FlowBox | None" = None
 
     def show_widget_creation_menu(
-        self, x: int, y: int, widget_factory: WidgetFactoryView
+        self, x: int, y: int, widget_factory: WidgetFactory
     ):
         if self._popover is None:
             self._create_popover()
@@ -146,7 +113,7 @@ class ContextMenuManager:
         self._flow_box.set_max_children_per_line(4)
         scrolled.set_child(self._flow_box)
 
-        if getattr(self.parent_window, "embedded", False):
+        if self.parent_window.embedded:
             return
 
         separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
@@ -180,7 +147,7 @@ class ContextMenuManager:
             child = next_child
 
     def _update_menu_content(
-        self, x: int, y: int, widget_factory: WidgetFactoryView
+        self, x: int, y: int, widget_factory: WidgetFactory
     ) -> None:
         self._clear_flow_box(self._flow_box)
         self._clear_flow_box(self._tool_flow)
@@ -189,56 +156,32 @@ class ContextMenuManager:
             return
 
         self._populate_widget_buttons(x, y, widget_factory)
-        if not getattr(self.parent_window, "embedded", False):
+        if not self.parent_window.embedded:
             self._populate_tool_buttons(widget_factory)
 
     def _populate_widget_buttons(
-        self, x: int, y: int, widget_factory: WidgetFactoryView
+        self, x: int, y: int, widget_factory: WidgetFactory
     ) -> None:
-        filtered_types = []
-        for widget_type in widget_factory.get_available_types():
-            widget_class = widget_factory.widget_classes.get(widget_type)
-            if getattr(self.parent_window, "embedded", False):
-                from waydroid_helper.controller.app.mapping_profiles import (
-                    supports_control,
-                )
-
-                if not supports_control(self.parent_window.profiles.kind, widget_type):
-                    continue
-            if getattr(widget_class, "EMBEDDED_ONLY", False) and not getattr(
-                self.parent_window, "embedded", False
-            ):
-                continue
-            if widget_class and getattr(
-                widget_class,
-                "ALLOW_CONTEXT_MENU_CREATION",
-                True,
-            ):
-                filtered_types.append(widget_type)
-
+        entries = widget_factory.menu_entries(self.parent_window.editing_context())
         if self._flow_box is None:
             return
 
-        if not filtered_types:
+        if not entries:
             label = Gtk.Label(label=_("No widgets found"))
             label.set_margin_top(20)
             label.set_margin_bottom(20)
             self._flow_box.append(label)
             return
 
-        for widget_type in sorted(filtered_types):
-            metadata = widget_factory.get_widget_metadata(widget_type)
-            display_name = metadata.get("name", widget_type.title())
-            button = Gtk.Button(label=str(display_name))
-            if getattr(self.parent_window, "embedded", False):
-                if (getattr(widget_factory.widget_classes[widget_type], "REQUIRES_ANALOG_TRIGGER", False)
-                        and not self.parent_window.gamepad.available_triggers):
+        for entry in entries:
+            display_name = entry.name
+            button = Gtk.Button(label=display_name)
+            if self.parent_window.embedded:
+                if not entry.enabled:
                     button.set_sensitive(False)
                     button.set_tooltip_text(_("Requires a controller with analog triggers"))
                 content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-                image = Gtk.Image.new_from_icon_name(
-                    EMBEDDED_CONTROL_ICONS.get(widget_type, "input-gaming-symbolic")
-                )
+                image = Gtk.Image.new_from_icon_name(entry.spec.icon)
                 image.set_pixel_size(24)
                 content.append(image)
                 content.append(
@@ -255,19 +198,19 @@ class ContextMenuManager:
                 button.set_size_request(100, 40)
             button.connect(
                 "clicked",
-                lambda btn, wtype=widget_type: [
-                    self._create_widget_callback(wtype, x, y, widget_factory),
+                lambda btn, wtype=entry.spec.id: [
+                    self.parent_window.place_control(wtype, x, y),
                     self._popover.popdown() if self._popover else None,
                 ],
             )
             self._flow_box.append(button)
 
-    def _populate_tool_buttons(self, widget_factory: WidgetFactoryView) -> None:
+    def _populate_tool_buttons(self, widget_factory: WidgetFactory) -> None:
         if self._tool_flow is None:
             return
 
         tool_items = [
-            (_("Refresh widgets"), lambda: self._refresh_widgets(widget_factory)),
+            (_("Refresh widgets"), widget_factory.reload_widgets),
             (_("Clear all"), self._clear_all_widgets),
             (_("Save layout"), self.save_layout),
             (_("Load layout"), lambda: self.load_layout(widget_factory)),
@@ -285,37 +228,6 @@ class ContextMenuManager:
             )
             self._tool_flow.append(button)
 
-    def _create_widget_callback(
-        self, widget_type: str, x: int, y: int, widget_factory: WidgetFactoryView
-    ) -> None:
-        try:
-            widget = widget_factory.create_widget(widget_type, x=x, y=y)
-            if widget:
-                if hasattr(widget, "set_recorded_path"):
-                    self.parent_window.begin_swipe_placement(widget)
-                    return
-                if getattr(self.parent_window, "embedded", False):
-                    width, height = (
-                        self.parent_window.screen_geometry.get_host_resolution()
-                    )
-                    x = round(clamp(x - widget.width / 2, 0, width - widget.width))
-                    y = round(
-                        clamp(y - widget.height / 2, 0, height - widget.height)
-                    )
-                self.parent_window.create_widget_at_position(widget, x, y)
-                if getattr(self.parent_window, "embedded", False):
-                    from waydroid_helper.controller.app import widget_capabilities
-
-                    self.parent_window.workspace_manager.clear_all_selections()
-                    widget_capabilities.set_selected(widget, True)
-                    widget.grab_focus()
-        except Exception:
-            logger.exception("Error creating %s widget", widget_type)
-
-    def _refresh_widgets(self, widget_factory: WidgetFactoryView) -> None:
-        widget_factory.reload_widgets()
-        widget_factory.print_discovered_widgets()
-
     def _clear_all_widgets(self) -> None:
         self.parent_window.on_clear_widgets(None)
 
@@ -327,12 +239,12 @@ class ContextMenuManager:
             )
         )
 
-    def load_layout(self, widget_factory: WidgetFactoryView) -> None:
+    def load_layout(self, widget_factory: WidgetFactory) -> None:
         self.file_actions.load_layout(
             lambda path: self.open_layout(path, widget_factory)
         )
 
-    def open_layout(self, path: str, widget_factory: WidgetFactoryView) -> int:
+    def open_layout(self, path: str, widget_factory: WidgetFactory) -> int:
         return self.layout_service.load_layout(
             path,
             widget_factory,

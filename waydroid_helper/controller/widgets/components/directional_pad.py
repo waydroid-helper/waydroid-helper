@@ -5,13 +5,13 @@ from enum import Enum
 from gettext import gettext as _, pgettext
 from typing import TYPE_CHECKING, Callable
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.widgets.base import control_art as art
 
 from waydroid_helper.controller.core.handler.event_handlers import InputEvent
 
 if TYPE_CHECKING:
     from cairo import Context, Surface
-    from gi.repository import Gtk
     from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
 from waydroid_helper.controller.android.input import AMotionEventAction
@@ -46,6 +46,7 @@ class DirectionalPad(PositionedTouchControl):
     CENTER_MAPPING_HINT = True
     MAPPING_MODE_WIDTH = 80
     MAPPING_MODE_HEIGHT = 80
+    SPEC = SPECS["directionalpad"]
     WIDGET_NAME = pgettext("Controller Widgets", "Directional Pad")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -325,19 +326,11 @@ class DirectionalPad(PositionedTouchControl):
         return set_keys
 
     def _update_final_keys(self):
-        """更新总的按键列表（用于兼容性）"""
+        """Publish the union for the next subscription reconciliation."""
         self.set_default_keys({key for key in self.direction_keys.values() if key is not None})
 
-    def get_all_key_mappings(self) -> dict[KeyCombination, str]:
-        """获取所有按键映射的字典，用于注册到window系统"""
-        mappings: dict[KeyCombination, str] = {}
-        for direction, key_combo in self.direction_keys.items():
-            if key_combo:
-                mappings[key_combo] = direction
-        return mappings
-
-    def get_layout_direction_keys(self) -> dict[str, KeyCombination | None]:
-        return dict(self.direction_keys)
+    def get_layout_binding_rows(self) -> dict[str, set[KeyCombination]]:
+        return {name: {key} if key else set() for name, key in self.direction_keys.items()}
 
     def draw_text_content(self, cr: "Context[Surface]", width: int, height: int):
         """重写文本绘制 - 显示按键映射信息"""

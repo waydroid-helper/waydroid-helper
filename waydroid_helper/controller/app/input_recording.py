@@ -33,7 +33,8 @@ class InputRecording:
         "text": InjectTextMsg,
     }
 
-    def __init__(self, window, *, on_recording_changed=None):
+    def __init__(self, window, *, read_input_windows, on_recording_changed=None):
+        self._read_input_windows = read_input_windows
         self.window = window
         self.on_recording_changed = on_recording_changed
         self.events = []
@@ -287,7 +288,7 @@ class InputRecording:
                         async with asyncio.timeout(PINCH_LOOKUP_TIMEOUT):
                             contacts = await PinchContacts.at(
                                 msg.position, self.window.screen_geometry.get_resolution(),
-                                self.window.scrcpy_lifecycle.adb_helper.read_input_windows,
+                                self._read_input_windows,
                             )
                     except (OSError, RuntimeError, TimeoutError) as error:
                         logger.warning("Cannot locate recorded pinch target: %s", error)

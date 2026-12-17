@@ -14,6 +14,13 @@ def _log_file() -> str:
     return str(app_cache_dir() / "waydroid-helper.log")
 
 
+def _set_process_fields(record: logging.LogRecord) -> None:
+    # LogRecord captures its creator. A listener may be formatting the message
+    # in a different process, so preserve any metadata supplied by the sender.
+    record.__dict__.setdefault("process_id", record.process)
+    record.__dict__.setdefault("process_name", record.processName)
+
+
 class MultiprocessingQueueHandler(logging.Handler):
     """多进程安全的队列处理器"""
     
@@ -25,11 +32,7 @@ class MultiprocessingQueueHandler(logging.Handler):
     def emit(self, record):
         try:
             with self._lock:
-                # 确保进程信息字段存在
-                if not hasattr(record, 'process_id'):
-                    record.process_id = multiprocessing.current_process().pid
-                if not hasattr(record, 'process_name'):
-                    record.process_name = multiprocessing.current_process().name
+                _set_process_fields(record)
                 
                 # 检查记录是否可序列化
                 try:
@@ -87,11 +90,7 @@ class MultiprocessingFileHandler(logging.Handler):
     def emit(self, record):
         try:
             with self._lock:
-                # 确保进程信息字段存在
-                if not hasattr(record, 'process_id'):
-                    record.process_id = multiprocessing.current_process().pid
-                if not hasattr(record, 'process_name'):
-                    record.process_name = multiprocessing.current_process().name
+                _set_process_fields(record)
                 
                 # 格式化日志消息
                 msg = self.format(record)
@@ -107,11 +106,7 @@ class SafeFormatter(logging.Formatter):
     """安全的日志格式化器，处理缺失字段"""
     
     def format(self, record):
-        # 确保进程信息字段存在
-        if not hasattr(record, 'process_id'):
-            record.process_id = multiprocessing.current_process().pid
-        if not hasattr(record, 'process_name'):
-            record.process_name = multiprocessing.current_process().name
+        _set_process_fields(record)
         
         try:
             return super().format(record)

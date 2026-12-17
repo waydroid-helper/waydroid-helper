@@ -4,7 +4,7 @@
 负责管理和处理所有的按键映射订阅和触发
 """
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Protocol, runtime_checkable
+from typing import Any, Callable, Protocol
 
 from waydroid_helper.controller.core.event_bus import (Event, EventType,
                                                        EventBus)
@@ -17,9 +17,11 @@ from waydroid_helper.controller.core.key_system import Key, KeyCombination
 from waydroid_helper.util.log import logger
 
 
-@runtime_checkable
 class KeyMappingTarget(Protocol):
     """Object that can receive key mapping callbacks."""
+
+    @property
+    def is_reentrant(self) -> bool: ...
 
     def on_key_triggered(
         self,
@@ -93,18 +95,7 @@ class KeyMappingManager:
         reentrant: bool | None = None,
     ) -> bool:
         """订阅按键事件"""
-        if not key_combination or getattr(target, "REQUIRES_ANALOG_TRIGGER", False) is True:
-            # Analog-only controls use the same editable keycaps and saved bindings
-            # as buttons, but never participate in digital chord arbitration.
-            return False
-
-        trigger_callback = getattr(target, "on_key_triggered", None)
-        release_callback = getattr(target, "on_key_released", None)
-        if not callable(trigger_callback) or not callable(release_callback):
-            logger.warning(
-                f"Skip key mapping subscription for {type(target).__name__}: "
-                "target does not implement key mapping callbacks"
-            )
+        if not key_combination:
             return False
 
         subscription = KeySubscription(
@@ -126,6 +117,20 @@ class KeyMappingManager:
         self._key_subscriptions[key_combination].append(subscription)
 
         return True
+
+    def sync_bindings(self, target: KeyMappingTarget, bindings: set[KeyCombination]) -> None:
+        """Reconcile the complete binding set without disturbing shared chords.
+
+        Two editor regions can temporarily bind the same chord during a swap.
+        The dispatch table owns one subscription per target and chord, so only
+        the final union can tell us whether the last reference was removed.
+        Keep unchanged subscriptions in place to preserve dispatch order.
+        """
+        current = set(self.get_subscriptions(target))
+        for combo in current - bindings:
+            self.unsubscribe_key(target, combo)
+        for combo in bindings - current:
+            self.subscribe(target, combo)
 
     def unsubscribe(self, widget: KeyMappingTarget) -> bool:
         """取消widget的所有按键订阅"""
@@ -164,18 +169,11 @@ class KeyMappingManager:
 
         return result
 
-    def get_target_reentrant(self, target: KeyMappingTarget) -> bool:
-        """Read reentrant capability from either class or instance metadata."""
-        return bool(
-            getattr(target, "IS_REENTRANT", False)
-            or getattr(target, "is_reentrant", False)
-        )
-
     def _is_reentrant(self, sub: KeySubscription) -> bool:
         # The editor can change cast timing without rebinding the key.
         if sub.reentrant is not None:
             return sub.reentrant
-        return self.get_target_reentrant(sub.target)
+        return sub.target.is_reentrant
 
     def _check_subscription_conditions(self, subscription: KeySubscription) -> bool:
         """检查订阅的触发条件"""

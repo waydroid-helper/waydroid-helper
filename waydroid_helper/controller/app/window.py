@@ -28,9 +28,6 @@ from waydroid_helper.controller.app.input_event_factory import (
 from waydroid_helper.controller.app.mode_controller import ModeController
 from waydroid_helper.controller.app.scrcpy_lifecycle import ScrcpyLifecycleService
 from waydroid_helper.controller.app.widget_layout_service import WidgetLayoutService
-from waydroid_helper.controller.app.widget_mapping_registrar import (
-    WidgetMappingRegistrar,
-)
 from waydroid_helper.controller.app.widget_settings_popover import (
     WidgetSettingsPopoverPresenter,
 )
@@ -42,14 +39,14 @@ from waydroid_helper.controller.app.window_input_router import (
     WindowInputRouterDependencies,
 )
 from waydroid_helper.controller.app.workspace_manager import WorkspaceManager
-from waydroid_helper.controller.platform import get_platform
+from waydroid_helper.controller.platform import WindowPlatform
+from waydroid_helper.controller.core.event_bus import CircleProjection
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     DefaultHandlerRuntimeConfig,
     Event,
     EventBus,
     EventType,
-    KeyCombination,
     KeyRegistry,
     PointerInputOwnership,
     ScreenGeometry,
@@ -67,6 +64,7 @@ from waydroid_helper.controller.ui.layout_file_actions import LayoutFileActions
 from waydroid_helper.controller.ui.menus import ContextMenuManager
 from waydroid_helper.controller.ui.styles import StyleManager
 from waydroid_helper.controller.widgets.factory import WidgetFactory
+from waydroid_helper.controller.widgets.spec import EditingContext, Placement
 from waydroid_helper.util import AdbHelper, logger
 
 if TYPE_CHECKING:
@@ -81,7 +79,7 @@ class CircleOverlay(Gtk.Widget):
 
     def __init__(self):
         super().__init__(visible=False)
-        self.circle_data: dict | None = None
+        self.circle_data: CircleProjection | None = None
 
     def set_circle_data(self, data):
         self.circle_data = data
@@ -94,11 +92,11 @@ class CircleOverlay(Gtk.Widget):
         if not self.circle_data:
             return
 
-        radius_world = float(self.circle_data.get("circle_radius", 5.0))
-        tilt_deg = float(self.circle_data.get("tilt_angle", 45.0))
-        fov_deg = float(self.circle_data.get("camera_fov", 36.0))
-        origin_x_ratio = float(self.circle_data.get("origin_x", 50.0)) / 100.0
-        origin_y_ratio = float(self.circle_data.get("origin_y", 50.0)) / 100.0
+        radius_world = self.circle_data.circle_radius
+        tilt_deg = self.circle_data.tilt_angle
+        fov_deg = self.circle_data.camera_fov
+        origin_x_ratio = self.circle_data.origin_x / 100.0
+        origin_y_ratio = self.circle_data.origin_y / 100.0
 
         if width <= 0 or height <= 0 or radius_world <= 0:
             return
@@ -195,11 +193,12 @@ class MappingWindow(Adw.Window):
         overlay = Gtk.Overlay.new()
         self.swipe_placement = None
         self.canvas = overlay
-        self.input_surface = overlay if self.embedded else self
+        self.input_router: WindowInputRouter | None = None
 
         self.fixed = Gtk.Fixed.new()
         self.fixed.set_name("mapping-widget")
-        self.build_canvas(overlay)
+        self.input_surface = self.build_canvas(overlay)
+        self.pointer_platform = WindowPlatform(self)
 
         self.event_bus = EventBus()
         self.screen_geometry = ScreenGeometry()
@@ -229,6 +228,7 @@ class MappingWindow(Adw.Window):
             is_edit_mode=lambda: self.current_mode == self.EDIT_MODE,
             pointer_input_ownership=self.pointer_input_ownership,
             default_handler_config=default_handler_config,
+            pointer_platform=self.pointer_platform.get,
             schedule_after_control_barrier=self.server.schedule_after_barrier,
         )
 
@@ -272,24 +272,21 @@ class MappingWindow(Adw.Window):
             subscriber=self,
         )
 
-        self.widget_mapping_registrar = WidgetMappingRegistrar(
-            self.register_widget_key_mapping
-        )
         self.event_handler_chain = InputEventHandlerChain()
         self.key_mapping_handler = self.create_key_mapping_handler()
-        adb = AdbHelper()
+        self.adb = AdbHelper()
         self.default_handler = DefaultEventHandler(
             self.runtime_context,
             is_only_touch=self.server.is_only_touch,
-            read_input_windows=adb.read_input_windows,
+            read_input_windows=self.adb.read_input_windows,
         )
         self.event_handler_chain.add_handler(self.key_mapping_handler)
         self.event_handler_chain.add_handler(self.default_handler)
 
         self.scrcpy_lifecycle = ScrcpyLifecycleService(
             self.server,
-            adb,
-            display=self.session.socket if self.embedded else None,
+            self.adb,
+            display=self.control_display(),
             on_unauthorized=self._show_adb_authorization,
             on_authorization_finished=self._dismiss_adb_authorization,
             on_unavailable=self._on_control_unavailable,
@@ -303,14 +300,15 @@ class MappingWindow(Adw.Window):
             restore_widget_opacity=self.restore_all_widgets_opacity,
             notify=self.show_notification,
         )
-        self.connect("notify::current-mode", self._on_mode_changed)
-
-        self.setup_window()
+        # The native guest exists only once the concrete window has assembled
+        # its viewport. Connect focus and mode transitions after installing the
+        # router so callbacks always see the same fully initialized services.
+        native_keyboard = self.setup_window()
         self.input_router = WindowInputRouter(
             WindowInputRouterDependencies(
                 host=self.input_surface,
                 window=self,
-                native_keyboard=self.viewport.guest if self.embedded else None,
+                native_keyboard=native_keyboard,
                 native_passthrough=lambda: self.default_handler.native_passthrough,
                 input_available=lambda: not self._is_closing and self.server.input_available(),
                 get_current_mode=lambda: self.current_mode,
@@ -328,8 +326,8 @@ class MappingWindow(Adw.Window):
             )
         )
         self.input_router.install()
-        if self.get_display().__class__.__name__ == "GdkWaylandDisplay":
-            self.connect("map", self._prepare_pointer_capture)
+        self.connect("notify::current-mode", self._on_mode_changed)
+        self.connect("notify::is-active", self._on_input_focus_changed)
         self.event_bus.subscribe(
             EventType.CONTROL_DISCONNECTED,
             self._on_control_disconnected,
@@ -340,18 +338,16 @@ class MappingWindow(Adw.Window):
             self._on_control_display_changed,
             subscriber=self,
         )
-        if not self.embedded:
-            GLib.idle_add(self.show_notification, _("Edit Mode (F1: Switch Mode)"))
-            self.scrcpy_lifecycle.start()
-            self.connect("notify::is-active", self._on_input_focus_changed)
+        self.start_window()
+
+    def control_display(self) -> str | None:
+        return None
+
+    def start_window(self) -> None:
+        raise NotImplementedError
 
     def _show_adb_authorization(self):
         self.show_notification(self.ADB_AUTHORIZATION_MESSAGE, duration_ms=8000)
-
-    def _prepare_pointer_capture(self, _window):
-        platform = get_platform(self)
-        if platform is not None:
-            platform.prepare()
 
     def _dismiss_adb_authorization(self):
         self.dismiss_notification(self.ADB_AUTHORIZATION_MESSAGE)
@@ -375,25 +371,24 @@ class MappingWindow(Adw.Window):
             self.default_handler.touch_handler.reset()
             self.default_handler.mouse_handler.reset()
             self.default_handler.keyboard_handler.reset()
-            if hasattr(self, "input_router"):
+            if self.input_router is not None:
                 self.input_router.suspend_input()
         else:
             self.default_handler.mouse_handler.finish_zoom(cancel=True)
         self.key_mapping_manager.release_pressed()
         for control in self.workspace_manager.iter_widgets():
-            if hasattr(control, "stop_gesture"):
-                control.stop_gesture()
+            control.stop_gesture()
         self.event_bus.emit(Event(EventType.EXIT_STARING, self, None))
         if reset_device:
             self.server.reset_input()
 
-    def build_canvas(self, overlay: Gtk.Overlay) -> None:
+    def build_canvas(self, overlay: Gtk.Overlay) -> Gtk.Widget:
         raise NotImplementedError
 
     def create_key_mapping_handler(self):
         return KeyMappingEventHandler(self.key_mapping_manager)
 
-    def setup_window(self) -> None:
+    def setup_window(self) -> Gtk.Widget | None:
         raise NotImplementedError
 
     def _show_widget_creation_menu(self, x: float, y: float) -> None:
@@ -408,24 +403,24 @@ class MappingWindow(Adw.Window):
         self.notification_label.set_max_width_chars(54)
         self.notification_label.set_justify(Gtk.Justification.CENTER)
 
-        self.notification_box = Gtk.Box()
+        # A wrapped label can be narrower than the notification background.
+        # Justification centers the lines inside the label, while CenterBox
+        # centers the label itself without changing where the text wraps.
+        self.notification_box = Gtk.CenterBox()
         self.notification_box.set_name("mode-notification-box")
         self.notification_box.set_halign(Gtk.Align.CENTER)
         self.notification_box.set_valign(Gtk.Align.START)
         self.notification_box.set_margin_top(60)
-        self.notification_box.append(self.notification_label)
+        self.notification_box.set_center_widget(self.notification_label)
         self.notification_box.set_opacity(0.0)
         self.notification_box.set_can_target(False)
         overlay.add_overlay(self.notification_box)
 
-    def _on_widget_selection_overlay(self, event):
-        overlay_data = event.data
-        if overlay_data["action"] == "show":
-            self.circle_overlay.set_circle_data(overlay_data)
-        elif overlay_data["action"] == "hide":
-            self.circle_overlay.set_circle_data(None)
+    def _on_widget_selection_overlay(self, event: Event[CircleProjection | None]):
+        self.circle_overlay.set_circle_data(event.data)
 
     def _on_widget_settings_requested(self, event: "Event[bool]") -> None:
+        event.source.prepare_settings()
         self.settings_popover_presenter.show(event.source, event.data)
 
     def _on_close_request(self, window):
@@ -458,6 +453,21 @@ class MappingWindow(Adw.Window):
         widget.x = x
         widget.y = y
 
+    def editing_context(self) -> EditingContext:
+        return EditingContext()
+
+    def place_control(self, widget_type: str, x: float, y: float) -> None:
+        widget = self.widget_factory.create_widget(widget_type, x=x, y=y)
+        if widget is None:
+            return
+        if widget.SPEC.placement == Placement.POINT:
+            self.place_at_point(widget, x, y)
+        else:
+            self.begin_swipe_placement(widget)
+
+    def place_at_point(self, widget, x, y):
+        self.create_widget_at_position(widget, x, y)
+
     def begin_swipe_placement(self, widget):
         from waydroid_helper.controller.ui.swipe_placement import SwipePlacement
 
@@ -471,7 +481,7 @@ class MappingWindow(Adw.Window):
             widget.capture_key_at_endpoint()
 
         self.swipe_placement = SwipePlacement(
-            completed, widget.on_delete, getattr(widget, "ENDPOINTS_ONLY", False)
+            completed, widget.on_delete, widget.SPEC.placement == Placement.ENDPOINTS
         )
         self.canvas.add_overlay(self.swipe_placement)
         self.swipe_placement.grab_focus()
@@ -487,10 +497,6 @@ class MappingWindow(Adw.Window):
     def clear_all_selections(self) -> None:
         self.cancel_swipe_placement()
         self.workspace_manager.clear_all_selections()
-
-    def set_all_widgets_mapping_mode(self, mapping_mode: bool) -> None:
-        for child in self.workspace_manager.iter_widgets():
-            child.set_mapping_mode(mapping_mode)
 
     def toggle_all_widgets_transparency(self) -> bool:
         is_transparent = self.widget_transparency_controller.toggle()
@@ -509,13 +515,9 @@ class MappingWindow(Adw.Window):
 
     def attach_widget_at_position(self, widget: "BaseWidget", x: float, y: float) -> None:
         """Attach and register a control for either manual placement or layout restoration."""
-        if widget.text:
-            for combo in widget.final_keys:
-                if combo.matches_saved_label(widget.text):
-                    widget.text = combo.display_text
-                    break
+        widget.configure_editor(self.editing_context())
         self.fixed_put(widget, x, y)
-        self.widget_mapping_registrar.register_widget(widget)
+        widget.initialize_bindings()
         if self.current_mode == self.MAPPING_MODE:
             widget.set_mapping_mode(True)
         self.widget_transparency_controller.apply_to_widget(widget)
@@ -579,8 +581,6 @@ class MappingWindow(Adw.Window):
     def _on_mode_changed(self, widget, pspec) -> None:
         if self.current_mode != self.MAPPING_MODE:
             self._release_mapping_input()
-        elif not self.embedded:
-            self.scrcpy_lifecycle.start()
         self.mode_controller.apply_mode(self.current_mode)
 
     def switch_mode(self, new_mode: str) -> bool:
@@ -591,34 +591,8 @@ class MappingWindow(Adw.Window):
         self.set_property("current-mode", new_mode)
         return True
 
-    def register_widget_key_mapping(
-        self,
-        widget,
-        key_combination: KeyCombination,
-    ) -> bool:
-        return self.key_mapping_manager.subscribe(widget, key_combination)
-
     def unregister_widget_key_mapping(self, widget) -> bool:
         return self.key_mapping_manager.unsubscribe(widget)
-
-    def unregister_single_widget_key_mapping(
-        self,
-        widget,
-        key_combination: KeyCombination,
-    ) -> bool:
-        return self.key_mapping_manager.unsubscribe_key(widget, key_combination)
-
-    def get_widget_key_mapping(self, widget) -> list[KeyCombination]:
-        return self.key_mapping_manager.get_subscriptions(widget)
-
-    def print_key_mappings(self) -> None:
-        self.key_mapping_manager.print_mappings()
-
-    def clear_all_key_mappings(self):
-        return self.key_mapping_manager.clear()
-
-    def get_key_mapping_size(self):
-        return self._key_mapping_width, self._key_mapping_height
 
 
 class TransparentWindow(MappingWindow):
@@ -635,6 +609,16 @@ class TransparentWindow(MappingWindow):
 
     def build_canvas(self, overlay):
         overlay.set_child(self.fixed)
+        return self
+
+    def start_window(self):
+        GLib.idle_add(self.show_notification, _("Edit Mode (F1: Switch Mode)"))
+        self.scrcpy_lifecycle.start()
+
+    def _on_mode_changed(self, widget, pspec):
+        if self.current_mode == self.MAPPING_MODE:
+            self.scrcpy_lifecycle.start()
+        super()._on_mode_changed(widget, pspec)
 
     def setup_window(self) -> None:
         self.set_content(self.canvas)

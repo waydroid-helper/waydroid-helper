@@ -17,8 +17,7 @@ from waydroid_helper.controller.widgets.base.decorator_contracts import (
     EditableWidgetBehavior,
 )
 
-from .base_decorator import WidgetDecorator, parameterized_widget_decorator
-from .editable_mapping import EditableKeyMappingRegistrar
+from .base_decorator import WidgetDecorator, widget_decorator
 from .editable_session import EditableCaptureSession
 
 
@@ -44,11 +43,6 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         
         self._capture_session = EditableCaptureSession(self.max_keys_param)
         logger.debug("EditableDecorator initialized")
-        self._mapping_registrar = EditableKeyMappingRegistrar(
-            self._wrapped_widget,
-            self._wrapped_widget.runtime_context.key_mapping_service,
-        )
-        
         # Capture starts on a keycap release, after workspace drag arbitration.
         self._blink_source = 0
         self._hook_keyboard_events()
@@ -65,14 +59,6 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         
         logger.debug(f"EditableDecorator applied to {type(self._wrapped_widget).__name__}")
         logger.debug(f"Component focusable: {self._wrapped_widget.get_focusable()}")
-    
-    def should_keep_editing_on_click(self, x, y):
-        """供window查询：在指定位置点击时是否应该保持编辑状态"""
-        return self._capture_session.should_keep_editing_on_click(
-            self._wrapped_widget,
-            x,
-            y,
-        )
     
     def capture_at(self, x, y):
         self.capture_region(self._wrapped_widget.get_region_at_position(x, y))
@@ -186,28 +172,6 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
             logger.debug(f"Component lost selection, confirm key capture")
             self.finish_editing(True)
     
-    def start_editing(self):
-        """开始编辑按键"""
-        if not self._capture_session.begin_widget_editing(self._wrapped_widget):
-            return
-        
-        # 强制获取焦点以接收键盘输入
-        self._wrapped_widget.grab_focus()
-        
-        # 等待一个事件循环后再次检查焦点状态
-        def check_focus():
-            has_focus = self._wrapped_widget.has_focus()
-            logger.debug(f"After editing, focus state: {has_focus}")
-            if not has_focus:
-                logger.debug(f"Focus failed, retry...")
-                self._wrapped_widget.grab_focus()
-            return False
-            
-        GLib.timeout_add(10, check_focus)
-        
-        # 重绘组件
-        self._wrapped_widget.queue_draw()
-    
     def start_region_editing(self, region):
         """开始编辑指定区域的按键"""
         if not self._capture_session.begin_region_editing(
@@ -264,17 +228,6 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
             y,
         )
     
-    def _remove_last_final_key(self):
-        """移除最后一个最终捕获的按键（用于Delete键）"""
-        removed_combination = self._capture_session.remove_last_final_key(
-            self._wrapped_widget
-        )
-        if removed_combination is not None:
-            # 删除按键后，需要更新全局映射
-            self._mapping_registrar.update_global_mapping()
-            return True
-        return False
-    
     def _on_key_released(self, controller, keyval, keycode, state):
         """处理按键弹起事件"""
         if not self._capture_session.is_editing:
@@ -326,34 +279,21 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         if pressed:
             self._capture_session.capture_key(self._wrapped_widget, key)
         else:
-            result = self._capture_session.release_key(self._wrapped_widget, key)
-            if result:
-                self._register_capture(result)
+            self._capture_session.release_key(self._wrapped_widget, key)
         self._wrapped_widget.queue_draw()
         return True
 
     def finish_editing(self, apply_changes=True):
         """结束按键捕获"""
-        result = self._capture_session.finish(self._wrapped_widget, apply_changes)
-        if result is None:
+        if not self._capture_session.is_editing:
             return
-
+        self._capture_session.finish(self._wrapped_widget, apply_changes)
         if self._blink_source:
             GLib.source_remove(self._blink_source)
             self._blink_source = 0
         self._wrapped_widget.capture_region = None
         self._wrapped_widget.queue_draw()
-        self._register_capture(result)
 
-    def _register_capture(self, result):
-        if result.region is not None and result.original_keys is not None:
-            self._mapping_registrar.register_region_mappings(
-                result.region,
-                result.original_keys,
-            )
-        elif result.register_widget_mappings:
-            self._mapping_registrar.register_widget_mappings()
-    
     def _is_toplevel_in_edit_mode(self) -> bool:
         if not self._wrapped_widget.runtime_context.is_edit_mode():
             logger.debug("Controller is not in edit mode; skip capture")
@@ -365,8 +305,6 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         """取消按键捕获"""
         self.finish_editing(False)
     
-    def get_captured_keys(self):
-        """获取当前最终捕获的按键列表"""
-        return self._wrapped_widget.final_keys.copy()
+
 # 创建装饰器函数
-Editable = parameterized_widget_decorator(EditableDecorator)
+Editable = widget_decorator(EditableDecorator)

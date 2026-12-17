@@ -12,7 +12,7 @@ from waydroid_helper.controller.widgets.base.decorator_contracts import (
     ResizableWidgetBehavior,
 )
 
-from .base_decorator import WidgetDecorator, parameterized_widget_decorator
+from .base_decorator import WidgetDecorator, widget_decorator
 from .resize_geometry import (
     ResizeGeometryCalculator,
     ResizeSnapshot,
@@ -35,6 +35,7 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         # 从参数中获取缩放策略，默认为普通缩放
         self.resize_strategy = kwargs.get('resize_strategy', self.RESIZE_NORMAL)
         self._geometry = ResizeGeometryCalculator()
+        self._anchor = widget.resize_anchor
         
         # 初始化调整大小状态变量
         self.is_resizing_flag = False
@@ -50,16 +51,10 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         strategy = self.resize_strategy
         return ResizeStrategy(strategy(widget) if callable(strategy) else strategy)
 
-    def can_resize_at_position(self, x, y, width, height):
-        """检查指定位置是否可以调整大小，返回调整方向"""
-        return self._geometry.hit_test(x, y, width, height)
-    
     def check_resize_direction(self, x, y):
-        """检查鼠标位置对应的调整方向"""
-        width = self._wrapped_widget.get_allocated_width()
-        height = self._wrapped_widget.get_allocated_height()
-        return self.can_resize_at_position(x, y, width, height)
-    
+        widget = self._wrapped_widget
+        return self._geometry.hit_test(x, y, widget.get_width(), widget.get_height())
+
     def start_resize(self, x, y, resize_direction):
         """开始调整大小"""
         self.is_resizing_flag = True
@@ -83,19 +78,13 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
             self.global_start_x = widget_x + x
             self.global_start_y = widget_y + y
 
-        if hasattr(self._wrapped_widget, "on_resize_started"):
-            self._wrapped_widget.on_resize_started()
-    
-    def is_resizing(self):
-        """检查是否正在调整大小"""
-        return self.is_resizing_flag
+        self._anchor.on_resize_started()
     
     def on_resize_release(self):
         """调整大小释放事件"""
         self.is_resizing_flag = False
         self.resize_direction = None
-        if hasattr(self._wrapped_widget, "on_resize_finished"):
-            self._wrapped_widget.on_resize_finished()
+        self._anchor.on_resize_finished()
     
     def handle_resize_motion(self, global_x, global_y):
         """处理调整大小的鼠标移动"""
@@ -130,18 +119,23 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         if parent:
             parent.move(self._wrapped_widget, resize_result.x, resize_result.y)
 
-        if hasattr(self._wrapped_widget, "on_bounds_resized"):
-            self._wrapped_widget.on_bounds_resized(old_x, old_y, old_width, old_height)
+        self._anchor.on_bounds_resized(old_x, old_y, old_width, old_height)
         
         self._wrapped_widget.queue_draw()
     
+    def _handle_geometry(self):
+        width, height = self._wrapped_widget.get_width(), self._wrapped_widget.get_height()
+        return width, height, self._anchor.get_resize_handle_anchor(width, height)
+
+    def handle_at(self, x, y):
+        width, height, anchor = self._handle_geometry()
+        return self._geometry.handle_at(x, y, width, height, anchor=anchor)
+
     def snapshot_handles(self, snapshot):
         # The handles span opposite edges of the resize area. Keep them out
         # of the knob texture so resizing only uploads the knob's pixels.
-        width, height = self._wrapped_widget.get_width(), self._wrapped_widget.get_height()
+        width, height, anchor = self._handle_geometry()
         size = self._geometry.HANDLE_SIZE
-        anchor_getter = getattr(self._wrapped_widget, "get_resize_handle_anchor", None)
-        anchor = anchor_getter(width, height) if anchor_getter is not None else None
         color = Gdk.RGBA()
         color.red, color.green, color.blue, color.alpha = .82, .86, .9, .88
         for _, x, y in self._geometry.handles(width, height, anchor=anchor):
@@ -150,4 +144,4 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
 
 
 # 创建参数化装饰器函数
-Resizable = parameterized_widget_decorator(ResizableDecorator)
+Resizable = widget_decorator(ResizableDecorator)

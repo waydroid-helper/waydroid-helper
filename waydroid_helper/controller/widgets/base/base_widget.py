@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable, TypeVar, TypedDict, cast
 
 import gi
 
+from waydroid_helper.controller.widgets.spec import Bindings, EditingContext, WidgetSpec
 from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 
 gi.require_version("Gtk", "4.0")
@@ -29,6 +30,8 @@ from waydroid_helper.controller.widgets.base.edit_interaction import EditControl
 from waydroid_helper.controller.widgets.base.decorator_contracts import (
     EditableWidgetBehavior,
     ResizableWidgetBehavior,
+    ResizeAnchor,
+    SubHandle,
     WidgetDecoratorBehavior,
 )
 from waydroid_helper.controller.widgets.base.draw_overlay import snapshot_artwork
@@ -77,8 +80,9 @@ class BaseWidget(Gtk.Widget):
     CENTER_MAPPING_HINT = False
 
     # 按键映射特性 - 子类可以覆盖这个值
-    IS_REENTRANT = False  # 是否支持可重入（长按重复触发），默认不支持
-    ALLOW_CONTEXT_MENU_CREATION = True  # 是否允许通过右键菜单创建
+    SPEC: WidgetSpec
+    SETTINGS_SYMBOL = "gear"
+    is_reentrant = False
 
     SETTINGS_PANEL_AUTO_HIDE = True
 
@@ -123,6 +127,7 @@ class BaseWidget(Gtk.Widget):
         self.min_height:int = min_height
 
         # 按键映射属性
+        self.editing_context = EditingContext()
         self.final_keys: set[KeyCombination] = (
             set(default_keys) if default_keys else set()
         )  # 最终保存的按键组合集合
@@ -136,7 +141,8 @@ class BaseWidget(Gtk.Widget):
         self.is_dragging:bool = False
         self.drag_start_x:int = 0
         self.drag_start_y:int = 0
-        self._skip_delayed_bring_to_front: bool = False
+        self.resize_anchor = ResizeAnchor()
+        self.sub_handle: SubHandle | None = None
 
         # 设置大小
         self.set_size_request(width, height)
@@ -279,73 +285,45 @@ class BaseWidget(Gtk.Widget):
             return None
         return cast(WidgetBehaviorT, behavior)
 
-    def supports_editing_interaction(self) -> bool:
-        return self.get_widget_behavior(EditableWidgetBehavior) is not None
+    @property
+    def editor(self) -> EditableWidgetBehavior | None:
+        return self.get_widget_behavior(EditableWidgetBehavior)
 
-    def should_keep_editing_on_click(self, x: float, y: float) -> bool:
-        behavior = self.get_widget_behavior(EditableWidgetBehavior)
-        if behavior is None:
-            return False
-        return behavior.should_keep_editing_on_click(x, y)
-
-    def cancel_editing(self) -> None:
-        behavior = self.get_widget_behavior(EditableWidgetBehavior)
-        if behavior is not None:
-            behavior.cancel_editing()
-
-    def get_captured_keys(self) -> set[KeyCombination]:
-        behavior = self.get_widget_behavior(EditableWidgetBehavior)
-        if behavior is None:
-            return set()
-        return behavior.get_captured_keys()
-
-    def supports_resizing(self) -> bool:
-        return self.get_widget_behavior(ResizableWidgetBehavior) is not None
-
-    def check_resize_direction(self, x: float, y: float) -> str | None:
-        behavior = self.get_widget_behavior(ResizableWidgetBehavior)
-        if behavior is None:
-            return None
-        return behavior.check_resize_direction(x, y)
-
-    def start_resize(self, x: float, y: float, resize_direction: str) -> None:
-        behavior = self.get_widget_behavior(ResizableWidgetBehavior)
-        if behavior is not None:
-            behavior.start_resize(x, y, resize_direction)
-
-    def is_resizing(self) -> bool:
-        behavior = self.get_widget_behavior(ResizableWidgetBehavior)
-        if behavior is None:
-            return False
-        return behavior.is_resizing()
-
-    def on_resize_release(self) -> None:
-        behavior = self.get_widget_behavior(ResizableWidgetBehavior)
-        if behavior is not None:
-            behavior.on_resize_release()
-
-    def handle_resize_motion(self, global_x: float, global_y: float) -> None:
-        behavior = self.get_widget_behavior(ResizableWidgetBehavior)
-        if behavior is not None:
-            behavior.handle_resize_motion(global_x, global_y)
+    @property
+    def resizer(self) -> ResizableWidgetBehavior | None:
+        return self.get_widget_behavior(ResizableWidgetBehavior)
 
     def get_layout_key_mappings(self) -> set[KeyCombination]:
         return set(self.final_keys)
 
-    def set_text_if_empty(self, text: str) -> bool:
-        if self.text:
-            return False
-        self.text = text
-        return True
+    def get_layout_binding_rows(self) -> dict[str, set[KeyCombination]]:
+        """Expose editor regions uniformly, independent of their JSON representation."""
+        return {"default": self.get_layout_key_mappings()}
 
-    def mark_skip_delayed_bring_to_front(self) -> None:
-        self._skip_delayed_bring_to_front = True
+    def sync_key_mappings(self) -> None:
+        # An analog trigger has an editable keycap and a saved binding, but
+        # consumes axis samples directly instead of competing for digital keys.
+        keys = self.final_keys if self.SPEC.digital else set()
+        self.runtime_context.key_mapping_service.sync_bindings(self, keys)
 
-    def should_skip_delayed_bring_to_front(self) -> bool:
-        return self._skip_delayed_bring_to_front
+    def configure_editor(self, context: EditingContext) -> None:
+        self.editing_context = context
 
-    def clear_skip_delayed_bring_to_front(self) -> None:
-        self._skip_delayed_bring_to_front = False
+    def prepare_settings(self) -> None:
+        """Refresh device-dependent settings immediately before opening the panel."""
+
+    def initialize_bindings(self) -> None:
+        for combo in self.final_keys:
+            if self.text and combo.matches_saved_label(self.text):
+                self.text = combo.display_text
+                break
+            if not self.text and self.SPEC.digital and self.SPEC.bindings != Bindings.DIRECTIONS:
+                self.text = combo.display_text
+                break
+        self.sync_key_mappings()
+
+    def restore_config(self, config, scale_x: float, scale_y: float) -> None:
+        self.config_manager.deserialize(config)
 
     def add_config_item(self, config_item: "ConfigItem") -> None:
         """添加配置项"""
@@ -426,7 +404,7 @@ class BaseWidget(Gtk.Widget):
     def snapshot_editor(self, snapshot: Gtk.Snapshot) -> None:
         snapshot_artwork(self, snapshot, self._draw_editor)
         if self.is_selected:
-            resize = self.get_widget_behavior(ResizableWidgetBehavior)
+            resize = self.resizer
             if resize is not None:
                 resize.snapshot_handles(snapshot)
 
@@ -455,7 +433,7 @@ class BaseWidget(Gtk.Widget):
 
     def _draw_editor(self, cr: Context[Surface], width: int, height: int) -> None:
         self.draw_widget_content(cr, width, height)
-        if self.supports_editing_interaction():
+        if self.editor is not None:
             from waydroid_helper.controller.widgets.base import binding_art
             for region in self.get_editable_regions():
                 binding_art.paint(self, cr, region)
@@ -471,7 +449,7 @@ class BaseWidget(Gtk.Widget):
         """绘制文本内容 - 公共逻辑"""
         if self.text:
             raise NotImplementedError("子类必须实现draw_text_content方法")
-        elif hasattr(self, "title") and self.title and self.title != "组件":
+        elif self.title and self.title != "组件":
             # 如果没有text但有标题，绘制标题
             cr.set_source_rgba(0, 0, 0, 1)
             cr.select_font_face("Arial", FontSlant.NORMAL, FontWeight.BOLD)
@@ -562,14 +540,14 @@ class BaseWidget(Gtk.Widget):
 
     def on_widget_double_clicked(self, x, y):
         """Bind the overlay editor's full hit region, including multi-region controls."""
-        behavior = self.get_widget_behavior(EditableWidgetBehavior)
+        behavior = self.editor
         if behavior:
             for region in self.get_editable_regions():
                 if is_point_in_rect(x, y, *region["bounds"]):
                     behavior.capture_region(region)
                     return
 
-    def on_widget_right_clicked(self, x, y):
+    def on_widget_right_clicked(self, x, y) -> bool:
         """widget被右键点击时的回调 - 子类可以重写"""
         return False
 
@@ -597,24 +575,8 @@ class BaseWidget(Gtk.Widget):
         """
         raise NotImplementedError("子类必须实现on_key_released方法")
 
-    # 为了向后兼容，保留原有的方法
-    # def get_config(self) -> dict[str, Any]:
-    #     """获取widget的配置信息 - 已弃用，请使用get_config_manager()"""
-    #     logger.warning(f"get_config() is deprecated, use get_config_manager() instead")
-    #     return {}
-
-    # def set_config(self, config: dict[str, Any]) -> None:
-    #     """设置widget的配置信息 - 已弃用，请使用set_config_value()"""
-    #     logger.warning(f"set_config() is deprecated, use set_config_value() instead")
-    #     for key, value in config.items():
-    #         self.set_config_value(key, value)
-
-    # def add_config_handler(self, key: str, handler: Callable[[Any], None]) -> None:
-    #     """添加配置处理函数 - 已弃用，请使用add_config_change_callback()"""
-    #     logger.warning(f"add_config_handler() is deprecated, use add_config_change_callback() instead")
-    #     def wrapper(config_key: str, value: Any) -> None:
-    #         handler(value)
-    #     self.add_config_change_callback(key, wrapper)
+    def stop_gesture(self) -> None:
+        """Release ongoing input on focus loss. Stateless controls need no cleanup."""
 
     def get_editable_regions(self) -> list[EditableRegion]:
         """Expose the whole widget for editing unless a control has custom hit regions."""
@@ -629,7 +591,7 @@ class BaseWidget(Gtk.Widget):
     def get_region_at_position(self, x:int|float, y:int|float) -> EditableRegion|None:
         """获取指定位置的区域ID - 支持多区域编辑的widget应重写此方法"""
         from waydroid_helper.controller.widgets.base import binding_art
-        if self.supports_editing_interaction():
+        if self.editor is not None:
             for region in self.get_editable_regions():
                 if binding_art.keycap(self, region).contains(x, y):
                     return region

@@ -8,7 +8,7 @@ from gettext import gettext as _, pgettext
 from gi.repository import Adw, Gdk, Gtk
 
 from waydroid_helper.util.task import Task
-from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
+from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType, MaskPoint
 from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.components.gamepad_skill_casting import GamepadSkillCasting
 from waydroid_helper.util.numeric import clamp
@@ -56,7 +56,7 @@ class WidgetSettingsPopoverPresenter:
 
         def on_mask_clicked(controller, n_press, x, y):
             self.event_bus.emit(
-                Event(EventType.MASK_CLICKED, self.window, {"x": int(x), "y": int(y)})
+                Event(EventType.MASK_CLICKED, self.window, MaskPoint(int(x), int(y)))
             )
             controller.set_state(Gtk.EventSequenceState.CLAIMED)
             return True

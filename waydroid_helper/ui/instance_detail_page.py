@@ -6,7 +6,6 @@
 
 from gettext import gettext as _
 import multiprocessing
-from typing import cast
 import asyncio
 
 from waydroid_helper.build_features import EMBEDDED_WINDOW
@@ -39,7 +38,6 @@ class InstanceDetailPage(NavigationPage):
         self.waydroid = waydroid
         self._navigation_view = navigation_view
         self.config = config
-        self._app: Gtk.Application | None = None
 
         # Use lazy loading for page instances
         self._props_page = None
@@ -54,6 +52,7 @@ class InstanceDetailPage(NavigationPage):
         self.connect("notify::root", self._on_page_added_to_window)
 
         self.keymapper_proc = None
+        self._update_key_mapping_buttons()
 
     def _ensure_pages_created(self):
         """延迟创建页面实例，只在需要时创建"""
@@ -221,10 +220,6 @@ class InstanceDetailPage(NavigationPage):
 
         return group
 
-    def set_app(self, app: Gtk.Application):
-        self._app = app
-        self._update_key_mapping_buttons()
-
     def _update_key_mapping_buttons(self):
         """Update key mapping button status"""
         try:
@@ -367,33 +362,26 @@ class InstanceDetailPage(NavigationPage):
                 if not await self.waydroid.wait_for_boot(timeout=60):
                     raise RuntimeError(_("Android did not finish booting"))
 
-            # 直接打开窗口
-            if self._app:
-                if cage_command:
-                    display_name = cage_command.display_name
-                else:
-                    display_name = self.get_display().get_name()
-                self.keymapper_proc = multiprocessing.get_context('spawn').Process(target=create_keymapper,
-                                                                    args=(display_name,), name=f"KeyMapper-{display_name}")
-                self.keymapper_proc.start()
-
-                async def watch_process(p):
-                    await asyncio.to_thread(p.join)
-                    self._on_key_mapping_window_closed()
-
-                Task.create_task(watch_process(self.keymapper_proc))
-
-                self._update_key_mapping_buttons()
-                logger.debug("Key mapping window opened")
-
-            else:
-                logger.error("Cannot get application instance")
-
             root = self.get_root()
-            root = cast(Gtk.ApplicationWindow, root)
-            if root and hasattr(root, "minimize"):
-                root.minimize()
-                logger.debug("Main window minimized")
+            if not isinstance(root, Gtk.Window):
+                return
+
+            display_name = cage_command.display_name if cage_command else self.get_display().get_name()
+            self.keymapper_proc = multiprocessing.get_context("spawn").Process(
+                target=create_keymapper, args=(display_name,), name=f"KeyMapper-{display_name}"
+            )
+            self.keymapper_proc.start()
+
+            async def watch_process(process):
+                await asyncio.to_thread(process.join)
+                self._on_key_mapping_window_closed()
+
+            Task.create_task(watch_process(self.keymapper_proc))
+            self._update_key_mapping_buttons()
+            logger.debug("Key mapping window opened")
+
+            root.minimize()
+            logger.debug("Main window minimized")
         except Exception as e:
             logger.error(f"Failed to open key mapping window: {e}")
             self.keymapper_proc = None

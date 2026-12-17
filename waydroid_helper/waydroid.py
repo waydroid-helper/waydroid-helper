@@ -268,29 +268,13 @@ class WaydroidCompat(GObject.Object):
         """Get Android version"""
         return self._controller.session_model.get_property("android_version")
 
-    # State management methods
-    def reset_persist_props_state(self):
-        """Reset persist props state (compatibility)"""
-        # This is handled automatically by the new architecture
-        pass
-
-    def reset_privileged_props_state(self):
-        """Reset privileged props state (compatibility)"""
-        # This is handled automatically by the new architecture
-        pass
-
-    def reset_waydroid_props_state(self):
-        """Reset waydroid props state (compatibility)"""
-        # This is handled automatically by the new architecture
-        pass
-
     async def retry_load_privileged_properties(self):
         """Retry loading privileged properties (public interface)"""
-        return await self._controller._load_privileged_properties_with_retry()
+        return await self._controller.load_privileged_properties_with_retry()
 
     async def retry_load_waydroid_properties(self):
         """Retry loading waydroid properties (public interface)"""
-        return await self._controller._load_waydroid_properties_with_retry()
+        return await self._controller.load_waydroid_properties_with_retry()
 
     def bind(
         self,

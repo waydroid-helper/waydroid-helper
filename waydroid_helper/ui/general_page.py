@@ -95,7 +95,6 @@ class GeneralPage(Gtk.Box):
             detail = InstanceDetailPage(self.waydroid, view, self.config)
             detail.set_tag(tag)
             view.add(detail)
-            detail.set_app(self.get_root().get_application())
         elif detail in view.get_navigation_stack():
             return detail
         else:
@@ -104,17 +103,6 @@ class GeneralPage(Gtk.Box):
             detail.refresh_extensions()
         view.push_by_tag(tag)
         return detail
-
-    def _get_app_instance(self):
-        """Get application instance with delay"""
-        try:
-            root = self.get_root()
-            if root and hasattr(root, 'get_application'):
-                self._app = root.get_application()  # pyright: ignore[reportAttributeAccessIssue]
-                logger.debug("Successfully get application instance")
-        except Exception as e:
-            logger.error(f"Get application instance failed: {e}")
-        return False  # Do not repeat execution
 
     def _disable_buttons(self):
         self.start_button.set_sensitive(False)

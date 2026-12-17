@@ -15,9 +15,7 @@ from waydroid_helper.controller.core.handler.event_handlers import (
 )
 from waydroid_helper.controller.core.gamepad_right_stick import GamepadRightStick
 from waydroid_helper.controller.core.key_system import KeyType
-from waydroid_helper.controller.widgets.base.decorator_contracts import (
-    EditableWidgetBehavior,
-)
+from waydroid_helper.controller.widgets.base import BaseWidget
 
 
 NINTENDO_SWAP = {"A": "B", "B": "A", "X": "Y", "Y": "X"}
@@ -238,9 +236,7 @@ class GamepadInput:
         window = self.window
         if window.current_mode == window.MAPPING_MODE and window.key_mapping_handler.ime_visible:
             return False
-        return window.profiles.kind == "gamepad" and window.is_active() and not (
-            hasattr(window, "get_visible_dialog") and window.get_visible_dialog()
-        )
+        return window.profiles.kind == "gamepad" and window.is_active() and not window.dialog_visible()
 
     def _button(self, device, event, pressed, mapped):
         ok, code = event.get_button()
@@ -392,13 +388,12 @@ class GamepadInput:
                 return
         if self.window.current_mode == self.window.EDIT_MODE:
             focus = self.window.get_focus()
-            if focus and hasattr(focus, "get_widget_behavior"):
-                if getattr(focus, "REQUIRES_ANALOG_TRIGGER", False) and name not in pad.analog_triggers:
+            if isinstance(focus, BaseWidget):
+                if focus.SPEC.analog_trigger and name not in pad.analog_triggers:
                     return
-                editor = focus.get_widget_behavior(EditableWidgetBehavior)
-                if editor:
-                    if editor.capture_external_key(key, pressed):
-                        self.window.queue_editor_refresh()
+                editor = focus.editor
+                if editor and editor.capture_external_key(key, pressed):
+                    self.window.queue_editor_refresh()
             return
         if self.window.server.input_available():
             manager = self.window.key_mapping_manager

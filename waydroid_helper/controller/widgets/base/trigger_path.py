@@ -11,8 +11,6 @@ from waydroid_helper.controller.widgets.decorators import Editable
 
 @Editable(max_keys=1)
 class TriggerPath(PlacedPath, TouchControl):
-    EMBEDDED_ONLY = True
-    REQUIRES_ANALOG_TRIGGER = True
     PLACED_HINT = _(
         "Squeeze the trigger you want to bind to this path"
     )
