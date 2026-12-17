@@ -222,8 +222,8 @@ class ModelController(GObject.Object):
             new_state == SessionState.STOPPED
             and old_state == SessionState.UNINITIALIZED
         ):
-            await self._load_privileged_properties_with_retry()
-            await self._load_waydroid_properties_with_retry()
+            await self.load_privileged_properties_with_retry()
+            await self.load_waydroid_properties_with_retry()
             await self._load_android_version()
 
         # When waydroid becomes completely uninitialized, reset all states
@@ -304,7 +304,7 @@ class ModelController(GObject.Object):
             self.property_model.set_property("waydroid-state", ModelState.ERROR)
             # Don't raise - allow other operations to continue
 
-    async def _load_privileged_properties_with_retry(self, max_retries: int = 3):
+    async def load_privileged_properties_with_retry(self, max_retries: int = 3):
         """Load privileged properties with retry mechanism"""
         for attempt in range(max_retries):
             try:
@@ -322,7 +322,7 @@ class ModelController(GObject.Object):
                         f"Failed to load privileged properties after {max_retries} attempts"
                     )
 
-    async def _load_waydroid_properties_with_retry(self, max_retries: int = 3):
+    async def load_waydroid_properties_with_retry(self, max_retries: int = 3):
         """Load waydroid properties with retry mechanism"""
         for attempt in range(max_retries):
             try:
@@ -353,13 +353,13 @@ class ModelController(GObject.Object):
         privileged_state = self.property_model.get_property("privileged-state")
         if privileged_state == ModelState.ERROR:
             logger.info("Attempting to recover from privileged properties ERROR state")
-            await self._load_privileged_properties_with_retry(max_retries=2)
+            await self.load_privileged_properties_with_retry(max_retries=2)
 
         # Check if waydroid properties are in ERROR state and retry
         waydroid_state = self.property_model.get_property("waydroid-state")
         if waydroid_state == ModelState.ERROR:
             logger.info("Attempting to recover from waydroid properties ERROR state")
-            await self._load_waydroid_properties_with_retry(max_retries=2)
+            await self.load_waydroid_properties_with_retry(max_retries=2)
 
     async def _load_android_version(self):
         """Load Android version from config"""
@@ -447,7 +447,7 @@ class ModelController(GObject.Object):
                 for prop in props
             }
             await self.config_manager.save_config(properties=values)
-            await self._load_privileged_properties_with_retry()
+            await self.load_privileged_properties_with_retry()
             return True
         except Exception as e:
             logger.error(f"Failed to save privileged properties: {e}")
@@ -491,7 +491,7 @@ class ModelController(GObject.Object):
 
             defaults = {prop.get_nick(): "" for prop in self.property_model.get_privileged_properties()}
             await self.config_manager.save_config(properties=defaults)
-            await self._load_privileged_properties_with_retry()
+            await self.load_privileged_properties_with_retry()
             return True
         except Exception as e:
             logger.error(f"Failed to reset privileged properties: {e}")
@@ -611,6 +611,6 @@ class ModelController(GObject.Object):
     async def upgrade(self, offline: bool = False) -> bool:
         """Upgrade Waydroid"""
         success = await self.waydroid_sdk.upgrade(offline)
-        await self._load_privileged_properties_with_retry()
-        await self._load_waydroid_properties_with_retry()
+        await self.load_privileged_properties_with_retry()
+        await self.load_waydroid_properties_with_retry()
         return success

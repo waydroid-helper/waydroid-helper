@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
 
-from waydroid_helper.controller.app import widget_capabilities as capabilities
+if TYPE_CHECKING:
+    from waydroid_helper.controller.widgets.base import BaseWidget
 
 
 class WidgetTransparencyController:
@@ -20,7 +22,7 @@ class WidgetTransparencyController:
     NORMAL_OPACITY = 1.0
     TRANSPARENT_OPACITY = 0.0
 
-    def __init__(self, iter_widgets: Callable[[], Iterable[object]]) -> None:
+    def __init__(self, iter_widgets: Callable[[], Iterable[BaseWidget]]) -> None:
         self._iter_widgets = iter_widgets
         self.hint_opacity = self.NORMAL_OPACITY
         self._transparent = False
@@ -41,20 +43,12 @@ class WidgetTransparencyController:
         self.apply_to_all()
         return True
 
-    def apply_to_widget(self, widget: object) -> bool:
-        opacity = (
-            self._current_opacity()
-            if getattr(widget, "mapping_mode", True)
-            else self.NORMAL_OPACITY
-        )
-        return capabilities.set_opacity(widget, opacity)
+    def apply_to_widget(self, widget: BaseWidget) -> None:
+        widget.set_opacity(self._current_opacity() if widget.mapping_mode else self.NORMAL_OPACITY)
 
-    def apply_to_all(self) -> int:
-        updated_count = 0
+    def apply_to_all(self) -> None:
         for widget in self._iter_widgets():
-            if self.apply_to_widget(widget):
-                updated_count += 1
-        return updated_count
+            self.apply_to_widget(widget)
 
     def _current_opacity(self) -> float:
         if self._transparent:

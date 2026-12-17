@@ -1,7 +1,7 @@
 # pyright: reportUnknownArgumentType=false
 from typing import Callable
 
-from gi.repository import GLib, Gtk
+from gi.repository import Gtk
 
 from waydroid_helper.util import template
 
@@ -21,12 +21,9 @@ class InfoBar(Gtk.Revealer):
         if ok_callback:
             self.ok_button.connect("clicked", ok_callback)
 
-        self.cancel_button.connect_after(
-            "clicked", lambda _: self.default_callback(self, False)
-        )
-        self.ok_button.connect_after(
-            "clicked", lambda _: self.default_callback(self, False)
-        )
+        self.cancel_button.connect_after("clicked", self._hide_bar)
+        self.ok_button.connect_after("clicked", self._hide_bar)
+        self.connect("notify::child-revealed", self._on_transition_finished)
 
         css_provider = Gtk.CssProvider()
         css_provider.load_from_data(  # pyright:ignore[reportUnknownMemberType]
@@ -37,21 +34,11 @@ class InfoBar(Gtk.Revealer):
             self.get_display(), css_provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
         )
 
-    def default_callback(self, widget: Gtk.Revealer, reveal: bool):
-        # 1. 重置尺寸请求以触发 GTK 重新计算尺寸
-        if hasattr(self, 'label'):
-            self.label.set_size_request(-1, -1)
+    def _hide_bar(self, _button):
+        self.label.set_size_request(-1, -1)
+        self.set_reveal_child(False)
 
-        # 2. 设置 reveal 状态，触发动画
-        widget.set_reveal_child(reveal)
-
-        # 3. 确保在状态改变后重新计算布局
-        def ensure_resize():
-            if hasattr(self, 'label'):
-                # 重置尺寸后再次调用 queue_resize
-                self.label.queue_resize()
-            widget.queue_resize()
-            return False  # 停止 timeout
-
-        # 使用 timeout 确保在动画完成后重新计算尺寸
-        GLib.timeout_add(250, ensure_resize)
+    def _on_transition_finished(self, *_):
+        # GtkRevealer reports completion even when animations are disabled.
+        self.label.queue_resize()
+        self.queue_resize()

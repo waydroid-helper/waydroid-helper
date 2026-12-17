@@ -5,6 +5,7 @@
 """
 
 import asyncio
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.widgets.base import control_art as art
 from enum import Enum
 from gettext import gettext as _, pgettext
@@ -42,6 +43,7 @@ class RepeatedClick(TouchControl):
 
     # 组件元数据
     EDIT_REGION_NAME = "按键映射"
+    SPEC = SPECS["repeatedclick"]
     WIDGET_NAME = pgettext("Controller Widgets", "Repeated Click")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -89,16 +91,20 @@ class RepeatedClick(TouchControl):
         self._click_task: asyncio.Task[None] | None = None
 
         self.trigger_repeat = TriggerRepeat(self)
-        self.available_triggers = set()
 
-    def enable_trigger_repeat(self, available):
-        self.available_triggers = available
+    def configure_editor(self, context):
+        super().configure_editor(context)
+        if context.kind != "gamepad":
+            return
         if not self.get_config_manager().get_config("variable_rate"):
             self.add_config_item(create_switch_config(
                 "variable_rate", _("Vary rate with trigger travel"), False,
                 description=_("A soft pull starts at two taps per second. A full pull uses the configured rate."),
             ))
             self.event_bus.subscribe(EventType.GAMEPAD_TRIGGER, self._trigger_axis, subscriber=self)
+        self._update_config_visibility()
+
+    def prepare_settings(self):
         self._update_config_visibility()
 
     def _variable_trigger(self):
@@ -304,7 +310,7 @@ class RepeatedClick(TouchControl):
         config_manager.set_visible(
             "variable_rate",
             operating_method == OperatingMethod.LONG_PRESS_COMBO.value
-            and bound_trigger(self.final_keys) in self.available_triggers,
+            and bound_trigger(self.final_keys) in self.editing_context.available_triggers(),
         )
 
         config_manager.set_visible(

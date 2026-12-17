@@ -26,9 +26,6 @@ class CastCancelButton(BaseWidget):
         "Drag the key to the cancel casting position. While casting a spell, hold down the cancel cast button to cancel the cast.",
     )
 
-    # 禁止通过右键菜单创建
-    ALLOW_CONTEXT_MENU_CREATION = False
-
     # 映射模式固定尺寸
     MAPPING_MODE_HEIGHT = 30
 

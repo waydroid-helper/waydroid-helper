@@ -6,6 +6,7 @@ from gettext import pgettext
 
 from gi.repository import GLib
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.widgets.base import control_art as art
 
 from waydroid_helper.controller.android.input import AMotionEventAction
@@ -37,6 +38,7 @@ class RightClickToWalk(PositionedTouchControl):
     CENTER_MAPPING_HINT = True
     MAPPING_MODE_WIDTH = 30
     MAPPING_MODE_HEIGHT = 30
+    SPEC = SPECS["rightclicktowalk"]
     WIDGET_NAME = pgettext("Controller Widgets", "Right Click to Walk")
     PLACED_HINT = pgettext(
         "Controller Widgets",

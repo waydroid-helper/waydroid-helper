@@ -5,17 +5,24 @@ import math
 from waydroid_helper.controller.core.camera_pan import PanBounds
 from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.base import control_art as art
+from waydroid_helper.controller.widgets.base.decorator_contracts import ResizeAnchor
 from waydroid_helper.controller.widgets.config import create_slider_config
 from waydroid_helper.util.numeric import clamp
 
 
-class PanAnchorMixin:
+class PanAnchorMixin(ResizeAnchor):
     """Keep the editable knob inside the widget and the touch anchor proportional."""
 
     ANCHOR_CENTER_SNAP_PX = 4.0
     ANCHOR_RADIUS: float
 
-    def _setup_pan_anchor(self) -> None:
+    def _setup_pan_anchor(self, pan_session, cancel_followup) -> None:
+        # Register both interactions together. The knob and the resize handles
+        # must refer to the same proportional anchor throughout a drag.
+        self.resize_anchor = self
+        self.sub_handle = self
+        self._reset_pan_geometry = pan_session.on_geometry_changed
+        self._cancel_anchor_followup = cancel_followup
         self._anchor_drag_offset = (0.0, 0.0)
         self._resize_anchor_screen = None
         self._last_geometry = None
@@ -185,8 +192,8 @@ class PanAnchorMixin:
         )
         geometry = ((host_w, host_h), (dev_w, dev_h))
         if self._last_geometry is not None and self._last_geometry != geometry:
-            self._cancel_pan_followup()
-            self._pan_session.on_geometry_changed()
+            self._cancel_anchor_followup()
+            self._reset_pan_geometry()
         self._last_geometry = geometry
 
         # Use the stored proportional anchor directly for Android touch

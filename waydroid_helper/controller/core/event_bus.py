@@ -4,12 +4,17 @@
 提供事件驱动的组件通信和状态管理
 """
 
+from asyncio import Future
 from dataclasses import dataclass, field
 from enum import Enum
 from time import time
-from typing import Any, Callable, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar
 
 from waydroid_helper.util.log import logger
+
+if TYPE_CHECKING:
+    from waydroid_helper.controller.platform import PlatformBase
+    from waydroid_helper.controller.widgets.base import BaseWidget
 
 # 事件数据类型
 T = TypeVar("T")
@@ -63,6 +68,53 @@ class GamepadTrigger:
     name: str
     travel: float | None  # None cancels in place on focus loss or disconnect.
     analog: bool = True
+
+
+@dataclass(slots=True)
+class AimHandoff:
+    """The receiver claims the request during emit, then completes it asynchronously.
+
+    The pointer backend travels with ownership in both directions. An immediate
+    resume on teardown needs only the claim, so it carries no completion future.
+    """
+
+    owner: object
+    target: object | None
+    pointer_platform: "PlatformBase | None"
+    future: Future[bool] | None = None
+    handled: bool = False
+
+    def claim(self, receiver: object) -> bool:
+        if self.handled or (self.target is not None and self.target is not receiver):
+            return False
+        self.handled = True
+        return True
+
+    def complete(self, success: bool) -> None:
+        if self.future is not None and not self.future.done():
+            self.future.set_result(success)
+
+
+@dataclass(frozen=True, slots=True)
+class WidgetPlacement:
+    widget: "BaseWidget"
+    x: float
+    y: float
+
+
+@dataclass(frozen=True, slots=True)
+class MaskPoint:
+    x: int
+    y: int
+
+
+@dataclass(frozen=True, slots=True)
+class CircleProjection:
+    circle_radius: float
+    tilt_angle: float
+    camera_fov: float
+    origin_x: float
+    origin_y: float
 
 
 @dataclass

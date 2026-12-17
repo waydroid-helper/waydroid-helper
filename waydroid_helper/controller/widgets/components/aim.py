@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import time
 from enum import Enum
 from gettext import gettext as _, pgettext
 from typing import TYPE_CHECKING, Any
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.android.input import (
     AMotionEventAction,
     AMotionEventButtons,
 )
+from waydroid_helper.controller.core.event_bus import AimHandoff
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
@@ -25,7 +26,6 @@ from waydroid_helper.controller.core.camera_pan import (
     PanBounds,
 )
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
-from waydroid_helper.controller.platform import get_platform
 from waydroid_helper.controller.widgets import BaseWidget
 from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.base.pan_anchor import PanAnchorMixin
@@ -62,6 +62,7 @@ class Aim(PanAnchorMixin, BaseWidget):
     HAS_MAPPING_HINT = False
     MAPPING_MODE_WIDTH = 40
     MAPPING_MODE_HEIGHT = 30
+    SPEC = SPECS["aim"]
     WIDGET_NAME = pgettext("Controller Widgets", "Aim")
     PLACED_HINT = pgettext(
         "Controller Widgets",
@@ -206,7 +207,7 @@ class Aim(PanAnchorMixin, BaseWidget):
         self.add_config_item(reset_delay_config)
         self.add_config_item(auto_release_config)
         self.add_config_item(idle_release_delay_config)
-        self._setup_pan_anchor()
+        self._setup_pan_anchor(self._pan_session, self._cancel_pan_followup)
 
         self.add_config_change_callback(
             "reset_delay_ms", self._on_reset_delay_changed
@@ -256,47 +257,16 @@ class Aim(PanAnchorMixin, BaseWidget):
         async with self._state_lock:
             return self._state
 
-    def _complete_aim_control_request(self, data: Any, success: bool) -> None:
-        """Complete an optional Future carried by a Fire/Aim handoff request."""
-        if not isinstance(data, dict):
-            return
-
-        future = data.get("future")
-        if isinstance(future, asyncio.Future) and not future.done():
-            future.set_result(success)
-
     def _claim_aim_control_request(
-        self, event: Event[Any], required_state: AimState
-    ) -> dict[str, Any] | None:
-        """Claim a synchronous handoff request before the async state change runs."""
-        data = event.data
-        if not isinstance(data, dict):
-            logger.warning("Ignoring malformed Aim control request: %r", data)
-            return None
-
-        if data.get("handled"):
-            return None
-
-        target = data.get("target")
-        if target is not None and target is not self:
-            return None
-
-        if self._state != required_state:
-            return None
-
-        data["handled"] = True
-        return data
+        self, event: Event[AimHandoff], required_state: AimState
+    ) -> AimHandoff | None:
+        if self._state == required_state and event.data.claim(self):
+            return event.data
+        return None
 
     def _lock_pointer_for_aiming(self) -> bool:
         """Install Aim as the current relative-pointer owner."""
-        root = self.get_root()
-        if root is None:
-            logger.warning("Cannot lock pointer for Aim because root window is missing")
-            return False
-
-        if not self.platform:
-            self.platform = get_platform(root)
-
+        self.platform = self.runtime_context.pointer_platform()
         if not self.platform:
             logger.warning("Cannot lock pointer for Aim because no platform is available")
             return False
@@ -571,7 +541,7 @@ class Aim(PanAnchorMixin, BaseWidget):
 
         self._aim_task = asyncio.create_task(self._exit_aiming_state())
 
-    def _handle_aim_suspend_request(self, event: Event[Any]) -> None:
+    def _handle_aim_suspend_request(self, event: Event[AimHandoff]) -> None:
         """处理 Fire drag shot 请求的 Aim 临时让渡"""
         request = self._claim_aim_control_request(event, AimState.AIMING)
         if request is None:
@@ -579,14 +549,14 @@ class Aim(PanAnchorMixin, BaseWidget):
 
         if self._aim_task and not self._aim_task.done():
             logger.warning("Ignoring Aim suspend request while a state transition is running")
-            request["handled"] = False
-            self._complete_aim_control_request(request, False)
+            request.handled = False
+            request.complete(False)
             return
 
         self._cancel_timers()
         self._aim_task = asyncio.create_task(self._suspend_aim_for_request(request))
 
-    def _handle_aim_resume_request(self, event: Event[Any]) -> None:
+    def _handle_aim_resume_request(self, event: Event[AimHandoff]) -> None:
         """处理 Fire drag shot 结束后的 Aim 恢复请求"""
         request = self._claim_aim_control_request(event, AimState.SUSPENDED)
         if request is None:
@@ -594,8 +564,8 @@ class Aim(PanAnchorMixin, BaseWidget):
 
         if self._aim_task and not self._aim_task.done():
             logger.warning("Ignoring Aim resume request while a state transition is running")
-            request["handled"] = False
-            self._complete_aim_control_request(request, False)
+            request.handled = False
+            request.complete(False)
             return
 
         self._aim_task = asyncio.create_task(self._resume_aim_for_request(request))
@@ -625,25 +595,25 @@ class Aim(PanAnchorMixin, BaseWidget):
             self._pan_session.stop(send_up=False)
             await self._set_state(AimState.IDLE)
 
-    async def _suspend_aim_for_request(self, request: dict[str, Any]) -> None:
+    async def _suspend_aim_for_request(self, request: AimHandoff) -> None:
         """Temporarily release Aim's pointer ownership for Fire drag shot."""
         try:
             current_state = await self._get_state()
             if current_state != AimState.AIMING:
-                self._complete_aim_control_request(request, False)
+                request.complete(False)
                 return
 
             await self._set_state(AimState.SUSPENDED)
             self._cancel_timers()
             self._pan_session.suspend()
 
-            next_owner = request.get("owner")
+            next_owner = request.owner
             if next_owner is None or not self.pointer_input_ownership.transfer(
                 self, next_owner
             ):
                 await self._set_state(AimState.AIMING)
                 self._pan_session.resume()
-                self._complete_aim_control_request(request, False)
+                request.complete(False)
                 return
 
             if self.platform is None:
@@ -651,17 +621,17 @@ class Aim(PanAnchorMixin, BaseWidget):
                 self._pan_session.stop(send_up=False)
                 self.pointer_input_ownership.release(next_owner)
                 self._set_root_cursor("default")
-                self._complete_aim_control_request(request, False)
+                request.complete(False)
                 return
 
             self.platform.set_relative_pointer_callback(None)
             self.platform.set_pointer_unlocked_callback(None)
-            request["pointer_platform"] = self.platform
+            request.pointer_platform = self.platform
             logger.debug("Aim handed its active pointer session to %s", type(next_owner).__name__)
-            self._complete_aim_control_request(request, True)
+            request.complete(True)
 
         except asyncio.CancelledError:
-            self._complete_aim_control_request(request, False)
+            request.complete(False)
             raise
         except Exception:
             logger.exception("Failed to suspend Aim for drag shot")
@@ -669,17 +639,17 @@ class Aim(PanAnchorMixin, BaseWidget):
             self._pan_session.stop(send_up=True)
             await self._set_state(AimState.IDLE)
             self.event_bus.emit(Event(type=EventType.AIM_RELEASED, source=self, data=None))
-            self._complete_aim_control_request(request, False)
+            request.complete(False)
 
-    async def _resume_aim_for_request(self, request: dict[str, Any]) -> None:
+    async def _resume_aim_for_request(self, request: AimHandoff) -> None:
         """Restore Aim pointer ownership after Fire drag shot ends."""
         try:
             current_state = await self._get_state()
             if current_state != AimState.SUSPENDED:
-                self._complete_aim_control_request(request, False)
+                request.complete(False)
                 return
 
-            previous_owner = request.get("owner")
+            previous_owner = request.owner
             if previous_owner is None or not self.pointer_input_ownership.transfer(
                 previous_owner, self
             ):
@@ -688,10 +658,10 @@ class Aim(PanAnchorMixin, BaseWidget):
                 self.event_bus.emit(
                     Event(type=EventType.AIM_RELEASED, source=self, data=None)
                 )
-                self._complete_aim_control_request(request, False)
+                request.complete(False)
                 return
 
-            pointer_platform = request.get("pointer_platform")
+            pointer_platform = request.pointer_platform
             if pointer_platform is None:
                 self._pan_session.stop(send_up=False)
                 self.pointer_input_ownership.release(self)
@@ -700,7 +670,7 @@ class Aim(PanAnchorMixin, BaseWidget):
                 self.event_bus.emit(
                     Event(type=EventType.AIM_RELEASED, source=self, data=None)
                 )
-                self._complete_aim_control_request(request, False)
+                request.complete(False)
                 return
 
             await self._set_state(AimState.AIMING)
@@ -714,10 +684,10 @@ class Aim(PanAnchorMixin, BaseWidget):
             self._set_root_cursor("none")
             logger.debug("Aim resumed the existing pointer session from %s", type(previous_owner).__name__)
 
-            self._complete_aim_control_request(request, True)
+            request.complete(True)
 
         except asyncio.CancelledError:
-            self._complete_aim_control_request(request, False)
+            request.complete(False)
             raise
         except Exception:
             logger.exception("Failed to resume Aim after drag shot")
@@ -725,7 +695,7 @@ class Aim(PanAnchorMixin, BaseWidget):
             self._pan_session.stop(send_up=True)
             await self._set_state(AimState.IDLE)
             self.event_bus.emit(Event(type=EventType.AIM_RELEASED, source=self, data=None))
-            self._complete_aim_control_request(request, False)
+            request.complete(False)
 
     async def _exit_aiming_state(self) -> None:
         """异步退出瞄准状态"""

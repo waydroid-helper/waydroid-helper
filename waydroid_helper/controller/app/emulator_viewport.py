@@ -2,6 +2,8 @@
 
 from gi.repository import Gdk, GObject, Graphene, Gsk, Gtk
 
+from waydroid_helper.controller.platform import is_wayland, is_x11
+
 
 class EmulatorViewport(Gtk.Widget):
     output_size = GObject.Property(type=object)
@@ -15,7 +17,7 @@ class EmulatorViewport(Gtk.Widget):
         # when the guest supplies several layers or a dialog covers the view.
         self.can_offload = (
             hasattr(Gtk, "GraphicsOffload")
-            and self.get_display().__gtype__.name == "GdkWaylandDisplay"
+            and is_wayland(self.get_display())
         )
         self.compositor = (
             Gtk.GraphicsOffload.new(compositor)
@@ -30,7 +32,7 @@ class EmulatorViewport(Gtk.Widget):
         self.compositor.set_parent(self)
         canvas.set_parent(self)
         self._x11_motion = None
-        if self.get_display().__gtype__.name == "GdkX11Display":
+        if is_x11(self.get_display()):
             motion = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
             motion.connect("motion", self._track_x11_motion)
             motion.connect("leave", self._track_x11_motion)

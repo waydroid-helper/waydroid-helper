@@ -72,11 +72,12 @@ class RootConfig(GObject.Object):
         ),
         SettingsBinding("mouse_hover", "default-handler-mouse-hover", "b"),
     )
-    SETTINGS_GROUPS = (
-        ("cage", CAGE_SETTINGS),
-        ("default_handler", DEFAULT_HANDLER_SETTINGS),
-    )
-    
+    def _settings_groups(self):
+        # The names are keys in the legacy JSON format, independent of the
+        # Python attributes that own the current GObject settings.
+        yield "cage", self.cage, self.CAGE_SETTINGS
+        yield "default_handler", self.default_handler, self.DEFAULT_HANDLER_SETTINGS
+
     cage = GObject.Property(type=object)
     default_handler = GObject.Property(type=object)
     
@@ -140,8 +141,7 @@ class RootConfig(GObject.Object):
         return migrated
 
     def _iter_settings_bindings(self):
-        for group_name, bindings in self.SETTINGS_GROUPS:
-            config_object = getattr(self, group_name)
+        for _, config_object, bindings in self._settings_groups():
             for binding in bindings:
                 yield config_object, binding
 
@@ -187,12 +187,11 @@ class RootConfig(GObject.Object):
         current GSettings-backed model.
         """
         migrated = False
-        for group_name, bindings in self.SETTINGS_GROUPS:
+        for group_name, config_object, bindings in self._settings_groups():
             group_config = legacy_config.get(group_name)
             if not isinstance(group_config, dict):
                 continue
 
-            config_object = getattr(self, group_name)
             for binding in bindings:
                 if binding.property_name not in group_config:
                     continue

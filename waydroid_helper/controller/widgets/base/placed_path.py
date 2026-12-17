@@ -4,7 +4,6 @@ import math
 from gettext import gettext as _
 
 from waydroid_helper.controller.widgets.base import control_art as art
-from waydroid_helper.controller.widgets.base.decorator_contracts import EditableWidgetBehavior
 from waydroid_helper.controller.widgets.base.stroke_config import StrokeConfig
 from waydroid_helper.util.numeric import clamp
 
@@ -67,7 +66,7 @@ class PlacedPath:
                      get_keys=lambda: self.final_keys.copy(), set_keys=self.set_default_keys)]
 
     def capture_key_at_endpoint(self):
-        self.get_widget_behavior(EditableWidgetBehavior).capture_at(*self.keycap_center)
+        self.editor.capture_at(*self.keycap_center)
 
     def get_delete_button_bounds(self):
         x, y = self.keycap_center

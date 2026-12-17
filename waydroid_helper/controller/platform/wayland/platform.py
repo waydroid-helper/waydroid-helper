@@ -220,7 +220,6 @@ class WaylandPlatform(PlatformBase):
         self.pointer_constraint = None
         self._relative_pointer_callback = None
         self._pointer_unlocked_callback = None
-        widget.connect("unrealize", lambda *_: self.cleanup())
 
     def cleanup(self):
         """清理 Wayland 资源"""

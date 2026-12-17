@@ -9,7 +9,10 @@ from __future__ import annotations
 import importlib
 import inspect
 import pkgutil
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from .spec import EditingContext, WidgetSpec
 
 from waydroid_helper.util.log import logger
 
@@ -17,13 +20,20 @@ if TYPE_CHECKING:
     from waydroid_helper.controller.widgets.base import BaseWidget
     from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 
+
+@dataclass(frozen=True)
+class MenuEntry:
+    spec: WidgetSpec
+    name: str
+    enabled: bool
+
+
 class WidgetFactory:
     """动态组件工厂类"""
     
     def __init__(self, runtime_context: "ControllerRuntimeContext"):
         self.runtime_context = runtime_context
-        self.widget_classes: dict[str, type["BaseWidget"]] = {}
-        self.widget_metadata: dict[str, dict[str, Any]] = {}
+        self._classes: dict[str, type["BaseWidget"]] = {}
         self._discover_widgets()
     
     def _discover_widgets(self):
@@ -52,95 +62,47 @@ class WidgetFactory:
             module = importlib.import_module(module_path)
             
             # 查找模块中的widget类
-            for name, obj in inspect.getmembers(module, inspect.isclass):
+            for _, obj in inspect.getmembers(module, inspect.isclass):
                 if obj.__module__ == module.__name__ and issubclass(obj, BaseWidget):
-                    widget_type = self._extract_widget_type(name)
-                    self.widget_classes[widget_type] = obj
-                    self.widget_metadata[widget_type] = self._extract_metadata(obj)
-                    
+                    self._classes[obj.SPEC.id] = obj
+
         except Exception as e:
             logger.error(f"Failed to load module {module_name}: {e}")
     
-    def _extract_widget_type(self, class_name: str) -> str:
-        """从类名提取widget类型"""
-        # 直接使用类名，转换为小写
-        return class_name.lower()
-    
-    def _extract_metadata(self, widget_class: type["BaseWidget"]) -> dict[str, Any]:
-        """提取组件元数据"""
-        metadata = {
-            'name': getattr(widget_class, '__doc__', widget_class.__name__).split('\n')[0] if widget_class.__doc__ else widget_class.__name__,
-            'description': widget_class.__doc__ or '',
-            'class_name': widget_class.__name__,
-            'module': widget_class.__module__
-        }
-        
-        # 尝试从类中提取更多元数据
-        if hasattr(widget_class, 'WIDGET_NAME'):
-            metadata['name'] = widget_class.WIDGET_NAME
-        if hasattr(widget_class, 'WIDGET_DESCRIPTION'):
-            metadata['description'] = widget_class.WIDGET_DESCRIPTION
-            
-        return metadata
-    
-    def create_widget(self, widget_type: str, **kwargs) -> "BaseWidget" | None:
+    def spec(self, widget_type: str) -> WidgetSpec:
+        return self._classes[widget_type].SPEC
+
+    def menu_entries(self, context: EditingContext) -> list[MenuEntry]:
+        entries = []
+        for _, cls in sorted(self._classes.items()):
+            spec = cls.SPEC
+            if spec.visible_in(context):
+                enabled = not spec.analog_trigger or bool(context.available_triggers())
+                entries.append(MenuEntry(spec, cls.WIDGET_NAME, enabled))
+        return entries
+
+    def create_widget(self, widget_type: str, **kwargs) -> BaseWidget | None:
         """创建指定类型的组件"""
-        if widget_type not in self.widget_classes:
-            available = list(self.widget_classes.keys())
+        if widget_type not in self._classes:
+            available = list(self._classes.keys())
             raise ValueError(f"Unsupported widget type: {widget_type}. Available types: {available}")
         
-        widget_class = self.widget_classes[widget_type]
+        widget_class = self._classes[widget_type]
         # Widget creation has one production path: the factory always supplies
         # the complete context assembled for its controller window. Callers may
         # configure widget data, but they cannot replace shared runtime state.
         kwargs["runtime_context"] = self.runtime_context
         
         try:
-            widget = widget_class(**kwargs)
-            return widget
-        except Exception as e:
-            logger.error(f"Failed to create widget {widget_type}: {e}")
+            return widget_class(**kwargs)
+        except Exception:
+            logger.exception("Failed to create widget %s", widget_type)
             return None
-    
-    
+
     def get_available_types(self) -> list[str]:
         """获取所有可用的组件类型"""
-        return list(self.widget_classes.keys())
-    
-    def get_widget_metadata(self, widget_type: str):
-        """获取组件元数据"""
-        if widget_type:
-            return self.widget_metadata.get(widget_type, {})
-        return self.widget_metadata.copy()
-    
-    def register_widget_type(self, name: str, widget_class: type[BaseWidget]):
-        """手动注册新的组件类型"""
-        self.widget_classes[name] = widget_class
-        self.widget_metadata[name] = self._extract_metadata(widget_class)
-    
-    def unregister_widget_type(self, name: str):
-        """注销组件类型"""
-        if name in self.widget_classes:
-            del self.widget_classes[name]
-            if name in self.widget_metadata:
-                del self.widget_metadata[name]
-    
-    def reload_widgets(self):
-        """重新加载所有组件"""
-        self.widget_classes.clear()
-        self.widget_metadata.clear()
+        return list(self._classes.keys())
+
+    def reload_widgets(self) -> None:
+        self._classes.clear()
         self._discover_widgets()
-    
-    def print_discovered_widgets(self):
-        """打印发现的所有组件"""
-        logger.info("\n=== Discovered widgets ===")
-        for widget_type, metadata in self.widget_metadata.items():
-            logger.info(f"Type: {widget_type}")
-            logger.info(f"  Name: {metadata['name']}")
-            logger.info(f"  Class: {metadata['class_name']}")
-            logger.info(f"  Module: {metadata['module']}")
-            desc = metadata.get('description', 'No description')
-            if len(desc) > 50:
-                desc = desc[:47] + "..."
-            logger.info(f"  Description: {desc}")
-            logger.info("")

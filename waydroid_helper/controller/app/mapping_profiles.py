@@ -11,6 +11,7 @@ from gettext import gettext as _
 from pathlib import Path
 from uuid import uuid4
 
+from waydroid_helper.controller.widgets.spec import EditingContext, SPECS
 from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.storage import write_json_atomic
@@ -121,26 +122,9 @@ class ProfileLibrary:
             return None
 
 
-GAMEPAD_CONTROLS = frozenset(
-    {
-        "singleclick",
-        "repeatedclick",
-        "swipe",
-        "analogstick",
-        "rightstick",
-        "triggerslider",
-        "dualstagetrigger",
-        "gamepadskillcasting",
-        "gamepadcancelcasting",
-        "macro",
-    }
-)
-
-
 def supports_control(kind, control):
-    if kind == "gamepad":
-        return control in GAMEPAD_CONTROLS
-    return control not in {"analogstick", "rightstick", "triggerslider", "dualstagetrigger", "gamepadskillcasting", "gamepadcancelcasting"}
+    spec = SPECS.get(control)
+    return kind in spec.inputs if spec else kind == "keyboard"
 
 
 def layout_for_input(data, kind):
@@ -150,6 +134,7 @@ def layout_for_input(data, kind):
     if declared and declared != kind:
         raise ValueError(_("This profile belongs to the other input device"))
     result = deepcopy(data)
+    context = EditingContext(kind)
     widgets = []
     for item in result["widgets"]:
         if kind == "gamepad" and item["type"] == "skillcasting":
@@ -171,7 +156,7 @@ def layout_for_input(data, kind):
                 if combo
                 and all(
                     isinstance(key, str)
-                    and key.startswith("Pad_") == (kind == "gamepad")
+                    and context.accepts(key)
                     for key in combo
                 )
             ]
@@ -182,7 +167,7 @@ def layout_for_input(data, kind):
             item["default_keys"] = local
         if kind == "keyboard" and "direction_keys" in item:
             for side, keys in item["direction_keys"].items():
-                if any(key.startswith("Pad_") for key in keys):
+                if any(not context.accepts(key) for key in keys):
                     item["direction_keys"][side] = []
         widgets.append(item)
     if data["widgets"] and not widgets:
@@ -203,8 +188,10 @@ class ProfileEdit:
 class ProfileWorkspace:
     """One foreground application, one input family and at most one editor."""
 
-    def __init__(self, window, root):
-        self.window = window
+    def __init__(self, root, *, capture, restore, release_input):
+        self.capture = capture
+        self.restore = restore
+        self._release_input = release_input
         self.root = root
         self.package = "home"
         self.kind = self.preferred_input(self.package)
@@ -212,19 +199,6 @@ class ProfileWorkspace:
 
     def library(self, kind=None):
         return ProfileLibrary(self.root, self.package, kind or self.kind)
-
-    def capture(self):
-        return self.window.layout_service.serialize_layout(
-            self.window.workspace_manager.iter_widgets()
-        )
-
-    def restore(self, data):
-        return self.window.layout_service.restore_layout(
-            deepcopy(data),
-            self.window.widget_factory,
-            lambda: self.window.on_clear_widgets(None),
-            self.window.attach_widget_at_position,
-        )
 
     def load_initial(self):
         lib = self.library()
@@ -278,7 +252,7 @@ class ProfileWorkspace:
         lib = self.library()
         data = layout_for_input(lib.read(ident), self.kind)
         previous = self.capture()
-        self.window._release_mapping_input()
+        self._release_input()
         try:
             if self.restore(data) != len(data["widgets"]):
                 raise ValueError(_("Could not load every control in this profile"))

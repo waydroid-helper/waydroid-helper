@@ -19,6 +19,9 @@ class PlatformBase(ABC):
     def __init__(self, widget: "Gtk.Window"):
         self.widget: "Gtk.Window" = widget
 
+    def prepare(self) -> None:
+        """Initialize resources that require a mapped surface."""
+
     @abstractmethod
     def cleanup(self):
         """清理平台资源"""

@@ -15,7 +15,6 @@ gi.require_version("Gtk", "4.0")
 
 from gi.repository import Gdk, Gtk
 
-from waydroid_helper.controller.app import widget_capabilities as capabilities
 from waydroid_helper.controller.app.mode_controller import ModeController
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.core.handler.event_handlers import InputEventType
@@ -208,7 +207,7 @@ class WindowInputRouter:
                 x,
                 y,
             )
-            capabilities.notify_right_click(widget_at_position, local_x, local_y)
+            widget_at_position.on_widget_right_clicked(local_x, local_y)
             return None
 
         if button == Gdk.BUTTON_PRIMARY:

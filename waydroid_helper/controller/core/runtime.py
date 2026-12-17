@@ -19,6 +19,8 @@ from waydroid_helper.controller.core.utils import PointerIdManager
 from waydroid_helper.util.log import logger
 
 if TYPE_CHECKING:
+    from waydroid_helper.controller.platform import PlatformBase
+    from .handler.mapping.key_mapping_manager import KeyMappingTarget
     from waydroid_helper.controller.core.handler.event_handlers import (
         InputEvent,
         InputEventType,
@@ -59,24 +61,7 @@ class WidgetInputEventFactory(Protocol):
 class WidgetKeyMappingService(Protocol):
     """Mapping operations used by widgets and decorator-owned behavior."""
 
-    def subscribe(
-        self,
-        target: Any,
-        key_combination: KeyCombination,
-        condition: Callable[[], bool] | None = None,
-        required_states: list[str] | None = None,
-        reentrant: bool | None = None,
-    ) -> bool: ...
-
-    def unsubscribe(self, target: Any) -> bool: ...
-
-    def unsubscribe_key(
-        self,
-        target: Any,
-        key_combination: KeyCombination,
-    ) -> bool: ...
-
-    def get_target_reentrant(self, target: Any) -> bool: ...
+    def sync_bindings(self, target: KeyMappingTarget, bindings: set[KeyCombination]) -> None: ...
 
 
 class PointerInputOwnership:
@@ -241,6 +226,8 @@ class ControllerRuntimeContext:
         default_factory=DefaultHandlerRuntimeConfig
     )
     schedule_after_control_barrier: Callable[[Callable[[], None]], bool] | None = None
+
+    pointer_platform: Callable[[], PlatformBase | None] = lambda: None
 
     async def wait_for_control(self) -> None:
         """Wait until Android has processed the preceding control actions."""

@@ -4,6 +4,7 @@ from bisect import bisect_left, bisect_right
 from gettext import gettext as _
 from math import dist
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion
 from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.base.draw_overlay import snapshot_artwork
@@ -14,6 +15,7 @@ from waydroid_helper.util.numeric import clamp
 
 
 class TriggerSlider(TriggerPath):
+    SPEC = SPECS["triggerslider"]
     WIDGET_NAME = _("Trigger slider")
     WIDGET_DESCRIPTION = _("Squeeze or release a trigger to drag in either direction along the drawn path.")
     PLACEMENT_HINT = _("Draw the slider path, then squeeze the trigger to bind it")
@@ -64,7 +66,7 @@ class TriggerSlider(TriggerPath):
 
 
 class DualStageTrigger(TriggerPath):
-    ENDPOINTS_ONLY = True
+    SPEC = SPECS["dualstagetrigger"]
     DEFAULT_TRIGGER = "Pad_LT"
     WIDGET_NAME = _("Dual-stage trigger")
     WIDGET_DESCRIPTION = _("Hold the first point on a soft pull and add the second point on a full pull.")

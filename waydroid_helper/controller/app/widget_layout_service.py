@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
@@ -46,7 +45,7 @@ class WidgetLayoutService:
         }
 
     def _serialize_widget(self, widget: BaseWidget) -> dict[str, Any]:
-        widget_type = type(widget).__name__.lower()
+        widget_type = widget.SPEC.id
         widget_data: dict[str, Any] = {
             "type": widget_type,
             "x": float(widget.x),
@@ -58,7 +57,7 @@ class WidgetLayoutService:
         if widget.text:
             widget_data["text"] = str(widget.text)
 
-        widget_data.update(self._key_codec.serialize_widget_keys(widget_type, widget))
+        widget_data.update(self._key_codec.serialize_widget_keys(widget))
 
         config_manager = widget.get_config_manager()
         if config_manager.configs:
@@ -169,7 +168,7 @@ class WidgetLayoutService:
                 create_widget_at_position(widget, x, y)
 
                 if "config" in widget_data:
-                    widget.get_config_manager().deserialize(widget_data["config"])
+                    widget.restore_config(widget_data["config"], scale_x, scale_y)
 
                 widgets_created += 1
             except Exception:
@@ -194,39 +193,8 @@ class WidgetLayoutService:
         }
 
         self._key_codec.apply_widget_keys_to_create_kwargs(
-            widget_type,
+            widget_factory.spec(widget_type).bindings,
             widget_data,
             create_kwargs,
         )
-        self._scale_macro_command(widget_type, widget_data, scale_x, scale_y)
         return widget_factory.create_widget(widget_type, **create_kwargs)
-
-    def _scale_macro_command(
-        self,
-        widget_type: str,
-        widget_data: dict[str, Any],
-        scale_x: float,
-        scale_y: float,
-    ) -> None:
-        if widget_type != "macro" or scale_x == 1.0 and scale_y == 1.0:
-            return
-
-        config = widget_data.get("config")
-        if not isinstance(config, dict) or "macro_command" not in config:
-            return
-
-        macro_cfg = config["macro_command"]
-        value = macro_cfg.get("value")
-        if not isinstance(value, str):
-            return
-
-        def _scale_coords(match: re.Match) -> str:
-            x_str, y_str = match.group(1), match.group(2)
-            try:
-                x = float(x_str)
-                y = float(y_str)
-            except ValueError:
-                return match.group(0)
-            return f"{int(x * scale_x)},{int(y * scale_y)}"
-
-        macro_cfg["value"] = re.sub(r"(\d+)\s*,\s*(\d+)", _scale_coords, value)

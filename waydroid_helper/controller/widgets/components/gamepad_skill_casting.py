@@ -3,6 +3,7 @@
 from gettext import gettext as _, pgettext
 from math import hypot
 
+from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion
 from waydroid_helper.controller.core.handler.event_handlers import InputEventType
 from waydroid_helper.controller.widgets.base import control_art as art
@@ -15,8 +16,8 @@ from waydroid_helper.util.numeric import clamp
 @Editable
 @Resizable(resize_strategy=ResizeStrategy.CENTER)
 class GamepadSkillCasting(TouchControl):
-    EMBEDDED_ONLY = True
     MIN_WIDTH = MIN_HEIGHT = 25
+    SPEC = SPECS["gamepadskillcasting"]
     WIDGET_NAME = pgettext("Controller Widgets", "Skill Casting")
     WIDGET_DESCRIPTION = _("Hold the bound button, aim with the right stick, and release the button to cast")
 

@@ -45,6 +45,7 @@ class EmulatorTabs:
         self.home = home
         self.task_action = task_action
         self.pages = {}
+        self._task_ids = {}
         self.compact = False
 
         # The pages provide identities for the native tab bar. The actual
@@ -139,18 +140,18 @@ class EmulatorTabs:
         if page == self.home_page:
             self.home()
         elif page:
-            self.task_action("focus", page.task_id)
+            self.task_action("focus", self._task_ids[page])
 
     def _close_requested(self, view, page):
         if page == self.home_page:
             view.close_page_finish(page, False)
             return True
-        if page.task_id not in self.pages:
+        if page not in self._task_ids:
             return False  # Android confirmed removal. Finish the native close.
         # Closing Android tasks is asynchronous. Leave the tab usable if the
         # command fails; remove it only when it disappears from a guest snapshot.
         view.close_page_finish(page, False)
-        self.task_action("close", page.task_id)
+        self.task_action("close", self._task_ids[page])
         return True
 
     def set_compact(self, compact):
@@ -215,14 +216,16 @@ class EmulatorTabs:
         with self.view.handler_block(self.selected_handler):
             ids = {app["id"] for app in apps}
             for task_id in self.pages.keys() - ids:
-                self.view.close_page(self.pages.pop(task_id))
+                page = self.pages.pop(task_id)
+                del self._task_ids[page]
+                self.view.close_page(page)
             for app in reversed(apps):
                 task_id, package = app["id"], app["package"]
                 if task_id in self.pages:
                     continue
                 title, icon = _app_metadata(package)
                 page = self.view.append(Gtk.Box())
-                page.task_id = task_id
+                self._task_ids[page] = task_id
                 page.set_title(title)
                 page.set_icon(icon or self.view.get_default_icon())
                 self.pages[task_id] = page

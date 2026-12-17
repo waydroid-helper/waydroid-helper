@@ -33,10 +33,8 @@ class MappingPanel:
                 self.tabs = Adw.ToggleGroup(homogeneous=True)
                 for kind, label in zip(ProfileLibrary.INPUTS, labels):
                     self.tabs.add(Adw.Toggle(name=kind, label=label))
-                self.tabs.connect(
-                    "notify::active-name",
-                    lambda tabs, _: self.select(tabs.get_active_name()),
-                )
+                tab_signal = "notify::active-name"
+                tab_getter = self.tabs.get_active_name
                 root.append(self.tabs)
             else:
                 self.tabs = Adw.ViewStack()
@@ -46,10 +44,8 @@ class MappingPanel:
                     Adw.ViewSwitcher(stack=self.tabs, policy=Adw.ViewSwitcherPolicy.WIDE)
                 )
                 root.append(self.tabs)
-                self.tabs.connect(
-                    "notify::visible-child-name",
-                    lambda tabs, _: self.select(tabs.get_visible_child_name()),
-                )
+                tab_signal = "notify::visible-child-name"
+                tab_getter = self.tabs.get_visible_child_name
         self.pages = Gtk.Stack(vhomogeneous=False)
         root.append(self.pages)
         self.empty = Adw.StatusPage(icon_name="document-new-symbolic")
@@ -87,6 +83,8 @@ class MappingPanel:
         self.hints.bind_property(
             "active", opacity, "sensitive", GObject.BindingFlags.SYNC_CREATE
         )
+        if self.tabs is not None:
+            self.tabs.connect(tab_signal, lambda *_: self.select(tab_getter()))
         self.popover.connect("show", lambda *_: self.refresh())
 
     def act(self, callback):
@@ -96,8 +94,7 @@ class MappingPanel:
     def select(self, kind):
         if kind and kind != self.window.profiles.kind:
             self.window.select_input(kind)
-        if hasattr(self, "pages"):
-            self.refresh()
+        self.refresh()
 
     def _choose(self, combo, _prop):
         index = combo.get_selected()

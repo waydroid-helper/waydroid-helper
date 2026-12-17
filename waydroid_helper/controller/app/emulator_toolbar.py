@@ -36,7 +36,8 @@ class MenuRow(Gtk.Button):
 
 
 class EmulatorToolbar:
-    def __init__(self, window):
+    def __init__(self, window, adb):
+        self.adb = adb
         self.header = Adw.HeaderBar(show_start_title_buttons=False)
         self.widget = Gtk.WindowHandle()
         row = Gtk.Box()
@@ -68,6 +69,7 @@ class EmulatorToolbar:
         controls.set_halign(Gtk.Align.END)
         row.append(controls)
 
+        self._menu_boxes = {}
         self.more = self._menu("view-more-horizontal-symbolic", _("More"))
         self.fullscreen_button = icon_button(
             "view-fullscreen-symbolic", _("Fullscreen (F11)"), window.toggle_fullscreen
@@ -89,7 +91,7 @@ class EmulatorToolbar:
         self.volume_slider.set_draw_value(True)
         self.volume_slider.set_digits(0)
         self.volume_slider.set_sensitive(False)
-        self.volume.items.append(self.volume_slider)
+        self._menu_boxes[self.volume].append(self.volume_slider)
         self.volume_handler = self.volume_slider.connect(
             "value-changed", self._set_volume
         )
@@ -135,7 +137,7 @@ class EmulatorToolbar:
 
     async def _read_volume(self):
         data = await device_command(
-            self.window.scrcpy_lifecycle.adb_helper.serial,
+            self.adb.serial,
             "shell",
             "cmd",
             "media_session",
@@ -160,7 +162,7 @@ class EmulatorToolbar:
             self.volume_timeout = 0
             self.window.run_device_action(
                 lambda: device_command(
-                    self.window.scrcpy_lifecycle.adb_helper.serial,
+                    self.adb.serial,
                     "shell",
                     "cmd",
                     "media_session",
@@ -355,7 +357,7 @@ class EmulatorToolbar:
         popover.connect("closed", lambda *_: GLib.idle_add(restore_canvas_focus))
         popover.set_child(box)
         button.set_popover(popover)
-        button.items = box
+        self._menu_boxes[button] = box
         return button
 
     def _row(self, menu, icon, label, callback, shortcut=None):
@@ -365,5 +367,5 @@ class EmulatorToolbar:
             callback()
 
         item = MenuRow(icon, label, activate, shortcut)
-        menu.items.append(item)
+        self._menu_boxes[menu].append(item)
         return item

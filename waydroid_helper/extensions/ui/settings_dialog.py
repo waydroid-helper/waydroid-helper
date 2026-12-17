@@ -12,7 +12,7 @@ from waydroid_helper.extensions.models import InstalledPackage
 from waydroid_helper.extensions.settings import EnumSetting
 from waydroid_helper.extensions.ui.confirmation import show_error
 from waydroid_helper.ui.host_integration import show_host_install_dialog
-from waydroid_helper.util import Task
+from waydroid_helper.util import Task, connect_weakly
 from waydroid_helper.util.host import MissingHostComponents
 
 
@@ -76,7 +76,7 @@ class SettingsDialog(Dialog):
         view.add_top_bar(header)
         self._save = Gtk.Button(label=_("Save"), sensitive=False)
         self._save.add_css_class("suggested-action")
-        self._save.connect("clicked", lambda button: button.get_ancestor(SettingsDialog)._on_save())
+        connect_weakly(self._save, "clicked", self._on_save)
         header.pack_end(self._save)
         self.connect("close-request", lambda dialog: dialog._saving)
 
@@ -110,18 +110,14 @@ class SettingsDialog(Dialog):
             row.set_selected(selected)
             self._rows[item.id] = row
             group.add(row)
-            row.connect("notify::selected", self._on_selection_changed, item)
+            connect_weakly(row, "notify::selected", self._on_selection, item)
 
         reset = Gtk.Button(label=_("Restore Defaults"), halign=Gtk.Align.END, margin_top=12)
         reset.add_css_class("flat")
-        reset.connect("clicked", lambda button: button.get_ancestor(SettingsDialog)._on_reset())
+        connect_weakly(reset, "clicked", self._on_reset)
         group.add(reset)
 
-    @staticmethod
-    def _on_selection_changed(row: Adw.ComboRow, _param, item: EnumSetting) -> None:
-        row.get_ancestor(SettingsDialog)._on_selection(row, item)
-
-    def _on_selection(self, row: Adw.ComboRow, item: EnumSetting) -> None:
+    def _on_selection(self, row: Adw.ComboRow, _param, item: EnumSetting) -> None:
         index = row.get_selected()
         value = item.choices[index] if index < len(item.choices) else None
         if value is not None and value != self._original[item.id]:
@@ -130,12 +126,12 @@ class SettingsDialog(Dialog):
             self._changes.pop(item.id, None)
         self._save.set_sensitive(bool(self._changes))
 
-    def _on_reset(self) -> None:
+    def _on_reset(self, _button) -> None:
         for item in self._installed.settings:
             default = self._installed.hooks.props[item.property]
             self._rows[item.id].set_selected(item.choices.index(default))
 
-    def _on_save(self) -> None:
+    def _on_save(self, _button) -> None:
         if self._saving or not self._changes:
             return
         self._saving = True

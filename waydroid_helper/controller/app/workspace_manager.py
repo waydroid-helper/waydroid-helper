@@ -6,14 +6,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Protocol
 
-from waydroid_helper.controller.app import widget_capabilities as capabilities
-from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
+from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType, WidgetPlacement
 from waydroid_helper.controller.core.utils import is_point_in_rect
-from waydroid_helper.controller.widgets.decorators.resize_geometry import ResizeGeometryCalculator
-from waydroid_helper.util.log import logger
 from waydroid_helper.util.numeric import clamp
+
+
+if TYPE_CHECKING:
+    from waydroid_helper.controller.widgets.base import BaseWidget
 
 
 class WorkspaceHost(Protocol):
@@ -24,13 +26,11 @@ class WorkspaceHost(Protocol):
     window, keeping unrelated window services outside the workspace boundary.
     """
 
-    def create_widget_at_position(self, widget: Any, x: int, y: int) -> None: ...
+    def create_widget_at_position(self, widget: BaseWidget, x: int, y: int) -> None: ...
 
-    def unregister_widget_key_mapping(self, widget: Any) -> bool: ...
+    def unregister_widget_key_mapping(self, widget: BaseWidget) -> bool: ...
 
-    def fixed_put(self, widget: Any, x: int, y: int) -> None: ...
-
-    def fixed_move(self, widget: Any, x: int, y: int) -> None: ...
+    def fixed_move(self, widget: BaseWidget, x: int, y: int) -> None: ...
 
 
 class WorkspaceManager:
@@ -57,22 +57,7 @@ class WorkspaceManager:
         self.click_to_bind = click_to_bind
         self._cursor_name: str | None = None
 
-        # 初始化拖拽和调整大小状态
-        self.dragging_widget = None
-        self.resizing_widget = None
-        self.sub_handle_widget = None
-        self.drag_start_x = 0
-        self.drag_start_y = 0
-        self.resize_start_x = 0
-        self.resize_start_y = 0
-        self.resize_direction = None
-        
-        # 初始化交互状态
-        self.selected_widget = None
-        self.interaction_start_x = 0
-        self.interaction_start_y = 0
-        self.pending_resize_direction = None
-        self.pending_sub_handle = None
+        self.clear_interaction_state()
         self.event_bus.subscribe(
             EventType.CREATE_WIDGET,
             self._on_create_widget_requested,
@@ -84,28 +69,11 @@ class WorkspaceManager:
             subscriber=self,
         )
 
-    def _on_create_widget_requested(self, event: Event[dict[str, Any]]):
-        """Create-widget event adapter with payload validation."""
-        if not isinstance(event.data, dict):
-            logger.error("Invalid CREATE_WIDGET payload: %r", event.data)
-            return
+    def _on_create_widget_requested(self, event: Event[WidgetPlacement]):
+        placement = event.data
+        self.host.create_widget_at_position(placement.widget, placement.x, placement.y)
 
-        try:
-            widget = event.data["widget"]
-            x = event.data["x"]
-            y = event.data["y"]
-        except KeyError as exc:
-            logger.error("CREATE_WIDGET payload missing field: %s", exc)
-            return
-
-        self.host.create_widget_at_position(widget, x, y)
-
-    def _on_delete_widget_requested(self, event: Event[Any]):
-        """Delete-widget event adapter with payload validation."""
-        if event.data is None:
-            logger.error("Invalid DELETE_WIDGET payload: None")
-            return
-
+    def _on_delete_widget_requested(self, event: Event[BaseWidget]):
         self.delete_specific_widget(event.data)
 
     def handle_primary_press(self, n_press, x, y):
@@ -123,38 +91,41 @@ class WorkspaceManager:
 
         if self.dragging_widget:
             self.handle_widget_drag(x, y)
-        elif self.resizing_widget:
-            self.handle_widget_resize(x, y)
-        elif self.sub_handle_widget:
-            self.handle_sub_handle_motion(x, y)
+        elif self.resize_direction:
+            self._resizer.handle_resize_motion(x, y)
+        elif self._dragging_handle:
+            self._sub_handle.handle_sub_handle_motion(*self.global_to_local_coords(self.selected_widget, x, y))
         elif self.selected_widget:
-            # 检查是否应该开始拖拽或调整大小
-            dx = abs(x - self.interaction_start_x)
-            dy = abs(y - self.interaction_start_y)
-            
-            # 只有移动超过阈值才开始拖拽/调整大小
-            if dx > 5 or dy > 5:  # 5像素的拖拽阈值
-                if self.pending_resize_direction:
-                    self.start_widget_resize(self.selected_widget, self.interaction_start_x, self.interaction_start_y, self.pending_resize_direction)
-                elif self.pending_sub_handle:
-                    self.start_sub_handle_drag(
-                        self.selected_widget,
-                        self.interaction_start_x,
-                        self.interaction_start_y,
-                        self.pending_sub_handle,
-                    )
-                    self.handle_sub_handle_motion(x, y)
-                else:
-                    self.start_widget_drag(self.selected_widget, self.interaction_start_x, self.interaction_start_y)
-                    self.handle_widget_drag(x, y)
+            if abs(x - self.interaction_start_x) > 5 or abs(y - self.interaction_start_y) > 5:
+                self._begin_drag(x, y)
 
         self._update_cursor(x, y)
+
+    def _begin_drag(self, x, y):
+        widget = self.selected_widget
+        start = self.interaction_start_x, self.interaction_start_y
+        local = self.global_to_local_coords(widget, *start)
+        if self.pending_resize_direction:
+            self.resize_direction = self.pending_resize_direction
+            self._resizer.start_resize(*local, self.resize_direction)
+            self._resizer.handle_resize_motion(x, y)
+            return
+        if self._editor:
+            self._editor.cancel_editing()
+        if self.pending_sub_handle:
+            self._dragging_handle = True
+            self._sub_handle.start_sub_handle_drag(self.pending_sub_handle, *local)
+            self._sub_handle.handle_sub_handle_motion(*self.global_to_local_coords(widget, x, y))
+        else:
+            self.dragging_widget = widget
+            self.drag_start_x, self.drag_start_y = start
+            self.handle_widget_drag(x, y)
 
     def _update_cursor(self, x, y):
         # The editor uses the desktop arrow for ordinary hover and movement.
         # Only painted handles advertise resizing or internal anchor dragging.
         # Once a gesture begins, keep its cursor until release.
-        if self.sub_handle_widget is not None:
+        if self._dragging_handle:
             self._set_cursor_name("grabbing")
             return
 
@@ -162,24 +133,19 @@ class WorkspaceManager:
         cursor_name = self._RESIZE_CURSORS.get(direction)
         if direction is None and self.dragging_widget is None:
             widget = self.get_widget_at_position(x, y)
-            if capabilities.is_selected(widget):
-                local_x, local_y = self.global_to_local_coords(widget, x, y)
-                direction = self._resize_handle_at(widget, local_x, local_y)
-                cursor_name = self._RESIZE_CURSORS.get(direction)
-                if cursor_name is None and capabilities.hit_test_sub_handle(
-                    widget, local_x, local_y
-                ):
-                    cursor_name = "grab"
+            if widget is not None and widget.is_selected:
+                local = self.global_to_local_coords(widget, x, y)
+                direction, handle = self._painted_handle_at(widget.resizer, widget.sub_handle, local)
+                cursor_name = "grab" if handle else self._RESIZE_CURSORS.get(direction)
         self._set_cursor_name(cursor_name)
 
-    def _resize_handle_at(self, widget, x, y):
-        if not isinstance(widget, capabilities.ResizableWidget) or not widget.supports_resizing():
-            return None
-        width = widget.get_allocated_width()
-        height = widget.get_allocated_height()
-        anchor_getter = getattr(widget, "get_resize_handle_anchor", None)
-        anchor = anchor_getter(width, height) if anchor_getter is not None else None
-        return ResizeGeometryCalculator.handle_at(x, y, width, height, anchor=anchor)
+    @staticmethod
+    def _painted_handle_at(resizer, sub_handle, local):
+        # Hover and press share the same priority. An anchor can overlap an
+        # edge, so only the actual painted resize handle wins over that knob.
+        direction = resizer.handle_at(*local) if resizer else None
+        handle = sub_handle.hit_test_sub_handle(*local) if sub_handle and not direction else None
+        return direction, handle
 
     def _set_cursor_name(self, name):
         if name != self._cursor_name:
@@ -188,21 +154,15 @@ class WorkspaceManager:
 
     def handle_pointer_release(self, x=None, y=None):
         """处理编辑模式下的指针释放事件"""
-        if self.resizing_widget:
-            capabilities.notify_resize_release(self.resizing_widget)
-        elif self.sub_handle_widget:
-            capabilities.finish_sub_handle_drag(self.sub_handle_widget)
-
-        elif self.click_to_bind and self.dragging_widget is None and self.selected_widget and x is not None:
-            widget = self.selected_widget
-            if (capabilities.supports_editing_interaction(widget)
-                    and abs(x - self.interaction_start_x) <= 5
-                    and abs(y - self.interaction_start_y) <= 5):
-                from waydroid_helper.controller.widgets.base.decorator_contracts import EditableWidgetBehavior
-                behavior = widget.get_widget_behavior(EditableWidgetBehavior)
-                local = self.global_to_local_coords(widget, x, y)
-                if behavior:
-                    behavior.capture_at(*local)
+        if self.resize_direction:
+            self._resizer.on_resize_release()
+        elif self._dragging_handle:
+            self._sub_handle.finish_sub_handle_drag()
+        elif (self.click_to_bind and self.dragging_widget is None and self._editor
+              and x is not None and y is not None
+              and abs(x - self.interaction_start_x) <= 5
+              and abs(y - self.interaction_start_y) <= 5):
+            self._editor.capture_at(*self.global_to_local_coords(self.selected_widget, x, y))
         self.clear_interaction_state()
         if x is not None and y is not None:
             self._update_cursor(x, y)
@@ -211,49 +171,44 @@ class WorkspaceManager:
         """Use the editor's binding gesture while keeping drag and resize available."""
         
         local_x, local_y = self.global_to_local_coords(widget, x, y)
-        was_selected = capabilities.is_selected(widget)
+        was_selected = widget.is_selected
         
         self.clear_all_selections(exclude_widget=widget)
-        capabilities.set_selected(widget, True)
+        widget.set_selected(True)
         if widget.get_parent() is not self.fixed:
             return
         # Reorder siblings without unparenting. Removing the pressed GTK widget
         # here cancels its gesture sequence and loses its key capture focus.
-        if hasattr(widget, "insert_after") and widget.get_next_sibling():
+        if widget.get_next_sibling():
             widget.insert_after(self.fixed, self.fixed.get_last_child())
 
         # The original overlay binds a whole control region on double-click.
         # The embedded editor reserves a single stationary keycap click for
         # binding so users can still drag a control by its body.
         if not self.click_to_bind and n_press == 2:
-            capabilities.notify_double_click(widget, local_x, local_y)
+            widget.on_widget_double_clicked(local_x, local_y)
             return
 
         self.selected_widget = widget
         self.interaction_start_x = x
         self.interaction_start_y = y
         
-        resize_direction = self._resize_handle_at(widget, local_x, local_y) if was_selected else None
-        self.pending_sub_handle = (
-            capabilities.hit_test_sub_handle(widget, local_x, local_y)
-            if was_selected and resize_direction is None
-            else None
-        )
-        if resize_direction is None and self.pending_sub_handle is None:
-            resize_direction = capabilities.check_resize_direction(widget, local_x, local_y)
-        if resize_direction:
-            if capabilities.supports_editing_interaction(widget):
-                self.clear_all_selections(reset_interaction=False)
-                capabilities.set_selected(widget, True)
-
-            self.pending_resize_direction = resize_direction
+        self._editor = widget.editor
+        self._resizer = widget.resizer
+        self._sub_handle = widget.sub_handle
+        if was_selected:
+            self.pending_resize_direction, self.pending_sub_handle = self._painted_handle_at(
+                self._resizer, self._sub_handle, (local_x, local_y)
+            )
+        if self._resizer and not self.pending_resize_direction and not self.pending_sub_handle:
+            self.pending_resize_direction = self._resizer.check_resize_direction(local_x, local_y)
+        if self.pending_resize_direction:
+            if self._editor:
+                self._editor.finish_editing()
             return
-        
-        self.pending_resize_direction = None
-        
-        capabilities.notify_click(widget, local_x, local_y)
+        widget.on_widget_clicked(local_x, local_y)
 
-    def get_widget_at_position(self, x, y):
+    def get_widget_at_position(self, x, y) -> BaseWidget | None:
         """获取指定位置的组件"""
         matched_child = None
         for child in self.iter_widgets():
@@ -262,12 +217,12 @@ class WorkspaceManager:
             child_height = child.get_allocated_height()
             
             if is_point_in_rect(x, y, child_x, child_y, child_width, child_height):
-                if not hasattr(child, "contains") or child.contains(x - child_x, y - child_y):
+                if child.contains(x - child_x, y - child_y):
                     matched_child = child
             
         return matched_child
 
-    def iter_widgets(self):
+    def iter_widgets(self) -> Iterator[BaseWidget]:
         """Iterate workspace children in GTK sibling order."""
         child = self.fixed.get_first_child()
         while child:
@@ -278,14 +233,6 @@ class WorkspaceManager:
         """将全局坐标转换为widget内部坐标"""
         widget_x, widget_y = self.fixed.get_child_position(widget)
         return global_x - widget_x, global_y - widget_y
-
-    def start_widget_drag(self, widget, x, y):
-        """开始拖拽widget"""
-        self.dragging_widget = widget
-        self.drag_start_x = x
-        self.drag_start_y = y
-        if capabilities.supports_editing_interaction(widget):
-            widget.cancel_editing()
 
     def handle_widget_drag(self, x, y):
         """处理widget拖拽"""
@@ -299,76 +246,32 @@ class WorkspaceManager:
         new_x = current_x + dx
         new_y = current_y + dy
         
-        widget_bounds = capabilities.get_widget_bounds(self.dragging_widget)
-        if widget_bounds:
-            window_width = self.fixed.get_allocated_width()
-            window_height = self.fixed.get_allocated_height()
-            
-            new_x = clamp(new_x, 0, window_width - widget_bounds[2])
-            new_y = clamp(new_y, 0, window_height - widget_bounds[3])
-        
+        _, _, width, height = self.dragging_widget.get_widget_bounds()
+        new_x = clamp(new_x, 0, self.fixed.get_allocated_width() - width)
+        new_y = clamp(new_y, 0, self.fixed.get_allocated_height() - height)
         self.host.fixed_move(self.dragging_widget, new_x, new_y)
         
         self.drag_start_x = x
         self.drag_start_y = y
 
-    def start_widget_resize(self, widget, x, y, direction):
-        """开始调整widget大小"""
-        self.resizing_widget = widget
-        self.resize_start_x = x
-        self.resize_start_y = y
-        self.resize_direction = direction
-        
-        local_x, local_y = self.global_to_local_coords(widget, x, y)
-        capabilities.start_resize(widget, local_x, local_y, direction)
-
-    def handle_widget_resize(self, x, y):
-        """处理widget调整大小"""
-        if not self.resizing_widget:
-            return
-
-        capabilities.handle_resize_motion(self.resizing_widget, x, y)
-
-    def start_sub_handle_drag(self, widget, x, y, handle_id):
-        """开始拖拽组件内部锚点手柄"""
-        self.sub_handle_widget = widget
-        if capabilities.supports_editing_interaction(widget):
-            widget.cancel_editing()
-        local_x, local_y = self.global_to_local_coords(widget, x, y)
-        capabilities.start_sub_handle_drag(widget, handle_id, local_x, local_y)
-
-    def handle_sub_handle_motion(self, x, y):
-        """处理组件内部锚点手柄移动"""
-        if not self.sub_handle_widget:
-            return
-        local_x, local_y = self.global_to_local_coords(self.sub_handle_widget, x, y)
-        capabilities.handle_sub_handle_motion(self.sub_handle_widget, local_x, local_y)
-
-    def clear_all_selections(self, exclude_widget=None, reset_interaction: bool = True):
+    def clear_all_selections(self, exclude_widget=None):
         """取消所有组件的选择状态"""
         for child in self.iter_widgets():
             if child != exclude_widget:
-                capabilities.set_selected(child, False)
+                child.set_selected(False)
 
-        if reset_interaction:
-            self.clear_interaction_state()
+        self.clear_interaction_state()
 
     def delete_specific_widget(self, widget):
         """删除特定的widget"""
         if widget and widget.get_parent() == self.fixed:
-            self.host.unregister_widget_key_mapping(widget)
+            if self.selected_widget is widget:
+                self.clear_interaction_state()
+            # Unmapping can commit the last captured key. Unsubscribe after
+            # that commit so deletion cannot leave a live binding behind.
             self.fixed.remove(widget)
-            
-            # 如果删除的是当前正在操作的widget，清除状态
-            if self.dragging_widget == widget:
-                self.dragging_widget = None
-            if self.resizing_widget == widget:
-                self.resizing_widget = None
-            if self.sub_handle_widget == widget:
-                self.sub_handle_widget = None
-            if self.selected_widget == widget:
-                self.selected_widget = None
-            capabilities.notify_delete(widget)
+            widget.on_delete()
+            self.host.unregister_widget_key_mapping(widget)
 
     def cleanup(self):
         """清理WorkspaceManager的资源，包括事件订阅"""
@@ -380,13 +283,13 @@ class WorkspaceManager:
         """Reset transient pointer state owned by the workspace manager."""
         self._set_cursor_name(None)
         self.dragging_widget = None
-        self.resizing_widget = None
-        self.sub_handle_widget = None
+        self._editor = None
+        self._resizer = None
+        self._sub_handle = None
+        self._dragging_handle = False
         self.selected_widget = None
         self.drag_start_x = 0
         self.drag_start_y = 0
-        self.resize_start_x = 0
-        self.resize_start_y = 0
         self.resize_direction = None
         self.interaction_start_x = 0
         self.interaction_start_y = 0
@@ -397,7 +300,7 @@ class WorkspaceManager:
         """删除所有选中的widget"""
         widgets_to_delete = [
             child for child in self.iter_widgets()
-            if capabilities.is_selected(child)
+            if child.is_selected
         ]
 
         for widget in widgets_to_delete:

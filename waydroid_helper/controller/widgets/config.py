@@ -5,13 +5,13 @@ Widget Configuration System
 """
 
 from abc import ABC, abstractmethod
+from contextlib import ExitStack
 from dataclasses import dataclass, field
-from enum import Enum, auto
 from typing import Any, Callable
 
 import gi
 
-from waydroid_helper.controller.core import EventType, EventBus
+from waydroid_helper.controller.core.event_bus import Event, EventType, EventBus, MaskPoint
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, Gtk
@@ -19,15 +19,32 @@ from gi.repository import GObject, Gtk
 from waydroid_helper.util.log import logger
 
 
-class ConfigType(Enum):
-    """配置项类型枚举"""
-    SLIDER = auto()
-    DROPDOWN = auto()
-    TEXT = auto()
-    NUMBER = auto()
-    SWITCH = auto()
-    COLOR = auto()
-    TEXTAREA = auto()  # 新增多行文本类型
+@dataclass
+class ConfigBinding:
+    """A settings row owns its controls, signal sources and subscriptions.
+
+    A change signal can live on a child, a text buffer or several controls.
+    Block the actual sources during model writes, including compound writes,
+    so observers never see an intermediate value or a second change event.
+    """
+
+    root: Gtk.Widget
+    read: Callable[[], Any]
+    write: Callable[[Any], None]
+    signals: tuple[tuple[GObject.Object, int], ...]
+    cleanup: Callable[[], None] | None = None
+
+    def update(self, value: Any) -> None:
+        with ExitStack() as stack:
+            for source, handler in self.signals:
+                stack.enter_context(source.handler_block(handler))
+            self.write(value)
+
+    def close(self) -> None:
+        for source, handler in self.signals:
+            source.disconnect(handler)
+        if self.cleanup:
+            self.cleanup()
 
 
 @dataclass
@@ -42,18 +59,10 @@ class ConfigItem(ABC):
     # This is useful for dependent options that should keep popover geometry stable.
     sensitive: bool = True
     
-    @abstractmethod
-    def create_ui_widget(self, on_change_callback: Callable[[str, Any], None]) -> Gtk.Widget:
-        """创建对应的UI控件，并连接变更回调"""
-    
-    @abstractmethod
-    def get_value_from_ui(self, widget: Gtk.Widget) -> Any:
-        """从UI控件获取值"""
-    
-    @abstractmethod
-    def set_value_to_ui(self, widget: Gtk.Widget, value: Any) -> None:
-        """设置值到UI控件（不触发信号）"""
-    
+    def create_binding(self, on_change_callback: Callable[[str, Any], None]) -> ConfigBinding | None:
+        """Data edited on the canvas has no settings row."""
+        return None
+
     @abstractmethod
     def validate(self, value: Any) -> bool:
         """验证值是否合法"""
@@ -73,11 +82,6 @@ class ConfigItem(ABC):
             "sensitive": self.sensitive,
         }
     
-    @classmethod
-    def deserialize(cls, data: dict[str, Any]) -> 'ConfigItem':
-        """反序列化配置项"""
-        raise NotImplementedError("Subclasses must implement deserialize")
-
 
 @dataclass
 class SliderConfig(ConfigItem):
@@ -87,7 +91,7 @@ class SliderConfig(ConfigItem):
     step: float = 1.0
     show_value: bool = True
     
-    def create_ui_widget(self, on_change_callback: Callable[[str, Any], None]) -> Gtk.Widget:
+    def create_binding(self, on_change_callback: Callable[[str, Any], None]) -> ConfigBinding:
         """创建滑动条UI控件"""
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         
@@ -109,37 +113,12 @@ class SliderConfig(ConfigItem):
         scale.set_digits(0 if self.step >= 1 else 1)
         scale.set_hexpand(True)
         
-        # 连接信号并存储信号ID
-        signal_id = scale.connect("value-changed", lambda s: on_change_callback(self.key, s.get_value()))
-        # 将信号ID存储到widget中以便后续使用
-        setattr(scale, '_config_signal_id', signal_id)
-        
         box.append(scale)
-        box.set_visible(self.visible)
-        box.set_sensitive(self.sensitive)
-        return box
-    
-    def get_value_from_ui(self, widget: Gtk.Widget) -> float:
-        """从滑动条获取值"""
-        if isinstance(widget, Gtk.Box):
-            scale = widget.get_last_child()
-            if isinstance(scale, Gtk.Scale):
-                return scale.get_value()
-        return self.value
-    
-    def set_value_to_ui(self, widget: Gtk.Widget, value: Any) -> None:
-        """设置值到滑动条（不触发信号）"""
-        if isinstance(widget, Gtk.Box):
-            scale = widget.get_last_child()
-            if isinstance(scale, Gtk.Scale):
-                # 使用信号ID来阻塞和解除阻塞信号
-                signal_id = getattr(scale, '_config_signal_id', None)
-                if signal_id is not None:
-                    scale.handler_block(signal_id)
-                scale.set_value(float(value))
-                if signal_id is not None:
-                    scale.handler_unblock(signal_id)
-    
+        handler = scale.connect("value-changed", lambda *_: on_change_callback(self.key, scale.get_value()))
+        return ConfigBinding(
+            box, scale.get_value, lambda value: scale.set_value(float(value)), ((scale, handler),)
+        )
+
     def validate(self, value: Any) -> bool:
         """验证值是否在有效范围内"""
         try:
@@ -166,11 +145,7 @@ class DropdownConfig(ConfigItem):
     options: list[str] = field(default_factory=list)
     option_labels: dict[str, str]|None = None
 
-    def on_dropdown_changed(self, dropdown, pspec, on_change_callback: Callable[[str, Any], None]):
-        """下拉框选择改变回调"""
-        on_change_callback(self.key, self.options[dropdown.get_selected()] if dropdown.get_selected() < len(self.options) else self.value)
-    
-    def create_ui_widget(self, on_change_callback: Callable[[str, Any], None]) -> Gtk.Widget:
+    def create_binding(self, on_change_callback: Callable[[str, Any], None]) -> ConfigBinding:
         """创建下拉选择UI控件"""
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         
@@ -194,39 +169,18 @@ class DropdownConfig(ConfigItem):
         if self.value in self.options:
             dropdown.set_selected(self.options.index(self.value))
         
-        # 连接信号并存储信号ID
-        signal_id = dropdown.connect("notify::selected", self.on_dropdown_changed, on_change_callback)
-        setattr(dropdown, '_config_signal_id', signal_id)
-        
         dropdown.set_hexpand(True)
         box.append(dropdown)
-        box.set_visible(self.visible)
-        box.set_sensitive(self.sensitive)
-        return box
-    
-    def get_value_from_ui(self, widget: Gtk.Widget) -> str:
-        """从下拉框获取值"""
-        if isinstance(widget, Gtk.Box):
-            dropdown = widget.get_last_child()
-            if isinstance(dropdown, Gtk.DropDown):
-                selected = dropdown.get_selected()
-                if selected < len(self.options):
-                    return self.options[selected]
-        return self.value
-    
-    def set_value_to_ui(self, widget: Gtk.Widget, value: Any) -> None:
-        """设置值到下拉框（不触发信号）"""
-        if isinstance(widget, Gtk.Box):
-            dropdown = widget.get_last_child()
-            if isinstance(dropdown, Gtk.DropDown) and value in self.options:
-                # 使用信号ID来阻塞和解除阻塞信号
-                signal_id = getattr(dropdown, '_config_signal_id', None)
-                if signal_id is not None:
-                    dropdown.handler_block(signal_id)
-                dropdown.set_selected(self.options.index(value))
-                if signal_id is not None:
-                    dropdown.handler_unblock(signal_id)
-    
+
+        def read():
+            index = dropdown.get_selected()
+            return self.options[index] if index < len(self.options) else self.value
+
+        handler = dropdown.connect("notify::selected", lambda *_: on_change_callback(self.key, read()))
+        return ConfigBinding(
+            box, read, lambda value: dropdown.set_selected(self.options.index(value)), ((dropdown, handler),)
+        )
+
     def validate(self, value: Any) -> bool:
         """验证值是否在选项列表中"""
         return value in self.options
@@ -247,7 +201,7 @@ class TextConfig(ConfigItem):
     placeholder: str = ""
     max_length: int = 0
     
-    def create_ui_widget(self, on_change_callback: Callable[[str, Any], None]) -> Gtk.Widget:
+    def create_binding(self, on_change_callback: Callable[[str, Any], None]) -> ConfigBinding:
         """创建文本输入UI控件"""
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         
@@ -264,37 +218,13 @@ class TextConfig(ConfigItem):
         if self.value:
             entry.set_text(str(self.value))
         
-        # 连接信号并存储信号ID
-        signal_id = entry.connect("changed", lambda e: on_change_callback(self.key, e.get_text()))
-        setattr(entry, '_config_signal_id', signal_id)
-        
         entry.set_hexpand(True)
         box.append(entry)
-        box.set_visible(self.visible)
-        box.set_sensitive(self.sensitive)
-        return box
-    
-    def get_value_from_ui(self, widget: Gtk.Widget) -> str:
-        """从文本框获取值"""
-        if isinstance(widget, Gtk.Box):
-            entry = widget.get_last_child()
-            if isinstance(entry, Gtk.Entry):
-                return entry.get_text()
-        return self.value or ""
-    
-    def set_value_to_ui(self, widget: Gtk.Widget, value: Any) -> None:
-        """设置值到文本框（不触发信号）"""
-        if isinstance(widget, Gtk.Box):
-            entry = widget.get_last_child()
-            if isinstance(entry, Gtk.Entry):
-                # 使用信号ID来阻塞和解除阻塞信号
-                signal_id = getattr(entry, '_config_signal_id', None)
-                if signal_id is not None:
-                    entry.handler_block(signal_id)
-                entry.set_text(str(value) if value is not None else "")
-                if signal_id is not None:
-                    entry.handler_unblock(signal_id)
-    
+        handler = entry.connect("changed", lambda *_: on_change_callback(self.key, entry.get_text()))
+        return ConfigBinding(
+            box, entry.get_text, lambda value: entry.set_text(str(value) if value is not None else ""), ((entry, handler),)
+        )
+
     def validate(self, value: Any) -> bool:
         """验证文本长度"""
         try:
@@ -319,7 +249,7 @@ class SwitchConfig(ConfigItem):
     """开关配置项"""
     default_value: bool = False
     
-    def create_ui_widget(self, on_change_callback: Callable[[str, Any], None]) -> Gtk.Widget:
+    def create_binding(self, on_change_callback: Callable[[str, Any], None]) -> ConfigBinding:
         """创建开关UI控件"""
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         
@@ -333,36 +263,12 @@ class SwitchConfig(ConfigItem):
         switch.set_active(self.value if self.value is not None else self.default_value)
         switch.set_halign(Gtk.Align.END)
         
-        # 连接信号并存储信号ID
-        signal_id = switch.connect("state-set", lambda s, state: on_change_callback(self.key, state))
-        setattr(switch, '_config_signal_id', signal_id)
-        
         box.append(switch)
-        box.set_visible(self.visible)
-        box.set_sensitive(self.sensitive)
-        return box
-    
-    def get_value_from_ui(self, widget: Gtk.Widget) -> bool:
-        """从开关获取值"""
-        if isinstance(widget, Gtk.Box):
-            switch = widget.get_last_child()
-            if isinstance(switch, Gtk.Switch):
-                return switch.get_active()
-        return self.value if self.value is not None else self.default_value
-    
-    def set_value_to_ui(self, widget: Gtk.Widget, value: Any) -> None:
-        """设置值到开关（不触发信号）"""
-        if isinstance(widget, Gtk.Box):
-            switch = widget.get_last_child()
-            if isinstance(switch, Gtk.Switch):
-                # 使用信号ID来阻塞和解除阻塞信号
-                signal_id = getattr(switch, '_config_signal_id', None)
-                if signal_id is not None:
-                    switch.handler_block(signal_id)
-                switch.set_active(bool(value))
-                if signal_id is not None:
-                    switch.handler_unblock(signal_id)
-    
+        handler = switch.connect("notify::active", lambda *_: on_change_callback(self.key, switch.get_active()))
+        return ConfigBinding(
+            box, switch.get_active, switch.set_active, ((switch, handler),)
+        )
+
     def validate(self, value: Any) -> bool:
         """验证是否为布尔值"""
         return isinstance(value, bool)
@@ -386,17 +292,10 @@ class TextAreaConfig(ConfigItem):
         if self.event_bus is None:
             self.event_bus = event_bus
     
-    def insert_point(self, widget:Gtk.TextView, event):
-        if not isinstance(event.data, dict):
-            return
-        if "x" not in event.data or "y" not in event.data:
-            return
+    def insert_point(self, widget: Gtk.TextView, event: Event[MaskPoint]):
+        widget.get_buffer().insert_at_cursor(f" {event.data.x},{event.data.y}")
 
-        buffer = widget.get_buffer()
-        data = event.data
-        buffer.insert_at_cursor(f" {data['x']},{data['y']}")
-
-    def create_ui_widget(self, on_change_callback: Callable[[str, Any], None]) -> Gtk.Widget:
+    def create_binding(self, on_change_callback: Callable[[str, Any], None]) -> ConfigBinding:
         """创建多行文本输入UI控件"""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         
@@ -414,15 +313,6 @@ class TextAreaConfig(ConfigItem):
         if self.value:
             buffer.set_text(str(self.value))
         
-        # 连接信号并存储信号ID
-        def on_text_changed(buffer):
-            start, end = buffer.get_bounds()
-            text = buffer.get_text(start, end, True)
-            on_change_callback(self.key, text)
-        
-        signal_id = buffer.connect("changed", on_text_changed)
-        setattr(text_view, '_config_signal_id', signal_id)
-        
         # 创建滚动窗口
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -432,8 +322,6 @@ class TextAreaConfig(ConfigItem):
         
         # 添加到容器
         box.append(scrolled)
-        box.set_visible(self.visible)
-        box.set_sensitive(self.sensitive)
 
         if self.event_bus is not None:
             self.event_bus.subscribe(
@@ -441,36 +329,17 @@ class TextAreaConfig(ConfigItem):
                 handler=lambda event: self.insert_point(text_view, event),
                 subscriber=box,
             )
-        return box
-    
-    def get_value_from_ui(self, widget: Gtk.Widget) -> str:
-        """从文本视图获取值"""
-        if isinstance(widget, Gtk.Box):
-            scrolled = widget.get_last_child()
-            if isinstance(scrolled, Gtk.ScrolledWindow):
-                text_view = scrolled.get_child()
-                if isinstance(text_view, Gtk.TextView):
-                    buffer = text_view.get_buffer()
-                    start, end = buffer.get_bounds()
-                    return buffer.get_text(start, end, True)
-        return self.value or ""
-    
-    def set_value_to_ui(self, widget: Gtk.Widget, value: Any) -> None:
-        """设置值到文本视图（不触发信号）"""
-        if isinstance(widget, Gtk.Box):
-            scrolled = widget.get_last_child()
-            if isinstance(scrolled, Gtk.ScrolledWindow):
-                text_view = scrolled.get_child()
-                if isinstance(text_view, Gtk.TextView):
-                    buffer = text_view.get_buffer()
-                    # 使用信号ID来阻塞和解除阻塞信号
-                    signal_id = getattr(text_view, '_config_signal_id', None)
-                    if signal_id is not None:
-                        buffer.handler_block(signal_id)
-                    buffer.set_text(str(value) if value is not None else "")
-                    if signal_id is not None:
-                        buffer.handler_unblock(signal_id)
-    
+
+        def read():
+            return buffer.get_text(*buffer.get_bounds(), True)
+
+        handler = buffer.connect("changed", lambda *_: on_change_callback(self.key, read()))
+        return ConfigBinding(
+            box, read, lambda value: buffer.set_text(str(value) if value is not None else ""),
+            ((buffer, handler),),
+            cleanup=lambda: self.event_bus.unsubscribe_by_subscriber(box) if self.event_bus else None
+        )
+
     def validate(self, value: Any) -> bool:
         """验证文本长度"""
         try:
@@ -492,21 +361,19 @@ class TextAreaConfig(ConfigItem):
 class ConfigWidgetRegistry:
     """Own UI widget references and their event-bus cleanup lifecycle."""
 
-    def __init__(self, event_bus: EventBus):
-        self.widgets: dict[str, Gtk.Widget] = {}
-        self._event_bus = event_bus
+    def __init__(self):
+        self.bindings: dict[str, ConfigBinding] = {}
 
-    def bind(self, key: str, widget: Gtk.Widget) -> None:
-        self.widgets[key] = widget
+    def bind(self, key: str, binding: ConfigBinding) -> None:
+        self.bindings[key] = binding
 
-    def get(self, key: str) -> Gtk.Widget | None:
-        return self.widgets.get(key)
+    def get(self, key: str) -> ConfigBinding | None:
+        return self.bindings.get(key)
 
     def clear(self) -> None:
-        for widget in self.widgets.values():
-            self._event_bus.unsubscribe_by_subscriber(widget)
-            widget.unparent()
-        self.widgets.clear()
+        for binding in self.bindings.values():
+            binding.close()
+        self.bindings.clear()
 
 
 class ConfigPanelBuilder:
@@ -532,13 +399,15 @@ class ConfigPanelBuilder:
         main_box.set_margin_start(10)
         main_box.set_margin_end(10)
 
+        self._widget_registry.clear()
         for key, config in self._configs.items():
-            try:
-                widget = config.create_ui_widget(self._on_value_changed)
-                self._widget_registry.bind(key, widget)
-                main_box.append(widget)
-            except Exception as e:
-                logger.error(f"Failed to create UI for config {key}: {e}")
+            binding = config.create_binding(self._on_value_changed)
+            if binding is None:
+                continue
+            self._widget_registry.bind(key, binding)
+            binding.root.set_visible(config.visible)
+            binding.root.set_sensitive(config.sensitive)
+            main_box.append(binding.root)
 
         return main_box
 
@@ -555,14 +424,12 @@ class ConfigManager(GObject.Object):
     def __init__(self, event_bus: EventBus):
         super().__init__()
         self.configs: dict[str, ConfigItem] = {}
-        self._widget_registry = ConfigWidgetRegistry(event_bus)
-        self.ui_widgets = self._widget_registry.widgets
+        self._widget_registry = ConfigWidgetRegistry()
         self._panel_builder = ConfigPanelBuilder(
             self.configs,
             self._widget_registry,
             self._on_ui_value_changed,
         )
-        self._updating_ui = False  # 标记是否正在更新UI，防止循环
         self.restoring = False
         self.event_bus = event_bus
     
@@ -587,15 +454,10 @@ class ConfigManager(GObject.Object):
         
         config.value = value
         
-        # 更新UI（如果需要且不在UI更新过程中）
-        widget = self._widget_registry.get(key)
-        if update_ui and not self._updating_ui and widget is not None:
-            self._updating_ui = True
-            try:
-                config.set_value_to_ui(widget, value)
-            finally:
-                self._updating_ui = False
-        
+        binding = self._widget_registry.get(key)
+        if update_ui and binding is not None:
+            binding.update(value)
+
         # 发送配置变更信号
         self.emit('config-changed', key, value)
         self.emit('config-validated', key, True)
@@ -619,8 +481,7 @@ class ConfigManager(GObject.Object):
     
     def _on_ui_value_changed(self, key: str, value: Any) -> None:
         """UI控件值变更回调"""
-        if not self._updating_ui:
-            self.set_value(key, value, update_ui=False)
+        self.set_value(key, value, update_ui=False)
     
     def create_ui_panel(self, parent: Gtk.Widget|None = None) -> Gtk.Widget:
         """创建配置面板UI"""
@@ -632,16 +493,8 @@ class ConfigManager(GObject.Object):
     
     def collect_values_from_ui(self) -> dict[str, Any]:
         """从UI收集所有配置值"""
-        values = {}
-        for key, config in self.configs.items():
-            if key in self.ui_widgets:
-                try:
-                    value = config.get_value_from_ui(self.ui_widgets[key])
-                    values[key] = value
-                except Exception as e:
-                    logger.error(f"Failed to get value from UI for config {key}: {e}")
-        return values
-    
+        return {key: binding.read() for key, binding in self._widget_registry.bindings.items()}
+
     def serialize(self) -> dict[str, Any]:
         """序列化所有配置"""
         return {
@@ -679,15 +532,15 @@ class ConfigManager(GObject.Object):
         """设置配置项的可见性"""
         if key in self.configs:
             self.configs[key].visible = visible
-            if key in self.ui_widgets:
-                self.ui_widgets[key].set_visible(visible)
+            if binding := self._widget_registry.get(key):
+                binding.root.set_visible(visible)
 
     def set_sensitive(self, key: str, sensitive: bool) -> None:
         """设置配置项是否可交互"""
         if key in self.configs:
             self.configs[key].sensitive = sensitive
-            if key in self.ui_widgets:
-                self.ui_widgets[key].set_sensitive(sensitive)
+            if binding := self._widget_registry.get(key):
+                binding.root.set_sensitive(sensitive)
 
 
 # 配置项工厂函数，方便创建常用配置项
