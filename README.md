@@ -34,6 +34,14 @@ Native packages are available for **openSUSE Tumbleweed, Fedora, Mageia, Debian,
 2. Select your distribution.
 3. Follow the instructions on the page to add the repository and run the corresponding commands for your package manager to install `waydroid-helper`.
 
+#### Install a `.deb` from GitHub Releases
+
+Prebuilt `.deb` packages for Debian and Ubuntu (`amd64` and `arm64`) are attached to [GitHub Releases](https://github.com/waydroid-helper/waydroid-helper/releases). Install dependencies and then the package:
+
+```sh
+sudo apt install ./waydroid-helper_<version>_<arch>.deb
+```
+
 ### 2. Flatpak
 
 The Flatpak bundle runs in the GNOME 51 sandbox and includes the embedded Casilda window and gamepad support out of the box.

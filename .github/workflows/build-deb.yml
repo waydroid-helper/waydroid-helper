@@ -1,0 +1,67 @@
+name: Build Debian Package
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - "waydroid_helper/**"
+      - "data/**"
+      - "debian/**"
+      - "dbus/**"
+      - "systemd/**"
+      - "meson.build"
+      - "meson_options.txt"
+      - ".github/workflows/build-deb.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: waydroid-helper-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-deb:
+    name: Build .deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debhelper meson ninja-build pkg-config \
+            libgtk-4-dev libwayland-dev wayland-protocols libdrm-dev \
+            libpixman-1-dev libxkbcommon-dev gobject-introspection \
+            libgudev-1.0-dev libevdev-dev libhidapi-dev libadwaita-1-dev \
+            libgirepository1.0-dev gcc libcairo2-dev python3-dev gettext \
+            libdbus-1-dev desktop-file-utils
+
+      - name: Build .deb
+        run: |
+          dpkg-buildpackage -b -us -uc
+          mkdir -p dist-deb
+          mv ../waydroid-helper_*.deb dist-deb/
+          ls -la dist-deb
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist-deb/*.deb
+          if-no-files-found: error
