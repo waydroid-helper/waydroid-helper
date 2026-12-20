@@ -1,5 +1,5 @@
 Name:           waydroid-helper
-Version:        0.3.3
+Version:        0.3.4
 Release:        0.%(date +%%Y%%m%%d.%%H)%{?dist}
 Summary:        A GUI application for Waydroid configuration and extension installation
 
@@ -183,6 +183,12 @@ install -Dm644 subprojects/libmanette/COPYING %{buildroot}%{_datadir}/licenses/%
 %{_prefix}/lib/systemd/user/waydroid-monitor.service
 
 %changelog
+* Sun Dec 20 2026 Rikka <ayasa0520@gmail.com> - 0.3.4-1
+- Use the selected GPU and forward multi-touch input in the embedded window.
+- Add optional keyboard and mouse passthrough and support relative pointer motion.
+- Fix D-pad clicks, key swaps, macro scaling and mapping hint alignment.
+- Refresh the extension catalog and check minimum Helper versions.
+
 * Sun Dec 13 2026 Rikka <ayasa0520@gmail.com> - 0.3.3-1
 - Restore shared folders across sessions and reduce key mapping and gamepad latency.
 - Restore offline extension browsing and improve GPU selection and image version detection.

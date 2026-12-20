@@ -1,3 +1,12 @@
+waydroid-helper (0.3.4-1) unstable; urgency=medium
+
+  * Use the selected GPU and forward multi-touch input in the embedded window.
+  * Add optional keyboard and mouse passthrough and support relative pointer motion.
+  * Fix D-pad clicks, key swaps, macro scaling and mapping hint alignment.
+  * Refresh the extension catalog and check minimum Helper versions.
+
+ -- Rikka <ayasa0520@gmail.com>  Sun, 20 Dec 2026 14:22:22 +0800
+
 waydroid-helper (0.3.3-1) unstable; urgency=medium
 
   * Restore shared folders across Waydroid restarts and track changes over D-Bus.
