@@ -289,6 +289,7 @@ module_files = {
         'infobar.py',
         'instance_detail_page.py',
         'key_mapping_preference_dialog.py',
+        'popovers.py',
         'props_page.py',
         'scripts_page.py',
         'shared_folder.py',

@@ -3,6 +3,8 @@
 from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk
+
+from waydroid_helper.ui.popovers import scrolled_content
 from waydroid_helper.util.host import APP_ID, FLATPAK, host_data_dir, waydroid_data_dir
 
 try:
@@ -192,13 +194,7 @@ class EmulatorTabs:
                 row.add_suffix(close)
             row.connect("activated", lambda _row, p=page: self._menu_action(p, False))
             rows.append(row)
-        scroll = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-            max_content_height=320,
-            propagate_natural_height=True,
-        )
-        scroll.set_child(rows)
-        self.popover.set_child(scroll)
+        self.popover.set_child(scrolled_content(rows, max_height=320, natural_width=False))
 
     def _menu_action(self, page, close):
         self.popover.popdown()

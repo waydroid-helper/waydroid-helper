@@ -14,6 +14,7 @@ from waydroid_helper.util.task import Task
 from waydroid_helper.compat_widget import ToolbarView
 from waydroid_helper.controller.app.emulator_location import Place, coordinate_pair
 from waydroid_helper.controller.app.emulator_preferences import add_spin
+from waydroid_helper.ui.popovers import scrolled_content
 
 _AGENT = "Waydroid-Helper (https://github.com/waydroid-helper/waydroid-helper)"
 
@@ -171,7 +172,7 @@ class VirtualLocationWindow(Adw.Window):
     def _choices(self, popover, places, empty):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         if not places:
-            box.append(Gtk.Label(label=empty, margin_top=8, margin_bottom=8))
+            box.append(Gtk.Label(label=empty))
         for place in places:
             text = place.name or self._coordinates(place)
             label = Gtk.Label(label=text, xalign=0, max_width_chars=42, ellipsize=Pango.EllipsizeMode.END)
@@ -179,10 +180,7 @@ class VirtualLocationWindow(Adw.Window):
             button.add_css_class("flat")
             button.connect("clicked", lambda _, p=place: (self._select(p, center=True), popover.popdown()))
             box.append(button)
-        scroll = Gtk.ScrolledWindow(max_content_height=290, propagate_natural_height=True,
-                                    propagate_natural_width=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroll.set_child(box)
-        popover.set_child(scroll)
+        popover.set_child(scrolled_content(box, max_height=290))
 
     def _map_state(self, map_widget, _property):
         loading = map_widget.get_state() == Shumate.State.LOADING

@@ -16,6 +16,7 @@ from waydroid_helper.controller.platform import is_wayland
 from waydroid_helper.models import PropertyModel
 from waydroid_helper.sdk import ConfigManager, PropertyManager
 from waydroid_helper.controller.app.emulator_preferences import add_spin, add_switch
+from waydroid_helper.ui.popovers import choice_factory
 from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.log import logger
 
@@ -255,6 +256,7 @@ class DisplaySettingsPage(Adw.Bin):
             title=_("Resolution"),
             use_subtitle=True,
             model=Gtk.StringList.new(labels),
+            list_factory=choice_factory(),
         )
         display.add(self.combo)
         initial = self.saved_mode

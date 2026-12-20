@@ -20,6 +20,7 @@ from gi.repository import Adw, GLib, GObject, Gtk
 from waydroid_helper.compat_widget import MessageDialog
 from waydroid_helper.extensions.ui.confirmation import confirm_and_uninstall
 from .infobar import InfoBar
+from .popovers import choice_factory
 from waydroid_helper.models import PropertyModel
 from .host_integration import require_host_components
 from waydroid_helper.util import Task, connect_weakly, logger, template
@@ -104,6 +105,7 @@ class PropsPage(Gtk.Box):
         )
 
         model = Gtk.StringList.new(strings=list(self.items["index"].keys()))
+        self.device_combo.set_list_factory(choice_factory())
         self.device_combo.set_model(model=model)
 
         self._notifications = (

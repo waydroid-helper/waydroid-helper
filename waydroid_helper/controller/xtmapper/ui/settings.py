@@ -10,6 +10,7 @@ from waydroid_helper.controller.ui.editor_controls import (
     control_button,
     control_menu_grid,
 )
+from waydroid_helper.ui.popovers import scrolled_content
 
 from ..controls import (
     DPADS,
@@ -34,15 +35,7 @@ from .targets import key_label
 class SettingsForm(SettingsPanel):
     def content(self, close):
         self.add_confirm(close)
-        scroll = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-            propagate_natural_width=True,
-            propagate_natural_height=True,
-            max_content_width=400,
-            max_content_height=340,
-        )
-        scroll.set_child(self)
-        return scroll
+        return scrolled_content(self, max_width=400, max_height=340)
 
     def note(self, text):
         label = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=33)

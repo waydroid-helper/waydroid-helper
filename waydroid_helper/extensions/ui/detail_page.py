@@ -34,6 +34,7 @@ from waydroid_helper.extensions.ui.styles import badge_strip, create_badge, crea
 from waydroid_helper.util import Task, connect_weakly, logger
 from waydroid_helper.util.weak_ref import WeakCallback
 from waydroid_helper.ui.host_integration import show_host_install_dialog
+from waydroid_helper.ui.popovers import choice_factory
 from waydroid_helper.util.host import MissingHostComponents
 
 
@@ -129,10 +130,12 @@ class ExtensionDetailPage(NavigationPage):
         self._progress_card.append(self._progress_bar)
 
         self._log_expander = Gtk.Expander(label=_("Execution Logs"))
-        log_scroll = Gtk.ScrolledWindow()
-        log_scroll.set_min_content_height(150)
-        log_scroll.set_max_content_height(260)
-        log_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        log_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            overlay_scrolling=False,
+            min_content_height=150,
+            max_content_height=260,
+        )
 
         self._log_buffer = Gtk.TextBuffer()
         self._log_view = Gtk.TextView(buffer=self._log_buffer)
@@ -515,7 +518,11 @@ class ExtensionDetailPage(NavigationPage):
             if variant.id == self._selected_variant_id:
                 idx = i
         self._variant_labels = labels
-        combo = Adw.ComboRow(title=GLib.markup_escape_text(labels[idx]), model=Gtk.StringList.new(labels))
+        combo = Adw.ComboRow(
+            title=GLib.markup_escape_text(labels[idx]),
+            model=Gtk.StringList.new(labels),
+            list_factory=choice_factory(),
+        )
         combo.set_use_subtitle(True)
         combo.set_selected(idx)
         combo.set_subtitle(GLib.markup_escape_text(self._variants_order[idx].description))

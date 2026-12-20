@@ -11,6 +11,7 @@ from waydroid_helper.controller.app.emulator_preferences import (
 )
 from waydroid_helper.controller.app.mapping_profiles import ProfileLibrary
 from waydroid_helper.controller.widgets.base.editable_widget import EditableWidget
+from waydroid_helper.ui.popovers import choice_factory
 
 
 class MappingPanel:
@@ -62,7 +63,7 @@ class MappingPanel:
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.pages.add_named(body, "profiles")
-        self.choices = Gtk.DropDown()
+        self.choices = Gtk.DropDown(list_factory=choice_factory())
         self.choice_handler = self.choices.connect("notify::selected", self._choose)
         body.append(self.choices)
         buttons = Gtk.Box(homogeneous=True, spacing=6)

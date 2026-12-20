@@ -5,29 +5,19 @@ from gettext import gettext as _
 
 from gi.repository import Gtk
 
+from waydroid_helper.ui.popovers import scrolled_content
+
 
 def control_menu_grid() -> tuple[Gtk.ScrolledWindow, Gtk.FlowBox]:
     """The creation menu uses the same grid for both emulator mappers."""
-    scrolled = Gtk.ScrolledWindow()
-    scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    scrolled.set_max_content_height(300)
-    scrolled.set_max_content_width(400)
-    scrolled.set_propagate_natural_height(True)
-    scrolled.set_propagate_natural_width(True)
-
     flow_box = Gtk.FlowBox()
     flow_box.set_orientation(Gtk.Orientation.HORIZONTAL)
     flow_box.set_selection_mode(Gtk.SelectionMode.NONE)
     flow_box.set_column_spacing(4)
     flow_box.set_row_spacing(4)
-    flow_box.set_margin_top(8)
-    flow_box.set_margin_bottom(8)
-    flow_box.set_margin_start(8)
-    flow_box.set_margin_end(8)
     flow_box.set_min_children_per_line(2)
     flow_box.set_max_children_per_line(4)
-    scrolled.set_child(flow_box)
-    return scrolled, flow_box
+    return scrolled_content(flow_box, max_width=400, max_height=300), flow_box
 
 
 def control_button(label: str, icon: str, *, enabled: bool = True) -> Gtk.Button:

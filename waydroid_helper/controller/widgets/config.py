@@ -305,7 +305,7 @@ class TextAreaConfig(ConfigItem):
         box.append(label)
         
         # 创建文本视图
-        text_view = Gtk.TextView()
+        text_view = Gtk.TextView(left_margin=8, right_margin=8, top_margin=8, bottom_margin=8)
         text_view.set_accepts_tab(True)  # 允许输入 tab
         
         # 设置初始文本
@@ -313,14 +313,10 @@ class TextAreaConfig(ConfigItem):
         if self.value:
             buffer.set_text(str(self.value))
         
-        # 创建滚动窗口
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_min_content_height(150)  # 设置最小高度
-        scrolled.set_vexpand(True)  # 允许垂直扩展
-        scrolled.set_child(text_view)
-        
-        # 添加到容器
+        # Long macro lines can scroll on both axes. Keep the caret visible.
+        scrolled = Gtk.ScrolledWindow(
+            child=text_view, overlay_scrolling=False, min_content_height=150, vexpand=True
+        )
         box.append(scrolled)
 
         if self.event_bus is not None:
