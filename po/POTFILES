@@ -76,6 +76,7 @@ waydroid_helper/controller/app/window.py
 waydroid_helper/controller/app/embedded_session.py
 waydroid_helper/controller/app/emulator_viewport.py
 waydroid_helper/controller/app/emulator_display.py
+waydroid_helper/controller/app/emulator_editor.py
 waydroid_helper/controller/app/emulator_device_settings.py
 waydroid_helper/controller/app/emulator_tools.py
 waydroid_helper/controller/app/emulator_location.py
@@ -123,6 +124,7 @@ waydroid_helper/controller/platform/base.py
 waydroid_helper/controller/platform/wayland/__init__.py
 waydroid_helper/controller/platform/wayland/platform.py
 waydroid_helper/controller/ui/__init__.py
+waydroid_helper/controller/ui/editor_controls.py
 waydroid_helper/controller/ui/menus.py
 waydroid_helper/controller/ui/styles.py
 waydroid_helper/controller/widgets/__init__.py

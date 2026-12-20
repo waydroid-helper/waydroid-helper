@@ -5,8 +5,11 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, Gtk
 
-from waydroid_helper.controller.app.widget_settings_popover import confirm_settings, settings_panel
-from waydroid_helper.controller.ui.menus import control_menu_grid, style_control_button
+from waydroid_helper.controller.ui.editor_controls import (
+    SettingsPanel,
+    control_button,
+    control_menu_grid,
+)
 
 from ..controls import (
     DPADS,
@@ -28,12 +31,9 @@ from ..session import KeySlot
 from .targets import key_label
 
 
-class SettingsForm:
-    def __init__(self, title):
-        self.box = settings_panel(title)
-
+class SettingsForm(SettingsPanel):
     def content(self, close):
-        confirm_settings(self.box, close)
+        self.add_confirm(close)
         scroll = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER,
             propagate_natural_width=True,
@@ -41,19 +41,19 @@ class SettingsForm:
             max_content_width=400,
             max_content_height=340,
         )
-        scroll.set_child(self.box)
+        scroll.set_child(self)
         return scroll
 
     def note(self, text):
         label = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=33)
         label.add_css_class("dim-label")
         label.add_css_class("caption")
-        self.box.append(label)
+        self.append(label)
 
     def row(self, text):
         row = Gtk.Box(spacing=6)
         row.append(Gtk.Label(label=text, xalign=0, hexpand=True, wrap=True, max_width_chars=20))
-        self.box.append(row)
+        self.append(row)
         return row
 
     @staticmethod
@@ -64,7 +64,7 @@ class SettingsForm:
 
     def buttons(self, choices):
         row = Gtk.Box(spacing=4, homogeneous=True)
-        self.box.append(row)
+        self.append(row)
         for label, action in choices:
             self.action(row, label, action)
 
@@ -98,6 +98,10 @@ class EditorPopovers:
         if self.popup:
             self.popup.popdown()
 
+    def dispose(self):
+        self.close()
+        self.editor = None
+
     def _show(self, child, rect=None, *, menu=False):
         self.close()
         popup = self.popup = Gtk.Popover(autohide=True, has_arrow=not menu)
@@ -110,7 +114,7 @@ class EditorPopovers:
             canvas.popup = popup
             popup.set_pointing_to(target)
         else:
-            popup.set_parent(self.editor.header.options)
+            popup.set_parent(self.editor.header.tool_button)
         if not menu:
             popup.set_position(Gtk.PositionType.BOTTOM)
 
@@ -138,14 +142,14 @@ class EditorPopovers:
             (MouseWalk, "input-mouse-symbolic"),
             (Macro, "mapping-recorded-action-symbolic"),
         ):
-            button = Gtk.Button(sensitive=profile.can_add(kind))
-            style_control_button(button, kind.name, icon)
+            button = control_button(kind.name, icon, enabled=profile.can_add(kind))
             if kind is DPad:
                 button.set_tooltip_text(_("Up to three D-pads per profile."))
             button.connect("clicked", lambda _button, k=kind: self.editor.place(k, position))
             grid.append(button)
-        fire = Gtk.Button(sensitive=profile.aim_index is not None)
-        style_control_button(fire, _("Left click"), "mapping-fire-symbolic")
+        fire = control_button(
+            _("Left click"), "mapping-fire-symbolic", enabled=profile.aim_index is not None
+        )
         fire.set_tooltip_text(_("Place Mouse aim first, then move its left-click target."))
         fire.connect("clicked", lambda *_: self.editor.place_fire(position))
         grid.insert(fire, 6)
@@ -325,7 +329,7 @@ class EditorPopovers:
             500,
             10,
         )
-        form.box.append(Gtk.Separator())
+        form.append(Gtk.Separator())
         form.note(_("Profile shortcuts use the modifier keys configured in XtMapper."))
         for shortcut, label in (
             (Shortcut.PAUSE, _("Pause or resume")),

@@ -1,8 +1,8 @@
 """Retained editor targets, rendered over the Android image only during editing."""
 
-from gi.repository import GLib, Graphene, Gtk
+from gi.repository import Gtk
 
-from waydroid_helper.controller.widgets.decorators.resizable import snapshot_resize_handles
+from waydroid_helper.controller.widgets.base.edit_interaction import resize_cursor
 
 from ..gestures import Hit
 from ..session import KeySlot
@@ -17,8 +17,6 @@ class XtCanvas(Gtk.Widget):
         self.targets = []
         self.hovered = None
         self.popup = None
-        self.caret_visible = False
-        self._blink = 0
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._motion)
         motion.connect("leave", lambda *_: self.clear_hover())
@@ -28,55 +26,31 @@ class XtCanvas(Gtk.Widget):
     def size(self):
         return self.get_width(), self.get_height()
 
-    def suspend(self):
-        self.clear_hover()
-        if self._blink:
-            GLib.source_remove(self._blink)
-            self._blink = 0
-
     def clear(self):
-        self.suspend()
+        self.clear_hover()
         for target in self.targets:
             target.unparent()
         self.targets.clear()
         for controller in list(self.observe_controllers()):
             self.remove_controller(controller)
 
-    def _blink_caret(self):
-        self.caret_visible = not self.caret_visible
-        binding = self.session.binding
-        for target in self.targets:
-            if (
-                target.is_selected
-                and isinstance(binding, KeySlot)
-                and binding.slot in target.keycaps
-            ):
-                target.queue_draw()
-        return GLib.SOURCE_CONTINUE
-
-    def redraw(self):
-        for target in self.targets:
-            target.queue_draw()
-
     def sync(self):
-        self.caret_visible = isinstance(self.session.binding, KeySlot)
-        if self.caret_visible and not self._blink:
-            self._blink = GLib.timeout_add(500, self._blink_caret)
-        elif not self.caret_visible and self._blink:
-            GLib.source_remove(self._blink)
-            self._blink = 0
+        binding = self.session.binding
         if not self.session.dragging:
             self.set_cursor_from_name("crosshair" if self.session.placing else None)
         old = {(type(t), t.index, t.point): t for t in self.targets}
         self.targets = []
         for index, control in enumerate(self.session.profile.controls):
+            slot = binding.slot if isinstance(binding, KeySlot) and binding.index == index else None
             for point in control.targets:
                 cls = target_type(control, point)
                 target = old.pop((cls, index, point), None) or cls(self, index, point)
-                selected = index == self.session.selected
-                if target.is_selected or selected:
-                    target.queue_draw()
-                target.is_selected = selected
+                target.set_selected(index == self.session.selected)
+                # A D-pad owns four keycaps on one target. Paired controls
+                # have one target per slot and only one should blink.
+                target.set_capture_region(
+                    slot if len(control.targets) == 1 or slot == point else None
+                )
                 self.targets.append(target)
         self.targets.sort(key=lambda t: t.is_selected)
         for target in old.values():
@@ -108,7 +82,7 @@ class XtCanvas(Gtk.Widget):
                     if t is not self.hovered:
                         self.clear_hover()
                         self.hovered = t
-                    t.hover(hit, x, y)
+                    t.update_hover(x - t.x, y - t.y, hit.key)
                 return hit
         if hover:
             self.clear_hover()
@@ -127,14 +101,14 @@ class XtCanvas(Gtk.Widget):
         hit = self.hit(x, y, hover=True)
         cursor = None
         if hit and hit.resize:
-            cursor = "ns-resize" if hit.resize in ("n", "s") else "ew-resize"
+            cursor = resize_cursor(hit.resize)
         elif hit and hit.point is None:
             cursor = "grab"
         self.set_cursor_from_name(cursor)
 
     def clear_hover(self):
         if self.hovered:
-            self.hovered.hover(None)
+            self.hovered.clear_hover()
             self.hovered = None
 
     def do_snapshot(self, snapshot):
@@ -142,9 +116,5 @@ class XtCanvas(Gtk.Widget):
             target.guides(snapshot, *self.size)
         for t in self.targets:
             self.snapshot_child(t, snapshot)
-            if t.is_selected and t.resize_area:
-                w, h = t.resize_area
-                snapshot.save()
-                snapshot.translate(Graphene.Point().init(t.cx - w / 2, t.cy - h / 2))
-                snapshot_resize_handles(snapshot, w, h)
-                snapshot.restore()
+            if t.is_selected and t.handles:
+                t.handles.snapshot(snapshot)

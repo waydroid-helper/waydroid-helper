@@ -3,7 +3,7 @@
 import asyncio
 from gettext import gettext as _
 
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Graphene, Gtk
 
 from waydroid_helper.controller.widgets.spec import EditingContext
 from waydroid_helper.util.task import Task
@@ -23,10 +23,12 @@ from waydroid_helper.controller.app.emulator_display import (
     store_display_mode,
 )
 from waydroid_helper.controller.app.emulator_device_settings import DeviceSettings
+from waydroid_helper.controller.app.emulator_editor import EditorHost
 from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.controller.app.desktop_ime_setup import DesktopImeSetup
 from waydroid_helper.controller.app.host_ime import HostIme
 from waydroid_helper.controller.app.input_recording import InputRecording
+from waydroid_helper.controller.app.mapping_panel import HelperEditor
 from waydroid_helper.controller.app.mapping_profiles import ProfileWorkspace
 from waydroid_helper.controller.app.mapping_profiles_dialog import MappingProfilesDialog
 from waydroid_helper.controller.app.emulator_tools import EmulatorTools
@@ -49,6 +51,23 @@ from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.subprocess_manager import launch_helper
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.numeric import clamp
+
+
+class WindowResizeGrip(Gtk.Box):
+    """Leave controls at the edge of the Android screen accessible."""
+
+    def __init__(self, editors: EditorHost, **kwargs):
+        super().__init__(**kwargs)
+        self.editors = editors
+
+    def do_contains(self, x, y):
+        if not Gtk.Widget.do_contains(self, x, y):
+            return False
+        editor = self.editors.current
+        if editor is None:
+            return True
+        valid, point = self.compute_point(editor.canvas, Graphene.Point().init(x, y))
+        return not valid or not editor.has_control_at(point.x, point.y)
 
 
 class EmulatorWindow(MappingWindow):
@@ -103,14 +122,13 @@ class EmulatorWindow(MappingWindow):
             read_input_windows=self.adb.read_input_windows,
             on_recording_changed=self._sync_input_route,
         )
-        self.mapper_host = EmulatorMapperHost(self)
-        self.xtmapper = XtMapperController(self.mapper_host)
+        self.editors = EditorHost()
+        self.xtmapper = XtMapperController(EmulatorMapperHost(self))
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
             self.gamepad = GamepadInput(self, self._redraw_controls)
         profiles = app_config_dir() / "profiles"
-        self._editor_refresh = 0
         self.profiles = ProfileWorkspace(
             profiles,
             capture=lambda: self.layout_service.serialize_layout(self.workspace_manager.iter_widgets()),
@@ -215,7 +233,7 @@ class EmulatorWindow(MappingWindow):
         self.connect("notify::fullscreened", self._fullscreen_changed)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self._xt_f1_pressed = False
+        self._f1_pressed = False
         keys.connect("key-pressed", self._on_shortcut)
         keys.connect("key-released", self._on_shortcut_release)
         self.add_controller(keys)
@@ -442,8 +460,8 @@ class EmulatorWindow(MappingWindow):
         self.toolbar.sync_mode()
 
     def focus_input(self):
-        if self.xtmapper.editing:
-            self.mapper_host.focus()
+        if editor := self.editors.current:
+            editor.canvas.grab_focus()
             return
         target = self.canvas if self.canvas.get_focusable() else self.viewport.guest
         target.grab_focus()
@@ -553,7 +571,7 @@ class EmulatorWindow(MappingWindow):
         if not self.is_active() or self.dialog_visible():
             self.key_mapping_handler.forget_presses()
             if not self.is_active():
-                self._xt_f1_pressed = False
+                self._f1_pressed = False
                 self.input_router.forget_input()
                 if self._guest_buttons:
                     # The release may be delivered to a different window.
@@ -634,19 +652,12 @@ class EmulatorWindow(MappingWindow):
         self.queue_editor_refresh()
 
     def _redraw_controls(self, *_args):
-        self.mapper_host.redraw()
         for widget in self.workspace_manager.iter_widgets():
             widget.queue_draw()
 
     def queue_editor_refresh(self):
-        if self.profiles.edit and not self._editor_refresh:
-
-            def update():
-                self._editor_refresh = 0
-                self.toolbar.sync_mode()
-                return GLib.SOURCE_REMOVE
-
-            self._editor_refresh = GLib.idle_add(update)
+        if self.profiles.edit:
+            self.editors.queue_sync()
 
     def edit_profile(self, new=False, ident=None):
         if self.profiles.edit or self.xtmapper.active or self.xtmapper.busy:
@@ -657,8 +668,7 @@ class EmulatorWindow(MappingWindow):
         except (ValueError, OSError) as error:
             self.show_notification(str(error))
             return
-        self.switch_mode(self.EDIT_MODE)
-        self.toolbar.sync_mode()
+        super().switch_mode(self.EDIT_MODE)
 
     def finish_profile(self, save):
         try:
@@ -688,12 +698,12 @@ class EmulatorWindow(MappingWindow):
             self.show_notification(lib.read(ident)["profile"]["name"])
 
     def task_action(self, action, task_id):
-        if self.android_tasks and not self.profiles.edit:
+        if self.android_tasks and not self.editors.current:
             self.android_tasks.command(action, task_id)
         self.focus_input()
 
     def send_key(self, keycode):
-        if self.profiles.edit:
+        if self.editors.current:
             return
         if not self.server.input_available():
             self.show_notification(_("Android input is not connected."))
@@ -703,8 +713,10 @@ class EmulatorWindow(MappingWindow):
             self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
 
     def switch_mode(self, new_mode):
-        # F1 reaches the window through the global input router. Commit through
-        # the same transaction as the Save button before hiding the editor.
+        # The shared canvas router can also request a mode switch.
+        if new_mode == self.EDIT_MODE and self.current_mode != new_mode:
+            self.edit_profile()
+            return self.current_mode == new_mode
         if new_mode == self.MAPPING_MODE and self.profiles.edit:
             return self.finish_profile(True)
         return super().switch_mode(new_mode)
@@ -753,7 +765,9 @@ class EmulatorWindow(MappingWindow):
         self.key_mapping_handler.forget_presses()
         if self.current_mode == self.EDIT_MODE:
             self.recorder.stop()
-            self.profiles.begin_edit()
+            self.editors.present(HelperEditor(self))
+        else:
+            self.editors.dismiss()
         super()._on_mode_changed(widget, pspec)
         self._sync_input_route()
         self.widget_transparency_controller.apply_to_all()
@@ -761,36 +775,29 @@ class EmulatorWindow(MappingWindow):
         self.toolbar.sync_mode()
 
     def _on_shortcut_release(self, controller, keyval, keycode, state):
-        self.mapper_host.key_released(keycode)
+        if editor := self.editors.current:
+            editor.key_released(keycode)
         if keyval == Gdk.KEY_F1:
-            self._xt_f1_pressed = False
+            self._f1_pressed = False
 
     def _on_shortcut(self, controller, keyval, keycode, state):
         if self.dialog_visible():
             return False
-        if self.xtmapper.active:
-            if keyval == Gdk.KEY_F1:
-                if self._xt_f1_pressed:
-                    return True
-                self._xt_f1_pressed = True
-            if self.xtmapper.editing:
-                return self.mapper_host.key(keyval, keycode, state)
-            if keyval == Gdk.KEY_F1:
+        if keyval == Gdk.KEY_F1:
+            if self._f1_pressed:
+                return True
+            self._f1_pressed = True
+        if editor := self.editors.current:
+            return editor.key(keyval, keycode, state)
+        if keyval == Gdk.KEY_F1:
+            if self.xtmapper.active:
                 self.xtmapper.edit()
-                return True
-            if keyval != Gdk.KEY_F11:
+            elif self.canvas.get_focusable():
+                self.edit_profile()
+            else:
                 return False
-        if self.profiles.edit:
-            if keyval == Gdk.KEY_Menu or (
-                keyval == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK
-            ):
-                width, height = self.screen_geometry.get_host_resolution()
-                self._show_widget_creation_menu(width // 2, height // 2)
-                return True
-            self.queue_editor_refresh()
-            if keyval == Gdk.KEY_Escape:
-                self.clear_all_selections()
-                return True
+            return True
+        if self.xtmapper.active and keyval != Gdk.KEY_F11:
             return False
         if (
             not self.key_mapping_handler.ime_visible
@@ -830,7 +837,7 @@ class EmulatorWindow(MappingWindow):
 
     def _fullscreen_changed(self, *_):
         fullscreen = self.is_fullscreen()
-        self.toolbar.widget.set_visible(not fullscreen or bool(self.profiles.edit or self.xtmapper.editing))
+        self.toolbar.widget.set_visible(not fullscreen or self.editors.current is not None)
         self.exit_fullscreen.set_visible(fullscreen)
         if not fullscreen:
             self.set_resizable(False)
@@ -863,7 +870,7 @@ class EmulatorWindow(MappingWindow):
             ("se", end, end, "TOP_LEFT"),
         ):
             thickness = 14 if horizontal != fill and vertical != fill else 7
-            handle = Gtk.Box(halign=horizontal, valign=vertical)
+            handle = WindowResizeGrip(self.editors, halign=horizontal, valign=vertical)
             handle.set_size_request(
                 -1 if horizontal == fill else thickness,
                 -1 if vertical == fill else thickness,
@@ -1140,6 +1147,7 @@ class EmulatorWindow(MappingWindow):
         if self.startup:
             self.startup.cancel()
             await asyncio.gather(self.startup, return_exceptions=True)
+        self.editors.dismiss()
         self.on_clear_widgets(None)
         try:
             self.recorder.stop()

@@ -5,17 +5,20 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from gi.repository import Graphene, Gsk, Gtk
+from gi.repository import Graphene, Gsk
 
 from waydroid_helper.controller.widgets.base import binding_art, control_art as art
-from waydroid_helper.controller.widgets.base.draw_overlay import snapshot_artwork
-from waydroid_helper.controller.widgets.base.edit_controls import EditControlAction, EditControls
-from waydroid_helper.controller.widgets.decorators.resize_geometry import ResizeGeometryCalculator
+from waydroid_helper.controller.widgets.base.editable_widget import EditableWidget
+from waydroid_helper.controller.widgets.base.edit_controls import (
+    ButtonBounds,
+    EditControlAction,
+    EditControls,
+)
+from waydroid_helper.controller.widgets.base.resize_handles import ResizeHandles
 from waydroid_helper.util.numeric import clamp
 
 from ..controls import Camera, DPad, Macro, MouseAim, MouseWalk, Paired, RightClick, Swipe
 from ..gestures import Hit
-from ..session import KeySlot
 
 if TYPE_CHECKING:
     from .canvas import XtCanvas
@@ -60,22 +63,21 @@ def key_label(key):
     return KEY_NAMES.get(key, key)
 
 
-class Target(Gtk.Widget):
-    """One independently movable target, using the shared Helper edit buttons."""
+class Target(EditableWidget):
+    """One independently positioned point of an XtMapper control."""
 
-    SETTINGS_SYMBOL = "gear"
-    mapping_mode = False
+    # Let buttons extend outside the knob when it touches the canvas edge.
+    EDIT_PADDING = EditControls.BUTTON_SIZE
 
     def __init__(self, canvas: XtCanvas, index: int, point: int):
         super().__init__(can_target=False)
         self.canvas = canvas
         self.index = index
         self.point = point
-        self.buttons = EditControls()
-        self.is_selected = self.is_hovered = False
-        self.hover_key = None
         self.keycaps: dict[int, binding_art.Keycap] = {}
         self.signature: tuple[int, tuple[str, ...]] | None = None
+        self._button_bounds: tuple[ButtonBounds, ButtonBounds] | None = None
+        self.handles: ResizeHandles | None = None
         self.set_parent(canvas)
 
     @property
@@ -88,7 +90,8 @@ class Target(Gtk.Widget):
     def position(self, width, height):
         x, y = self.control.points[self.point]
         self.cx, self.cy = x * width, y * height
-        side, self.resize_area = self.geometry(width, height)
+        side, area = self.geometry(width, height)
+        self.handles = ResizeHandles.centered(self.cx, self.cy, *area) if area else None
         self.width = self.height = side
         self.x, self.y = self.cx - side / 2, self.cy - side / 2
         self.allocate(
@@ -100,6 +103,11 @@ class Target(Gtk.Widget):
             self.signature = signature
             self.keycaps = self.labels(keys)
             self.queue_draw()
+        buttons = self._layout_buttons(width, height)
+        if self._button_bounds != buttons:
+            self._button_bounds = buttons
+            if self.edit_controls_visible:
+                self.queue_draw()
 
     def labels(self, keys):
         if not keys:
@@ -111,26 +119,33 @@ class Target(Gtk.Widget):
             )
         }
 
-    def _visible_button(self, bounds):
-        # Existing Android profiles can have targets right against the edge.
-        # Keep their actions reachable without changing any exported point.
-        x, y, w, h = bounds
-        canvas = self.canvas
-        return (
-            clamp(x, -self.x, canvas.get_width() - self.x - w),
-            clamp(y, -self.y, canvas.get_height() - self.y - h),
-            w,
-            h,
-        )
+    def _layout_buttons(self, width, height) -> tuple[ButtonBounds, ButtonBounds]:
+        delete = super().get_delete_button_bounds()
+        settings = super().get_settings_button_bounds()
+        size = EditControls.BUTTON_SIZE
+        left, top = -self.x, -self.y
+        right, bottom = left + width - size, top + height - size
+        if all(left <= x <= right and top <= y <= bottom for x, y, _, _ in (delete, settings)):
+            return delete, settings
+
+        # Clamping each button independently can put Delete on top of the
+        # binding or the gear. Keep the pair on one side of the true touch
+        # point and reserve a gap even in the very corner of a native profile.
+        x = self.width - size / 2
+        if x > right:
+            x = -size / 2
+        x = clamp(x, left, right)
+        stride = size + 4
+        upper = clamp(delete[1], top, bottom - stride)
+        lower = clamp(settings[1], upper + stride, bottom)
+        return (x, upper, size, size), (x, lower, size, size)
 
     def get_delete_button_bounds(self):
-        return self._visible_button(
-            self.buttons.default_delete_button_bounds(self.width, self.height)
-        )
+        return self._button_bounds[0] if self._button_bounds else super().get_delete_button_bounds()
 
     def get_settings_button_bounds(self):
-        return self._visible_button(
-            self.buttons.default_settings_button_bounds(self.width, self.height)
+        return (
+            self._button_bounds[1] if self._button_bounds else super().get_settings_button_bounds()
         )
 
     def settings_rect(self):
@@ -139,14 +154,10 @@ class Target(Gtk.Widget):
 
     def hit(self, x, y):
         local_x, local_y = x - self.x, y - self.y
-        if self.is_selected and self.resize_area:
-            w, h = self.resize_area
-            direction = ResizeGeometryCalculator.handle_at(
-                x - self.cx + w / 2, y - self.cy + h / 2, w, h
-            )
-            if direction:
+        if self.is_selected and self.handles:
+            if direction := self.handles.hit(x, y):
                 return Hit(self.index, self.point, resize=direction)
-        action = self.buttons.action_at(self, local_x, local_y)
+        action = self.edit_action_at(local_x, local_y)
         if action != EditControlAction.NONE:
             return Hit(self.index, self.point, action=action)
         if 0 <= local_x <= self.width and 0 <= local_y <= self.height:
@@ -156,44 +167,12 @@ class Target(Gtk.Widget):
             return Hit(self.index, self.point, key)
         return None
 
-    def hover(self, hit, x=0, y=0):
-        key = hit.key if hit else None
-        changed = self.is_hovered != bool(hit) or self.hover_key != key
-        self.is_hovered, self.hover_key = bool(hit), key
-        if hit:
-            changed |= self.buttons.update_hover(self, x - self.x, y - self.y)
-        else:
-            changed |= self.buttons.clear_hover()
-        if changed:
-            self.queue_draw()
-
-    def do_snapshot(self, snapshot):
-        snapshot_artwork(self, snapshot, self._draw)
-
-    def draw_body(self, cr, x, y, radius):
-        art.disc(cr, x, y, radius, art.BODY, art.OUTLINE)
-
-    def draw_selection(self, cr, x, y, radius):
-        art.ring(cr, x, y, radius, self.is_selected)
-
     def guides(self, snapshot, width, height):
         """Optional decoration behind the target."""
 
-    def _draw(self, cr, width, height):
-        x, y, radius = width / 2, height / 2, width / 2 - 6
-        self.draw_body(cr, x, y, radius)
-        canvas = self.canvas
-        for i, cap in self.keycaps.items():
-            binding_art.paint_keycap(
-                cr,
-                cap,
-                editing=canvas.session.binding == KeySlot(self.index, i),
-                hovered=self.hover_key == i,
-                caret=canvas.caret_visible,
-            )
-        if self.is_selected or self.is_hovered:
-            self.draw_selection(cr, x, y, radius)
-            self.buttons.draw(self, cr)
+    def draw_bindings(self, cr, width, height):
+        for slot, cap in self.keycaps.items():
+            self.draw_keycap(cr, slot, cap)
 
 
 class RadialTarget(Target):
@@ -201,13 +180,13 @@ class RadialTarget(Target):
         side = max(60, round(self.control.radius * min(width, height) * 2) + 12)
         return side, (side, side)
 
-    def draw_body(self, cr, x, y, radius):
-        art.mouse_walk(cr, x, y, radius)
+    def draw_widget_content(self, cr, width, height):
+        art.mouse_walk(cr, width / 2, height / 2, width / 2 - 6)
 
 
 class DPadTarget(RadialTarget):
-    def draw_body(self, cr, x, y, radius):
-        art.direction_pad(cr, x, y, radius)
+    def draw_widget_content(self, cr, width, height):
+        art.direction_pad(cr, width / 2, height / 2, width / 2 - 6)
 
     def labels(self, keys):
         side = self.width
@@ -236,15 +215,15 @@ class SightTarget(Target):
             return 62, (2 * x * width, 2 * y * height)
         return 62, None
 
-    def draw_body(self, cr, x, y, radius):
-        super().draw_body(cr, x, y, radius)
-        art.sights(cr, x, y, radius)
+    def draw_widget_content(self, cr, width, height):
+        super().draw_widget_content(cr, width, height)
+        art.sights(cr, width / 2, height / 2, width / 2 - 6)
 
     def guides(self, snapshot, width, height):
-        if self.resize_area:
-            w, h = self.resize_area
+        if self.handles:
+            w, h = self.handles.width, self.handles.height
             snapshot.save()
-            snapshot.translate(Graphene.Point().init(self.cx - w / 2, self.cy - h / 2))
+            snapshot.translate(Graphene.Point().init(*self.handles.origin))
             art.snapshot_range_guides(snapshot, w, h, (w / 2, h / 2), self.is_selected)
             snapshot.restore()
 
@@ -253,9 +232,9 @@ class MouseButtonTarget(Target):
     def labels(self, keys):
         return {}
 
-    def draw_body(self, cr, x, y, radius):
-        super().draw_body(cr, x, y, radius)
-        art.mouse(cr, x, y, self.width * 0.24, isinstance(self.control, RightClick))
+    def draw_widget_content(self, cr, width, height):
+        super().draw_widget_content(cr, width, height)
+        art.mouse(cr, width / 2, height / 2, width * 0.24, isinstance(self.control, RightClick))
 
 
 class EndpointTarget(Target):
@@ -282,10 +261,11 @@ class MacroTarget(Target):
     def labels(self, keys):
         return {0: binding_art.label_keycap(self, (1, 14, 48, 22), key_label(keys[0]))}
 
-    def draw_body(self, cr, x, y, radius):
-        art.path_keycap(cr, x, y)
+    def draw_widget_content(self, cr, width, height):
+        art.path_keycap(cr, width / 2, height / 2)
 
-    def draw_selection(self, cr, x, y, radius):
+    def draw_selection_border(self, cr, width, height):
+        x, y = width / 2, height / 2
         art.rounded(cr, x - 18, y - 14, 36, 28, 14)
         cr.set_source_rgb(*((0.02, 0.76, 0.99) if self.is_selected else (1, 1, 1)))
         cr.set_line_width(2)

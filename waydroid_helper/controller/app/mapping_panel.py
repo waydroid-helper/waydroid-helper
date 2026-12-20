@@ -1,14 +1,16 @@
-"""Input-device tabs and the dedicated editing header for the embedded window."""
+"""Helper profile selection and editing on the embedded mapping canvas."""
 
 from gettext import gettext as _
 
-from gi.repository import Adw, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, GObject, Gtk
 
+from waydroid_helper.controller.app.emulator_editor import EditorSession
 from waydroid_helper.controller.app.emulator_preferences import (
     add_hint_opacity,
     add_switch_row,
 )
 from waydroid_helper.controller.app.mapping_profiles import ProfileLibrary
+from waydroid_helper.controller.widgets.base.editable_widget import EditableWidget
 
 
 class MappingPanel:
@@ -26,7 +28,7 @@ class MappingPanel:
         )
         root.set_size_request(295, -1)
         self.popover.set_child(root)
-        self.tabs = None
+        self.tabs: Adw.ToggleGroup | Adw.ViewStack | None = None
         if len(ProfileLibrary.INPUTS) > 1:
             labels = (_("Keyboard and mouse"), _("Gamepad"))
             if hasattr(Adw, "ToggleGroup"):
@@ -137,99 +139,54 @@ class MappingPanel:
             )
 
 
-class EditorHeader:
-    """Common editor chrome. Each mapper supplies its own actions and data."""
+class HelperEditor(EditorSession):
+    """Edit Helper profiles on the existing mapping canvas."""
 
-    def __init__(self, window, tools, on_cancel, on_save):
-        self.widget = Adw.HeaderBar(
-            show_start_title_buttons=False, show_end_title_buttons=False
-        )
-        self.window = window
-        self.widget.add_css_class("flat")
-        if hasattr(self.widget, "set_show_title"):
-            self.widget.set_show_title(False)
-        else:
-            self.widget.set_title_widget(Gtk.Box())
-        actions = Gtk.Box(spacing=4)
-        self.widget.pack_end(actions)
-        self.title = Gtk.Label(
-            xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END
-        )
-        self.widget.pack_start(self.title)
-        self.tools = {}
-        self._connections = []
-        for label, icon, callback in tools:
-            button = Gtk.Button(tooltip_text=label)
-            button.add_css_class("flat")
-            content = Gtk.Box(spacing=4)
-            content.append(Gtk.Image(icon_name=icon))
-            text = Gtk.Label(label=label)
-            content.append(text)
-            button.set_child(content)
-            self.tools[icon] = (button, text)
-            self._connect(button, callback)
-            actions.append(button)
-        cancel = Gtk.Button(label=_("Cancel"))
-        self._connect(cancel, on_cancel)
-        actions.append(cancel)
-        self.save = Gtk.Button(label=_("Save"))
-        self.save.add_css_class("suggested-action")
-        self._connect(self.save, on_save)
-        actions.append(self.save)
-
-    def _connect(self, button, callback):
-        handler = button.connect("clicked", lambda *_: callback())
-        self._connections.append((button, handler))
-
-    def disconnect_actions(self):
-        for button, handler in self._connections:
-            button.disconnect(handler)
-        self._connections.clear()
-
-    def compact(self, value):
-        for _button, label in self.tools.values():
-            label.set_visible(not value)
-
-    def tutorial(self):
-        from waydroid_helper.controller.app.emulator_preferences import (
-            EmulatorPreferences,
-        )
-
-        sheet = EmulatorPreferences(self.window, _("Tutorial"), height=330)
-        group = Adw.PreferencesGroup()
-        sheet.page.add(group)
-        for title, tip in [
-            (_("Add control"), _("Right-click the Android image to place a control.")),
-            (
-                _("Edit controls"),
-                _(
-                    "Click a key label and press the input to bind. Drag the control to move it. Open its settings to adjust it."
-                ),
-            ),
-            (
-                _("Save profile"),
-                _("Save applies this profile. Cancel restores your previous controls."),
-            ),
-        ]:
-            group.add(Adw.ActionRow(title=title, subtitle=tip))
-        sheet.present()
-
-
-class MappingEditorBar(EditorHeader):
     def __init__(self, window):
-        tools = [
-            (_("Tutorial"), "help-browser-symbolic", self.tutorial),
-            (_("Rename"), "document-edit-symbolic", self.rename),
-            (_("Clear"), "edit-clear-all-symbolic", self.clear),
-        ]
-        super().__init__(window, tools, lambda: window.finish_profile(False),
-                         lambda: window.finish_profile(True))
+        super().__init__(
+            window,
+            window.canvas,
+            tool=(_("Rename"), "document-edit-symbolic", self.rename),
+            cancel=lambda: window.finish_profile(False),
+            save=lambda: window.finish_profile(True),
+        )
+
+    def mount(self):
+        self.window.edit_shade.set_visible(True)
+
+    def unmount(self):
+        self.window.edit_shade.set_visible(False)
+        # Removing a focused header button otherwise moves focus to a tab,
+        # bypassing the canvas keyboard controller until the next click.
+        self.window.focus_input()
+
+    def has_control_at(self, x, y):
+        return (
+            self.window.swipe_placement is not None
+            or self.window.workspace_manager.get_widget_at_position(x, y) is not None
+        )
+
+    def reset(self):
+        self.window.clear_all_selections()
+
+    def show_menu(self):
+        width, height = self.window.screen_geometry.get_host_resolution()
+        self.window._show_widget_creation_menu(width // 2, height // 2)
+
+    def key(self, val, code, state):
+        # Keep Helper's focused keycap in charge of recording physical keys.
+        if val == Gdk.KEY_F1:
+            focus = self.window.get_focus()
+            if isinstance(focus, EditableWidget) and focus.capture_region is not None:
+                return False
+        self.window.editors.queue_sync()
+        return super().key(val, code, state)
 
     def sync(self):
         edit = self.window.profiles.edit
         if edit:
-            self.title.set_text(_("Editing profile · %s") % edit.name)
-            self.save.set_sensitive(self.window.profiles.dirty())
+            self.header.title.set_text(_("Editing profile · %s") % edit.name)
+            self.header.save.set_sensitive(self.window.profiles.dirty())
 
     def rename(self):
         from waydroid_helper.controller.app.mapping_profiles_dialog import (

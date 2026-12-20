@@ -4,59 +4,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from functools import partial
 from gettext import gettext as _
 from typing import Any, Protocol
 
 import gi
 from gi.repository import Gdk, Gtk
 
+from waydroid_helper.controller.ui.editor_controls import control_button, control_menu_grid
 from waydroid_helper.controller.ui.layout_file_actions import LayoutFileActions
 from waydroid_helper.controller.widgets.factory import WidgetFactory
 from waydroid_helper.controller.widgets.spec import EditingContext
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-
-
-def control_menu_grid():
-    """The creation menu uses the same grid for both emulator mappers."""
-    scrolled = Gtk.ScrolledWindow()
-    scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    scrolled.set_max_content_height(300)
-    scrolled.set_max_content_width(400)
-    scrolled.set_propagate_natural_height(True)
-    scrolled.set_propagate_natural_width(True)
-
-    flow_box = Gtk.FlowBox()
-    flow_box.set_orientation(Gtk.Orientation.HORIZONTAL)
-    flow_box.set_selection_mode(Gtk.SelectionMode.NONE)
-    flow_box.set_column_spacing(4)
-    flow_box.set_row_spacing(4)
-    flow_box.set_margin_top(8)
-    flow_box.set_margin_bottom(8)
-    flow_box.set_margin_start(8)
-    flow_box.set_margin_end(8)
-    flow_box.set_min_children_per_line(2)
-    flow_box.set_max_children_per_line(4)
-    scrolled.set_child(flow_box)
-    return scrolled, flow_box
-
-
-def style_control_button(button, label, icon):
-    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    image = Gtk.Image.new_from_icon_name(icon)
-    image.set_pixel_size(24)
-    content.append(image)
-    content.append(
-        Gtk.Label(
-            label=label,
-            wrap=True,
-            justify=Gtk.Justification.CENTER,
-        )
-    )
-    button.set_child(content)
-    button.add_css_class("flat")
-    button.set_size_request(82, 54)
 
 
 class WidgetSource(Protocol):
@@ -97,14 +58,13 @@ class ContextMenuManager:
         parent_window: ContextMenuHost,
         layout_service: WidgetLayoutOperations,
         file_actions: LayoutFileActions,
-        anchor=None,
+        anchor: Gtk.Widget,
     ):
         self.parent_window = parent_window
         self.layout_service = layout_service
         self.file_actions = file_actions
-        self.anchor = anchor or parent_window
+        self.anchor = anchor
         self._popover: "Gtk.Popover | None" = None
-        self._main_box: "Gtk.Box | None" = None
         self._flow_box: "Gtk.FlowBox | None" = None
         self._tool_flow: "Gtk.FlowBox | None" = None
 
@@ -112,7 +72,7 @@ class ContextMenuManager:
         self, x: int, y: int, widget_factory: WidgetFactory
     ):
         if self._popover is None:
-            self._create_popover()
+            self._popover = self._create_popover()
 
         self._update_menu_content(x, y, widget_factory)
 
@@ -124,32 +84,28 @@ class ContextMenuManager:
         self._popover.set_pointing_to(rect)
         self._popover.popup()
 
-    def _create_popover(self) -> None:
-        self._popover = Gtk.Popover()
-        self._popover.set_parent(self.anchor)
-        self._popover.set_has_arrow(False)
-        self._popover.set_autohide(True)
-
-        self._main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self._popover.set_child(self._main_box)
-
+    def _create_popover(self) -> Gtk.Popover:
+        popover = Gtk.Popover(has_arrow=False, autohide=True)
+        popover.set_parent(self.anchor)
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        popover.set_child(main_box)
         scrolled, self._flow_box = control_menu_grid()
-        self._main_box.append(scrolled)
+        main_box.append(scrolled)
 
         if self.parent_window.embedded:
-            return
+            return popover
 
         separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         separator.set_margin_top(4)
         separator.set_margin_bottom(4)
-        self._main_box.append(separator)
+        main_box.append(separator)
 
         tool_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         tool_box.set_margin_top(4)
         tool_box.set_margin_bottom(8)
         tool_box.set_margin_start(8)
         tool_box.set_margin_end(8)
-        self._main_box.append(tool_box)
+        main_box.append(tool_box)
 
         self._tool_flow = Gtk.FlowBox()
         self._tool_flow.set_orientation(Gtk.Orientation.HORIZONTAL)
@@ -159,6 +115,7 @@ class ContextMenuManager:
         self._tool_flow.set_min_children_per_line(3)
         self._tool_flow.set_max_children_per_line(5)
         tool_box.append(self._tool_flow)
+        return popover
 
     def _clear_flow_box(self, flow_box: "Gtk.FlowBox | None") -> None:
         if flow_box is None:
@@ -197,21 +154,15 @@ class ContextMenuManager:
             return
 
         for entry in entries:
-            display_name = entry.name
-            button = Gtk.Button(label=display_name)
             if self.parent_window.embedded:
+                button = control_button(entry.name, entry.spec.icon, enabled=entry.enabled)
                 if not entry.enabled:
-                    button.set_sensitive(False)
                     button.set_tooltip_text(_("Requires a controller with analog triggers"))
-                style_control_button(button, display_name, entry.spec.icon)
             else:
+                button = Gtk.Button(label=entry.name)
                 button.set_size_request(100, 40)
-            button.connect(
-                "clicked",
-                lambda btn, wtype=entry.spec.id: [
-                    self.parent_window.place_control(wtype, x, y),
-                    self._popover.popdown() if self._popover else None,
-                ],
+            self._connect_action(
+                button, partial(self.parent_window.place_control, entry.spec.id, x, y)
             )
             self._flow_box.append(button)
 
@@ -229,14 +180,16 @@ class ContextMenuManager:
         for label, callback in tool_items:
             button = Gtk.Button(label=label)
             button.set_size_request(70, 35)
-            button.connect(
-                "clicked",
-                lambda btn, cb=callback: [
-                    cb(),
-                    self._popover.popdown() if self._popover else None,
-                ],
-            )
+            self._connect_action(button, callback)
             self._tool_flow.append(button)
+
+    def _connect_action(self, button: Gtk.Button, action: Callable[[], None]) -> None:
+        def activate(_button):
+            action()
+            if self._popover:
+                self._popover.popdown()
+
+        button.connect("clicked", activate)
 
     def _clear_all_widgets(self) -> None:
         self.parent_window.on_clear_widgets(None)

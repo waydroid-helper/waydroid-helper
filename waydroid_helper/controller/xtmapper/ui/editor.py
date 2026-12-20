@@ -5,7 +5,7 @@ import time
 
 from gi.repository import Gdk, Gtk
 
-from waydroid_helper.controller.app.mapping_panel import EditorHeader
+from waydroid_helper.controller.app.emulator_editor import EditorSession
 from waydroid_helper.controller.widgets.base.edit_controls import EditControlAction
 
 from ..controls import Camera, DPad, Macro, MouseAim, Tap
@@ -16,30 +16,21 @@ from .canvas import XtCanvas
 from .settings import EditorPopovers
 
 
-class XtEditorHeader(EditorHeader):
-    def __init__(self, window, package, settings, clear, cancel, save):
-        tools = [
-            (_("Tutorial"), "help-browser-symbolic", self.tutorial),
-            (_("Settings"), "emblem-system-symbolic", settings),
-            (_("Clear"), "edit-clear-all-symbolic", clear),
-        ]
-        super().__init__(window, tools, cancel, save)
-        self.options, _label = self.tools["emblem-system-symbolic"]
-        self.title.set_text(_("Editing profile · %s") % ("XtMapper · " + package))
+class XtMapperEditor(EditorSession):
+    canvas: XtCanvas
 
-
-class XtMapperEditor:
     def __init__(self, window, package, session, labels, *, cancel, save):
         self.session = session
         self.labels = labels
-        self.notify = window.show_notification
-        self.fullscreen = window.toggle_fullscreen
-        self.save = save
-        self.canvas = XtCanvas(session)
         self.settings = EditorPopovers(self)
-        self.header = XtEditorHeader(
-            window, package, self.settings.options, self.clear, cancel, save
+        super().__init__(
+            window,
+            XtCanvas(session),
+            tool=(_("Settings"), "emblem-system-symbolic", self.settings.options),
+            cancel=cancel,
+            save=save,
         )
+        self.header.title.set_text(_("Editing profile · %s") % ("XtMapper · " + package))
         self._pending_modifier = None
 
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
@@ -52,25 +43,34 @@ class XtMapperEditor:
             click = Gtk.GestureClick(button=button)
             click.connect("pressed", self._mouse)
             self.canvas.add_controller(click)
-        self.sync()
 
-    def dispose(self):
-        self.settings.close()
-        self.header.disconnect_actions()
+    def mount(self):
+        self.window.viewport.set_editor(self.canvas)
+
+    def unmount(self):
+        self.settings.dispose()
         self.canvas.clear()
-        self.settings.editor = None
+        self.window.viewport.set_editor(None)
 
     def sync(self, text=None):
         self.header.save.set_sensitive(not self.session.dragging and self.session.changed)
         self.canvas.sync()
         if text:
-            self.notify(text, duration_ms=4000)
+            self.window.show_notification(text, duration_ms=4000)
+
+    def has_control_at(self, x, y):
+        return self.session.placing or self.canvas.hit(x, y) is not None
 
     def reset(self):
         self._pending_modifier = None
         self.session.reset()
         self.canvas.grab_focus()
         self.sync()
+
+    def show_menu(self):
+        self.reset()
+        w, h = self.canvas.size
+        self.settings.catalog((w / 2, h / 2))
 
     def clear(self):
         self.session.clear()
@@ -137,10 +137,9 @@ class XtMapperEditor:
     def key(self, val, code, state):
         if self.settings.popup:
             return False
-        if val == Gdk.KEY_Escape:
-            self.reset()
+        if self.session.dragging and val != Gdk.KEY_Escape:
             return True
-        if self.session.dragging:
+        if super().key(val, code, state):
             return True
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
@@ -155,17 +154,13 @@ class XtMapperEditor:
             self._pending_modifier = code
             return True
         self._pending_modifier = None
-        if val == Gdk.KEY_F1 or (ctrl and val in (Gdk.KEY_s, Gdk.KEY_S)):
+        if ctrl and val in (Gdk.KEY_s, Gdk.KEY_S):
             self.save()
         elif ctrl and val in (Gdk.KEY_z, Gdk.KEY_Z):
             self.session.history(redo=shift)
             self.sync()
         elif val == Gdk.KEY_F11:
-            self.fullscreen()
-        elif val == Gdk.KEY_Menu or (val == Gdk.KEY_F10 and shift):
-            self.reset()
-            w, h = self.canvas.size
-            self.settings.catalog((w / 2, h / 2))
+            self.window.toggle_fullscreen()
         elif self.session.binding:
             self._assign(code)
         elif val in (Gdk.KEY_Delete, Gdk.KEY_BackSpace):

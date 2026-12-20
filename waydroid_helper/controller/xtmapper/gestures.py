@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import math
 
 from waydroid_helper.controller.widgets.base.edit_controls import EditControlAction
+from waydroid_helper.controller.widgets.base.edit_interaction import is_drag
 
 from .controls import Macro, MouseAim, Paired, Point, Radial, Size
 from .profile import Profile
@@ -42,7 +43,7 @@ class Drag:
         self.moved = False
 
     def update(self, dx: float, dy: float, now: float, *, final: bool = False):
-        self.moved |= max(abs(dx), abs(dy)) > 5
+        self.moved |= is_drag(dx, dy)
         hit = self.hit
         if not self.moved or not hit or hit.action != EditControlAction.NONE:
             return

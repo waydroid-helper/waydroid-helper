@@ -54,10 +54,7 @@ def label_keycap(widget, bounds, label, *, compact=False):
 
 def paint(widget, cr, region, *, compact=False):
     box = keycap(widget, region, compact=compact)
-    ident = region["id"]
-    paint_keycap(cr, box, editing=widget.capture_region == ident,
-                 hovered=not compact and widget.hover_region == ident,
-                 caret=widget.caret_visible)
+    widget.draw_keycap(cr, region["id"], box, compact=compact)
 
 
 def paint_keycap(cr, box, *, editing, hovered, caret):

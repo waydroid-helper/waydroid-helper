@@ -10,7 +10,7 @@ from waydroid_helper.controller.android.keycodes import AKeyCode
 from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.app.emulator_tabs import EmulatorTabs
-from waydroid_helper.controller.app.mapping_panel import MappingPanel, MappingEditorBar
+from waydroid_helper.controller.app.mapping_panel import MappingPanel
 
 
 def icon_button(icon, label, action):
@@ -41,7 +41,7 @@ class EmulatorToolbar:
         self.adb = adb
         self.header = Adw.HeaderBar(show_start_title_buttons=False)
         self.widget = Gtk.WindowHandle()
-        row = Gtk.Box()
+        row = window.editors.toolbar
         row.add_css_class("emulator-header")
         start_controls = Gtk.WindowControls(side=Gtk.PackType.START)
         start_controls.bind_property(
@@ -70,7 +70,7 @@ class EmulatorToolbar:
         controls.set_halign(Gtk.Align.END)
         row.append(controls)
 
-        self._menu_boxes = {}
+        self._menu_boxes: dict[Gtk.MenuButton, Gtk.Box] = {}
         self.more = self._menu("view-more-horizontal-symbolic", _("More"))
         self.fullscreen_button = icon_button(
             "view-fullscreen-symbolic", _("Fullscreen (F11)"), window.toggle_fullscreen
@@ -122,19 +122,14 @@ class EmulatorToolbar:
         self.xt_progress.set_valign(Gtk.Align.CENTER)
         self.header.pack_end(self.xtmapper)
         self.mapping_panel = MappingPanel(window, self.mapping)
-        self.editor = MappingEditorBar(window)
-        self.chrome = Gtk.Stack(vhomogeneous=False, hhomogeneous=False)
-        self.chrome.add_named(row, "normal")
-        self.chrome.add_named(self.editor.widget, "edit")
-        self.widget.set_child(self.chrome)
+        self.widget.set_child(window.editors.stack)
         self._build_more_menu()
         self.sync_mode()
 
     def set_compact(self, compact):
-        self.editor.compact(compact)
-        self.window.mapper_host.compact(compact)
         if self.tabs.compact == compact:
             return
+        self.window.editors.set_compact(compact)
         # Both actions remain in More. Give their space to the scrolling tab
         # strip and its picker so resizing never adds a row above Android.
         self.back.set_visible(not compact)
@@ -191,13 +186,21 @@ class EmulatorToolbar:
         window = self.window
         tools = window.tools
         actions = Gio.SimpleActionGroup()
-        self.actions = actions
+        helper = Gio.Menu()
+        recording = Gio.Menu()
+        external = Gio.Menu()
+        self._helper_actions: list[Gio.SimpleAction] = []
+        self._xtmapper_actions: list[Gio.SimpleAction] = []
         window.insert_action_group("emulator", actions)
 
         def action(menu, name, title, callback):
             entry = Gio.SimpleAction.new(name, None)
             entry.connect("activate", lambda *_: callback())
             actions.add_action(entry)
+            if menu is helper or menu is recording:
+                self._helper_actions.append(entry)
+            elif menu is external:
+                self._xtmapper_actions.append(entry)
             menu.append(title, "emulator." + name)
 
         navigation = Gio.Menu()
@@ -227,8 +230,6 @@ class EmulatorToolbar:
         )
         action(management, "restore", _("Restore window size"), window.restore_size)
 
-        helper = Gio.Menu()
-        external = Gio.Menu()
         action(external, "xtmapper-edit", _("Edit XtMapper controls (F1)"), window.xtmapper.edit)
         action(external, "xtmapper", _("Open XtMapper"), window.xtmapper.open)
         action(helper, "mapping", _("Key mapping"), self.mapping.popup)
@@ -236,7 +237,6 @@ class EmulatorToolbar:
         action(helper, "desktop-ime", _("Set up desktop input method…"), window.ime_setup.configure)
         action(helper, "profiles", _("Manage profiles"), window.open_profiles)
 
-        recording = Gio.Menu()
         action(
             recording,
             "capture-input",
@@ -348,8 +348,8 @@ class EmulatorToolbar:
 
     def sync_mode(self):
         external = self.window.xtmapper.active
-        xt_editor = self.window.xtmapper.editing
-        available = not self.window.xtmapper.busy and not xt_editor
+        editing = self.window.editors.current is not None
+        available = not self.window.xtmapper.busy and not editing
         self.mapping.set_visible(not external)
         self.mapping.set_sensitive(available)
         self.xtmapper.set_visible(external)
@@ -365,24 +365,15 @@ class EmulatorToolbar:
         menu = self.xtmapper_menu if external else self.helper_menu
         if popover.get_menu_model() is not menu:
             popover.set_menu_model(menu)
-        self.actions.lookup_action("xtmapper").set_enabled(external and available)
-        self.actions.lookup_action("xtmapper-edit").set_enabled(external and available)
-        for action in ("mapping", "desktop-ime", "profiles", "capture-input", "play-input",
-                       "import-input", "export-input"):
-            self.actions.lookup_action(action).set_enabled(not external and available)
+        for action in self._xtmapper_actions:
+            action.set_enabled(external and available)
+        for action in self._helper_actions:
+            action.set_enabled(not external and available)
         icon = f"mapping-{self.window.profiles.kind}-symbolic"
         if self.mapping.get_icon_name() != icon:
             self.mapping.set_icon_name(icon)
-        editing = self.window.profiles.edit is not None
-        self.widget.set_visible(editing or bool(xt_editor) or not self.window.is_fullscreen())
-        if xt_editor:
-            self.chrome.set_visible_child_name("xtmapper")
-        else:
-            self.chrome.set_visible_child_name("edit" if editing else "normal")
-        self.window.edit_shade.set_visible(editing)
-        if editing:
-            self.editor.sync()
-        elif self.mapping.get_popover().get_visible():
+        self.widget.set_visible(editing or not self.window.is_fullscreen())
+        if not editing and self.mapping.get_popover().get_visible():
             self.mapping_panel.refresh()
 
     def _restore_input_after_menu(self, button):

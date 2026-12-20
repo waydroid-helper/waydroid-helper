@@ -4,7 +4,10 @@ import math
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any, Protocol
+
 from waydroid_helper.util.numeric import clamp
+
+ButtonBounds = tuple[float, float, float, float]
 
 
 class EditControlAction(Enum):
@@ -15,14 +18,12 @@ class EditControlAction(Enum):
 
 class EditableControlHost(Protocol):
     SETTINGS_SYMBOL: str
-    width: int
-    height: int
-    is_selected: bool
-    is_hovered: bool
-    mapping_mode: bool
 
-    def get_delete_button_bounds(self) -> tuple[int, int, int, int]: ...
-    def get_settings_button_bounds(self) -> tuple[int, int, int, int]: ...
+    @property
+    def edit_controls_visible(self) -> bool: ...
+
+    def get_delete_button_bounds(self) -> ButtonBounds: ...
+    def get_settings_button_bounds(self) -> ButtonBounds: ...
 
 
 @dataclass
@@ -32,22 +33,21 @@ class EditControlHoverState:
 
 
 class EditControls:
-    """Own edit-mode chrome hit testing, hover state, and drawing.
-
-    BaseWidget still exposes the historical button-bound APIs so subclasses can
-    override placement. This collaborator keeps the common edit controls from
-    leaking into every widget's domain behavior.
-    """
+    """Paint and hit-test the same button bounds, including custom placements."""
 
     BUTTON_SIZE = 16
 
     def __init__(self):
         self.hover = EditControlHoverState()
 
-    def default_delete_button_bounds(self, width: int, height: int, radius: float | None = None) -> tuple[int, int, int, int]:
+    def default_delete_button_bounds(
+        self, width: float, height: float, radius: float | None = None
+    ) -> tuple[int, int, int, int]:
         return self.bounds_at_angle(width, height, -math.pi / 4, radius)
 
-    def default_settings_button_bounds(self, width: int, height: int, radius: float | None = None) -> tuple[int, int, int, int]:
+    def default_settings_button_bounds(
+        self, width: float, height: float, radius: float | None = None
+    ) -> tuple[int, int, int, int]:
         radius = radius if radius is not None else min(width, height) / 2 - 3
         return self.bounds_at_angle(width, height, math.pi / 4, radius + self.BUTTON_SIZE * 0.75)
 
@@ -63,7 +63,7 @@ class EditControls:
         x: int | float,
         y: int | float,
     ) -> EditControlAction:
-        if not self.is_active(host):
+        if not host.edit_controls_visible:
             return EditControlAction.NONE
 
         if self.hit_test_delete(host, x, y):
@@ -80,7 +80,7 @@ class EditControls:
         x: int | float,
         y: int | float,
     ) -> bool:
-        if not self.is_active(host):
+        if not host.edit_controls_visible:
             return self.clear_hover()
 
         return self._set_hover(
@@ -91,23 +91,11 @@ class EditControls:
     def clear_hover(self) -> bool:
         return self._set_hover(delete=False, settings=False)
 
-    def has_hover(self) -> bool:
-        return self.hover.delete or self.hover.settings
-
-    def is_active(self, host: EditableControlHost) -> bool:
-        return not host.mapping_mode and (host.is_selected or host.is_hovered)
-
     def draw(self, host: EditableControlHost, cr: Any) -> None:
-        if not self.is_active(host):
-            return
+        self._draw_delete_button(host, cr)
+        self._draw_settings_button(host, cr)
 
-        self.draw_delete_button(host, cr)
-        self.draw_settings_button(host, cr)
-
-    def draw_delete_button(self, host: EditableControlHost, cr: Any) -> None:
-        if host.mapping_mode:
-            return
-
+    def _draw_delete_button(self, host: EditableControlHost, cr: Any) -> None:
         x, y, w, h = host.get_delete_button_bounds()
 
         color = (.8, .18, .2, 1) if self.hover.delete else (.04, .05, .07, .95)
@@ -124,10 +112,7 @@ class EditControls:
         cr.line_to(x + padding, y + h - padding)
         cr.stroke()
 
-    def draw_settings_button(self, host: EditableControlHost, cr: Any) -> None:
-        if host.mapping_mode:
-            return
-
+    def _draw_settings_button(self, host: EditableControlHost, cr: Any) -> None:
         x, y, w, h = host.get_settings_button_bounds()
         center_x, center_y = x + w / 2, y + h / 2
 
@@ -200,8 +185,13 @@ class EditControls:
         return changed
 
     def bounds_at_angle(
-        self, width: int, height: int, angle: float, radius: float | None = None,
-        *, center: tuple[float, float] | None = None,
+        self,
+        width: float,
+        height: float,
+        angle: float,
+        radius: float | None = None,
+        *,
+        center: tuple[float, float] | None = None,
     ) -> tuple[int, int, int, int]:
         center_x, center_y = center if center is not None else (width / 2, height / 2)
         if radius is None:
@@ -214,7 +204,7 @@ class EditControls:
 
     def _is_point_in_button(
         self,
-        bounds: tuple[int, int, int, int],
+        bounds: ButtonBounds,
         x: int | float,
         y: int | float,
     ) -> bool:

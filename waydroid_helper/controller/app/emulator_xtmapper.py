@@ -11,7 +11,6 @@ PREFERENCE = "emulator-key-mapper"
 class EmulatorMapperHost:
     def __init__(self, window):
         self._window = window
-        self._editor = None
 
     @property
     def closing(self):
@@ -77,7 +76,7 @@ class EmulatorMapperHost:
         from waydroid_helper.controller.xtmapper.ui.editor import XtMapperEditor
 
         window = self._window
-        self._editor = editor = XtMapperEditor(
+        editor = XtMapperEditor(
             window,
             draft.source.package,
             draft.session,
@@ -85,37 +84,11 @@ class EmulatorMapperHost:
             cancel=window.xtmapper.cancel_edit,
             save=window.xtmapper.save_edit,
         )
-        window.toolbar.chrome.add_named(editor.header.widget, "xtmapper")
-        self.compact(window.toolbar.tabs.compact)
-        window.viewport.set_editor(editor.canvas)
-        self.focus()
+        window.editors.present(editor)
 
     def hide_editor(self):
-        if self._editor:
-            editor, self._editor = self._editor, None
-            editor.dispose()
-            self._window.viewport.set_editor(None)
-            self._window.toolbar.chrome.remove(editor.header.widget)
+        self._window.editors.dismiss()
 
     def refresh_editor(self):
-        if self._editor:
-            self._editor.sync()
-
-    def focus(self):
-        if self._editor:
-            self._editor.canvas.grab_focus()
-
-    def compact(self, compact):
-        if self._editor:
-            self._editor.header.compact(compact)
-
-    def redraw(self):
-        if self._editor:
-            self._editor.canvas.redraw()
-
-    def key(self, keyval, keycode, state):
-        return self._editor.key(keyval, keycode, state) if self._editor else False
-
-    def key_released(self, keycode):
-        if self._editor:
-            self._editor.key_released(keycode)
+        if editor := self._window.editors.current:
+            editor.sync()
