@@ -184,9 +184,9 @@ class SharedFoldersWidget(Adw.PreferencesGroup):
             return
         # Keep the owner default when configuring folders with Waydroid stopped.
         user = await self.get_current_user()
-        self.dialog = SharedFolderDialog(parent=self.get_root(), android_user=user or "0")
-        self.dialog.connect("saved", self._on_dialog_saved)  # pyright: ignore[reportUnknownMemberType]
-        self.dialog.present()
+        dialog = SharedFolderDialog(parent=self.get_root(), android_user=user or "0")
+        dialog.connect("saved", self._on_dialog_saved)
+        dialog.present()
 
     def _on_dialog_saved(self, dialog: SharedFolderDialog, source: str, target: str):
         Task.create_task(self._save_folder(source, target))

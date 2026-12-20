@@ -10,18 +10,26 @@ if TYPE_CHECKING:
 @final
 class WeakCallback:
     def __init__(self, callback, *user_args, **user_kwargs):
-        self._callback = weakref.WeakMethod(callback)
+        from gi.repository import GObject
+
+        # GTK can retain a widget while PyGObject replaces its Python wrapper.
+        # Follow the native object's lifetime without keeping it alive.
+        receiver = callback.__self__
+        self._receiver = (
+            receiver.weak_ref() if isinstance(receiver, GObject.Object) else weakref.ref(receiver)
+        )
+        self._method = callback.__func__
         self.gobject_token: int | None = None
         self.sender = None
         self.user_args = user_args
         self.user_kwargs = user_kwargs
 
     def __call__(self, *args, **kwargs):
-        callback = self._callback()
-        if callback is None:
+        receiver = self._receiver()
+        if receiver is None:
             self.disconnect()
             return None
-        return callback(*args, *self.user_args, **{**self.user_kwargs, **kwargs})
+        return self._method(receiver, *args, *self.user_args, **{**self.user_kwargs, **kwargs})
 
     def disconnect(self) -> None:
         """Detach once, including when another lifecycle hook already did so."""
@@ -37,6 +45,6 @@ def connect_weakly(
 ) -> WeakCallback:
     """Connect a bound method and return a handle for optional early teardown."""
     weak_cb = WeakCallback(callback, *user_args, **user_kwargs)
-    weak_cb.sender = weakref.ref(sender)
+    weak_cb.sender = sender.weak_ref()
     weak_cb.gobject_token = sender.connect(signal, weak_cb)
     return weak_cb
