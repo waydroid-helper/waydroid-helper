@@ -106,14 +106,7 @@ class PlacedPath:
 
     def draw_widget_content(self, cr, width, height):
         x, y = self.keycap_center
-        self._keycap_outline(cr)
-        cr.set_source_rgba(0.16, 0.19, 0.25, 0.86)
-        cr.fill()
-        cr.set_line_width(2)
-        cr.set_source_rgba(0.10, 0.68, 0.94, 0.88)
-        cr.move_to(x - 8, y + 9)
-        cr.curve_to(x - 2, y + 9, x + 1, y + 5, x + 7, y + 5)
-        cr.stroke()
+        art.path_keycap(cr, x, y)
 
     def draw_selection_border(self, cr, width, height):
         self._keycap_outline(cr)

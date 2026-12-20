@@ -1817,3 +1817,350 @@ msgid ""
 "Wayland. Mappings and shortcuts still take priority. Input recording "
 "temporarily uses scrcpy."
 msgstr "透過 Wayland 將未對應的按鍵、滑鼠點擊與捲動事件直接傳給 Waydroid。按鍵對應與快捷鍵優先。錄製輸入時暫時使用 scrcpy。"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Key mapper"
+msgstr "按鍵對應方式"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+#: waydroid_helper/controller/app/emulator_toolbar.py
+msgid "Open XtMapper"
+msgstr "開啟 XtMapper"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "To edit controls here, open a game and press F1."
+msgstr "開啟遊戲後，按 F1 即可在模擬器中編輯按鍵。"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Connecting to Android…"
+msgstr "正在連線至 Android…"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Connect to Android to change the key mapper."
+msgstr "連線至 Android 後即可變更按鍵對應方式。"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Helper mappings are off. Switching back closes XtMapper."
+msgstr "已暫停 Helper 的按鍵對應。切回 Helper 時會關閉 XtMapper。"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Choosing XtMapper opens its extension page if installation is needed."
+msgstr "如果尚未安裝 XtMapper，選取後會開啟擴充套件安裝頁面。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "XtMapper did not start. Restart Waydroid after installing the extension."
+msgstr "無法啟動 XtMapper。安裝擴充套件後請重新啟動 Waydroid。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "XtMapper is still running. Helper mappings remain off."
+msgstr "XtMapper 仍在執行，Helper 的按鍵對應將保持關閉。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "The XtMapper extension is missing. Using Waydroid Helper."
+msgstr "找不到 XtMapper 擴充套件，已切回 Waydroid Helper。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Restart Waydroid to load the XtMapper extension."
+msgstr "請重新啟動 Waydroid 以載入 XtMapper 擴充套件。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Another installation of XtMapper is overriding the extension."
+msgstr "Android 正在使用另外安裝的 XtMapper，擴充套件無法生效。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Could not save the key mapper setting."
+msgstr "無法儲存按鍵對應方式。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "This profile is too large. Shorten the recorded gestures."
+msgstr "設定檔太大，請縮短錄製的手勢。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Update the XtMapper extension and restart Waydroid to edit controls."
+msgstr "請更新 XtMapper 擴充套件並重新啟動 Waydroid，再編輯按鍵。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Could not contact the XtMapper profile service. Restart Waydroid."
+msgstr "無法連線至 XtMapper 設定檔服務，請重新啟動 Waydroid。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "The XtMapper profile changed. Cancel and reopen the editor before saving."
+msgstr "XtMapper 設定檔已變更，請取消編輯後重新開啟。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "XtMapper could not read or validate this profile."
+msgstr "XtMapper 無法讀取或驗證此設定檔。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Open the Android app you want to map first."
+msgstr "請先開啟要設定按鍵的 Android 應用程式。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Saving and activating the XtMapper profile…"
+msgstr "正在儲存並啟用 XtMapper 設定檔…"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "The foreground app changed. Open the editor again."
+msgstr "前景應用程式已變更，請重新開啟編輯器。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+#, python-format
+msgid "Editing a copy of “%s”. Saving will bind the copy to this app."
+msgstr "正在編輯“%s”的副本。儲存後會將副本綁定至此應用程式。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+#, python-format
+msgid "XtMapper controls saved for %s."
+msgstr "已儲存 %s 的 XtMapper 按鍵。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+#, python-format
+msgid "Saved. Activate “%s” in XtMapper."
+msgstr "已儲存，請在 XtMapper 中啟用“%s”。"
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Profile saved. Reopen XtMapper to start mapping."
+msgstr "已儲存設定檔，請重新開啟 XtMapper 啟用對應。"
+
+#: waydroid_helper/controller/app/emulator_toolbar.py
+msgid "Edit XtMapper controls (F1)"
+msgstr "編輯 XtMapper 按鍵（F1）"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "XtMapper settings"
+msgstr "XtMapper 設定"
+
+#: waydroid_helper/controller/app/xtmapper_editor.py
+msgid "Press a physical key to bind it. Esc cancels."
+msgstr "請按下要綁定的實體按鍵，按 Esc 取消"
+
+#: waydroid_helper/controller/app/xtmapper_editor.py
+msgid "Drag to record a gesture. Release to finish."
+msgstr "拖曳錄製手勢，放開結束"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+#, python-format
+msgid "Bind a key to “%s” before saving."
+msgstr "請先為“%s”綁定按鍵，再儲存。"
+
+#: waydroid_helper/controller/app/xtmapper_editor.py
+msgid "XtMapper does not recognize this physical key."
+msgstr "XtMapper 無法辨識這個實體按鍵。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Tap"
+msgstr "單點觸控"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "D-pad"
+msgstr "方向鍵"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Two-way swipe"
+msgstr "雙向滑動"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Shift key"
+msgstr "雙鍵換位"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Mouse aim"
+msgstr "滑鼠瞄準"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Left click"
+msgstr "左鍵開火"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Right click"
+msgstr "右鍵點按"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Camera"
+msgstr "視角控制"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Mouse walk"
+msgstr "滑鼠走位"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Record macro"
+msgstr "錄製巨集"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Invalid XtMapper coordinate."
+msgstr "XtMapper 座標無效。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "This control is already at XtMapper’s limit."
+msgstr "此控制項已達 XtMapper 的數量上限。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "This XtMapper profile needs physical Wayland keys."
+msgstr "此 XtMapper 設定檔需要綁定 Wayland 實體按鍵。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Android screen size is unavailable."
+msgstr "無法取得 Android 螢幕尺寸。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Could not read the XtMapper layout. No keys were changed."
+msgstr "無法讀取 XtMapper 配置，未變更按鍵。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Remove duplicate XtMapper controls before saving."
+msgstr "請移除重複的 XtMapper 控制項後再儲存。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+#, python-format
+msgid "Assign distinct keys to each position in “%s”."
+msgstr "請為“%s”的每個位置綁定不同的按鍵。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Unsupported XtMapper control."
+msgstr "XtMapper 不支援此控制項。"
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Draw a path for the recording."
+msgstr "請先拖曳錄製手勢。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "These settings apply to all XtMapper profiles."
+msgstr "以下設定適用於所有 XtMapper 設定檔。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Show controls in Android"
+msgstr "在 Android 中顯示按鍵提示"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Opacity (%)"
+msgstr "不透明度（%）"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Toggle mouse aim"
+msgstr "按鍵切換瞄準"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Right-click to aim"
+msgstr "右鍵瞄準"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Ctrl + wheel to zoom"
+msgstr "Ctrl + 滾輪縮放"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Ctrl + drag to zoom"
+msgstr "Ctrl + 拖曳縮放"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Swipe delay (ms)"
+msgstr "滑動延遲（毫秒）"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Shift duration (ms)"
+msgstr "換位時間（毫秒）"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Profile shortcuts use the modifier keys configured in XtMapper."
+msgstr "本設定檔的快捷鍵沿用 XtMapper 中設定的修飾鍵。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Bind"
+msgstr "綁定"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Radius (%)"
+msgstr "半徑（%）"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Middle button"
+msgstr "滑鼠中鍵"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Horizontal sensitivity"
+msgstr "水平靈敏度"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Vertical sensitivity"
+msgstr "垂直靈敏度"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Toggle camera"
+msgstr "按鍵切換視角控制"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Pause or resume"
+msgstr "暫停或繼續"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Android editor"
+msgstr "Android 編輯器"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Switch profile"
+msgstr "切換設定檔"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Alternate aim key"
+msgstr "備用瞄準鍵"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Disable shortcut"
+msgstr "停用快捷鍵"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Place Mouse aim first, then move its left-click target."
+msgstr "請先放置滑鼠瞄準，再移動左鍵開火點。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "First point"
+msgstr "第一個觸點"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Second point"
+msgstr "第二個觸點"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Right button"
+msgstr "滑鼠右鍵"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Limit aim area"
+msgstr "限制瞄準區域"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Nonlinear horizontal sensitivity"
+msgstr "非線性水平靈敏度"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Drag the handles to resize the aim area. Drag the mouse icon to move the firing point."
+msgstr "拖曳控制點調整瞄準區域大小，拖曳滑鼠圖示移動開火點。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Up to three D-pads per profile."
+msgstr "每份設定檔最多放置三個方向鍵組。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Transition (ms)"
+msgstr "換位時間（毫秒）"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Use −1 for the XtMapper default. Hold one key and press the other to slide without lifting."
+msgstr "設為 −1 使用預設時間。按住一個按鍵再按另一個，觸點會滑向另一端，中途不抬起。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Each key swipes from the centre to its endpoint. Drag the centre to move both."
+msgstr "按下按鍵時從中點滑向對應端點，拖曳中點可整體移動。"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Trigger"
+msgstr "觸發鍵"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+#, python-format
+msgid "Recorded gesture · %d ms"
+msgstr "已錄製手勢 · %d 毫秒"
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Mouse walk takes priority over other right-button actions."
+msgstr "滑鼠走位優先於其他右鍵動作。"

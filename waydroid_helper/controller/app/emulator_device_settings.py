@@ -8,24 +8,69 @@ from waydroid_helper.compat_widget import Dialog, ToolbarView
 from waydroid_helper.controller.app.emulator_display import DisplaySettingsPage
 
 
-def input_page(settings):
-    page = Adw.PreferencesPage()
-    group = Adw.PreferencesGroup()
-    page.add(group)
-    switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-    settings.bind("emulator-input-passthrough", switch, "active", 0)
-    row = Adw.ActionRow(
-        title=_("Pass through unmapped keys and mouse events"),
-        subtitle=_(
-            "Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
-            "Wayland. Mappings and shortcuts still take priority. Input recording temporarily "
-            "uses scrcpy."
-        ),
-        activatable_widget=switch,
-    )
-    row.add_suffix(switch)
-    group.add(row)
-    return page
+class InputSettingsPage(Adw.PreferencesPage):
+    def __init__(self, settings, mapper):
+        super().__init__()
+        self.mapper = mapper
+        group = Adw.PreferencesGroup()
+        self.add(group)
+        self.choice = Adw.ComboRow(
+            title=_("Key mapper"),
+            model=Gtk.StringList.new(["Waydroid Helper", "XtMapper"]),
+            use_markup=False,
+        )
+        group.add(self.choice)
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        settings.bind("emulator-input-passthrough", switch, "active", 0)
+        self.passthrough = Adw.ActionRow(
+            title=_("Pass through unmapped keys and mouse events"),
+            subtitle=_(
+                "Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
+                "Wayland. Mappings and shortcuts still take priority. Input recording temporarily "
+                "uses scrcpy."
+            ),
+            activatable_widget=switch,
+        )
+        self.passthrough.add_suffix(switch)
+        group.add(self.passthrough)
+        self.open = Adw.ActionRow(
+            title=_("Open XtMapper"),
+            subtitle=_("To edit controls here, open a game and press F1."),
+            activatable=True,
+        )
+        self.open.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.open.connect("activated", lambda *_: mapper.open())
+        group.add(self.open)
+        self.sync()
+        self.choice.connect("notify::selected", self._selected)
+
+    def _selected(self, row, _spec):
+        if not self._syncing:
+            self.mapper.select(row.get_selected() == 1)
+
+    def sync(self):
+        mapper = self.mapper
+        busy = mapper.operation is not None
+        self._syncing = True
+        if not busy:
+            self.choice.set_selected(int(mapper.active))
+        self._syncing = False
+        available = bool(mapper.serial) and not busy and not mapper.window.restarting
+        self.choice.set_sensitive(available)
+        self.passthrough.set_visible(not mapper.active)
+        self.open.set_visible(mapper.active)
+        self.open.set_sensitive(available)
+        if busy:
+            subtitle = _("Connecting to Android…")
+        elif mapper.error:
+            subtitle = mapper.error
+        elif not mapper.serial:
+            subtitle = _("Connect to Android to change the key mapper.")
+        elif mapper.active:
+            subtitle = _("Helper mappings are off. Switching back closes XtMapper.")
+        else:
+            subtitle = _("Choosing XtMapper opens its extension page if installation is needed.")
+        self.choice.set_subtitle(subtitle)
 
 
 def performance_page(settings):
@@ -59,13 +104,14 @@ class DeviceSettings(Dialog):
 
         self.stack = Adw.ViewStack()
         self.display = DisplaySettingsPage(preferences, self._restart)
+        self.input = InputSettingsPage(preferences, parent.xtmapper)
         self._handler = preferences.connect("changed::emulator-display-mode", self.display.settings_changed)
         theme = Gtk.IconTheme.get_for_display(self.get_display())
         for child, name, title, symbolic, fallback in (
             (performance_page(preferences), "performance", _("Performance"),
              "power-profile-performance-symbolic", "utilities-system-monitor"),
             (self.display, "display", _("Display"), "video-display-symbolic", "video-display"),
-            (input_page(preferences), "input", _("Input"),
+            (self.input, "input", _("Input"),
              "input-keyboard-symbolic", "input-keyboard"),
         ):
             page = self.stack.add_titled(child, name, title)

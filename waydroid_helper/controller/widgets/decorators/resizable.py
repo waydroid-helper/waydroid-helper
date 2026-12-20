@@ -135,12 +135,16 @@ class ResizableDecorator(WidgetDecorator, ResizableWidgetBehavior):
         # The handles span opposite edges of the resize area. Keep them out
         # of the knob texture so resizing only uploads the knob's pixels.
         width, height, anchor = self._handle_geometry()
-        size = self._geometry.HANDLE_SIZE
-        color = Gdk.RGBA()
-        color.red, color.green, color.blue, color.alpha = .82, .86, .9, .88
-        for _, x, y in self._geometry.handles(width, height, anchor=anchor):
-            bounds = Graphene.Rect().init(x - size / 2, y - size / 2, size, size)
-            snapshot.append_color(color, bounds)
+        snapshot_resize_handles(snapshot, width, height, anchor)
+
+
+def snapshot_resize_handles(snapshot, width, height, anchor=None):
+    size = ResizeGeometryCalculator.HANDLE_SIZE
+    color = Gdk.RGBA()
+    color.red, color.green, color.blue, color.alpha = .82, .86, .9, .88
+    for _, x, y in ResizeGeometryCalculator.handles(width, height, anchor=anchor):
+        bounds = Graphene.Rect().init(x - size / 2, y - size / 2, size, size)
+        snapshot.append_color(color, bounds)
 
 
 # 创建参数化装饰器函数

@@ -2398,3 +2398,350 @@ msgid ""
 "Wayland. Mappings and shortcuts still take priority. Input recording "
 "temporarily uses scrcpy."
 msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Key mapper"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+#: waydroid_helper/controller/app/emulator_toolbar.py
+msgid "Open XtMapper"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "To edit controls here, open a game and press F1."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Connecting to Android…"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Connect to Android to change the key mapper."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Helper mappings are off. Switching back closes XtMapper."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Choosing XtMapper opens its extension page if installation is needed."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "XtMapper did not start. Restart Waydroid after installing the extension."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "XtMapper is still running. Helper mappings remain off."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "The XtMapper extension is missing. Using Waydroid Helper."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Restart Waydroid to load the XtMapper extension."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Another installation of XtMapper is overriding the extension."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Could not save the key mapper setting."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "This profile is too large. Shorten the recorded gestures."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Update the XtMapper extension and restart Waydroid to edit controls."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Could not contact the XtMapper profile service. Restart Waydroid."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "The XtMapper profile changed. Cancel and reopen the editor before saving."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "XtMapper could not read or validate this profile."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Open the Android app you want to map first."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Saving and activating the XtMapper profile…"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "The foreground app changed. Open the editor again."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+#, python-format
+msgid "Editing a copy of “%s”. Saving will bind the copy to this app."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+#, python-format
+msgid "XtMapper controls saved for %s."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+#, python-format
+msgid "Saved. Activate “%s” in XtMapper."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_xtmapper.py
+msgid "Profile saved. Reopen XtMapper to start mapping."
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_toolbar.py
+msgid "Edit XtMapper controls (F1)"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "XtMapper settings"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_editor.py
+msgid "Press a physical key to bind it. Esc cancels."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_editor.py
+msgid "Drag to record a gesture. Release to finish."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+#, python-format
+msgid "Bind a key to “%s” before saving."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_editor.py
+msgid "XtMapper does not recognize this physical key."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Tap"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "D-pad"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Two-way swipe"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Shift key"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Mouse aim"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Left click"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Right click"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Camera"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Mouse walk"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Record macro"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Invalid XtMapper coordinate."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "This control is already at XtMapper’s limit."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "This XtMapper profile needs physical Wayland keys."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Android screen size is unavailable."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Could not read the XtMapper layout. No keys were changed."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Remove duplicate XtMapper controls before saving."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+#, python-format
+msgid "Assign distinct keys to each position in “%s”."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Unsupported XtMapper control."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_profile.py
+msgid "Draw a path for the recording."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "These settings apply to all XtMapper profiles."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Show controls in Android"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Opacity (%)"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Toggle mouse aim"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Right-click to aim"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Ctrl + wheel to zoom"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Ctrl + drag to zoom"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Swipe delay (ms)"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Shift duration (ms)"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Profile shortcuts use the modifier keys configured in XtMapper."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Bind"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Radius (%)"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Middle button"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Horizontal sensitivity"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Vertical sensitivity"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Toggle camera"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Pause or resume"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Android editor"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Switch profile"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Alternate aim key"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Disable shortcut"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Place Mouse aim first, then move its left-click target."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "First point"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Second point"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Right button"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Limit aim area"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Nonlinear horizontal sensitivity"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Drag the handles to resize the aim area. Drag the mouse icon to move the firing point."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Up to three D-pads per profile."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Transition (ms)"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Use −1 for the XtMapper default. Hold one key and press the other to slide without lifting."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Each key swipes from the centre to its endpoint. Drag the centre to move both."
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Trigger"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+#, python-format
+msgid "Recorded gesture · %d ms"
+msgstr ""
+
+#: waydroid_helper/controller/app/xtmapper_settings.py
+msgid "Mouse walk takes priority over other right-button actions."
+msgstr ""

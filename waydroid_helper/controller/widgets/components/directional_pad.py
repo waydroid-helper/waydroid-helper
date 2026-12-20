@@ -420,9 +420,7 @@ class DirectionalPad(PositionedTouchControl):
 
     def draw_widget_content(self, cr, width, height):
         x, y, radius = width / 2, height / 2, min(width, height) / 2 - 6
-        art.disc(cr, x, y, radius, art.BODY, art.OUTLINE)
-        art.cross_pad(cr, x, y, radius * .84)
-        art.compass(cr, x, y, radius * .22)
+        art.direction_pad(cr, x, y, radius)
 
     def on_delete(self):
         """清理资源"""

@@ -18,6 +18,47 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 
 
+def control_menu_grid():
+    """The creation menu uses the same grid for both emulator mappers."""
+    scrolled = Gtk.ScrolledWindow()
+    scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scrolled.set_max_content_height(300)
+    scrolled.set_max_content_width(400)
+    scrolled.set_propagate_natural_height(True)
+    scrolled.set_propagate_natural_width(True)
+
+    flow_box = Gtk.FlowBox()
+    flow_box.set_orientation(Gtk.Orientation.HORIZONTAL)
+    flow_box.set_selection_mode(Gtk.SelectionMode.NONE)
+    flow_box.set_column_spacing(4)
+    flow_box.set_row_spacing(4)
+    flow_box.set_margin_top(8)
+    flow_box.set_margin_bottom(8)
+    flow_box.set_margin_start(8)
+    flow_box.set_margin_end(8)
+    flow_box.set_min_children_per_line(2)
+    flow_box.set_max_children_per_line(4)
+    scrolled.set_child(flow_box)
+    return scrolled, flow_box
+
+
+def style_control_button(button, label, icon):
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    image = Gtk.Image.new_from_icon_name(icon)
+    image.set_pixel_size(24)
+    content.append(image)
+    content.append(
+        Gtk.Label(
+            label=label,
+            wrap=True,
+            justify=Gtk.Justification.CENTER,
+        )
+    )
+    button.set_child(content)
+    button.add_css_class("flat")
+    button.set_size_request(82, 54)
+
+
 class WidgetSource(Protocol):
     def iter_widgets(self) -> Iterable[Any]: ...
 
@@ -92,26 +133,8 @@ class ContextMenuManager:
         self._main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._popover.set_child(self._main_box)
 
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_max_content_height(300)
-        scrolled.set_max_content_width(400)
-        scrolled.set_propagate_natural_height(True)
-        scrolled.set_propagate_natural_width(True)
+        scrolled, self._flow_box = control_menu_grid()
         self._main_box.append(scrolled)
-
-        self._flow_box = Gtk.FlowBox()
-        self._flow_box.set_orientation(Gtk.Orientation.HORIZONTAL)
-        self._flow_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        self._flow_box.set_column_spacing(4)
-        self._flow_box.set_row_spacing(4)
-        self._flow_box.set_margin_top(8)
-        self._flow_box.set_margin_bottom(8)
-        self._flow_box.set_margin_start(8)
-        self._flow_box.set_margin_end(8)
-        self._flow_box.set_min_children_per_line(2)
-        self._flow_box.set_max_children_per_line(4)
-        scrolled.set_child(self._flow_box)
 
         if self.parent_window.embedded:
             return
@@ -180,20 +203,7 @@ class ContextMenuManager:
                 if not entry.enabled:
                     button.set_sensitive(False)
                     button.set_tooltip_text(_("Requires a controller with analog triggers"))
-                content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-                image = Gtk.Image.new_from_icon_name(entry.spec.icon)
-                image.set_pixel_size(24)
-                content.append(image)
-                content.append(
-                    Gtk.Label(
-                        label=str(display_name),
-                        wrap=True,
-                        justify=Gtk.Justification.CENTER,
-                    )
-                )
-                button.set_child(content)
-                button.add_css_class("flat")
-                button.set_size_request(82, 54)
+                style_control_button(button, display_name, entry.spec.icon)
             else:
                 button.set_size_request(100, 40)
             button.connect(

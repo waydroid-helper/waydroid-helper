@@ -137,8 +137,10 @@ class MappingPanel:
             )
 
 
-class MappingEditorBar:
-    def __init__(self, window):
+class EditorHeader:
+    """Common editor chrome. Each mapper supplies its own actions and data."""
+
+    def __init__(self, window, tools, on_cancel, on_save):
         self.widget = Adw.HeaderBar(
             show_start_title_buttons=False, show_end_title_buttons=False
         )
@@ -154,12 +156,9 @@ class MappingEditorBar:
             xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END
         )
         self.widget.pack_start(self.title)
-        self.tools = []
-        for label, icon, callback in [
-            (_("Tutorial"), "help-browser-symbolic", self.tutorial),
-            (_("Rename"), "document-edit-symbolic", self.rename),
-            (_("Clear"), "edit-clear-all-symbolic", self.clear),
-        ]:
+        self.tools = {}
+        self._connections = []
+        for label, icon, callback in tools:
             button = Gtk.Button(tooltip_text=label)
             button.add_css_class("flat")
             content = Gtk.Box(spacing=4)
@@ -167,45 +166,29 @@ class MappingEditorBar:
             text = Gtk.Label(label=label)
             content.append(text)
             button.set_child(content)
-            self.tools.append(text)
-            button.connect("clicked", lambda _, f=callback: f())
+            self.tools[icon] = (button, text)
+            self._connect(button, callback)
             actions.append(button)
         cancel = Gtk.Button(label=_("Cancel"))
-        cancel.connect("clicked", lambda *_: window.finish_profile(False))
+        self._connect(cancel, on_cancel)
         actions.append(cancel)
         self.save = Gtk.Button(label=_("Save"))
         self.save.add_css_class("suggested-action")
-        self.save.connect("clicked", lambda *_: window.finish_profile(True))
+        self._connect(self.save, on_save)
         actions.append(self.save)
 
-    def sync(self):
-        edit = self.window.profiles.edit
-        if edit:
-            self.title.set_text(_("Editing profile · %s") % edit.name)
-            self.save.set_sensitive(self.window.profiles.dirty())
+    def _connect(self, button, callback):
+        handler = button.connect("clicked", lambda *_: callback())
+        self._connections.append((button, handler))
+
+    def disconnect_actions(self):
+        for button, handler in self._connections:
+            button.disconnect(handler)
+        self._connections.clear()
 
     def compact(self, value):
-        for label in self.tools:
+        for _button, label in self.tools.values():
             label.set_visible(not value)
-
-    def rename(self):
-        from waydroid_helper.controller.app.mapping_profiles_dialog import (
-            ask_profile_text,
-        )
-
-        workspace = self.window.profiles
-        edit = workspace.edit
-
-        def update(name):
-            if workspace.edit is edit:
-                edit.name = name
-                self.sync()
-
-        ask_profile_text(self.window, _("Rename profile"), edit.name, update)
-
-    def clear(self):
-        self.window.on_clear_widgets(None)
-        self.sync()
 
     def tutorial(self):
         from waydroid_helper.controller.app.emulator_preferences import (
@@ -230,3 +213,39 @@ class MappingEditorBar:
         ]:
             group.add(Adw.ActionRow(title=title, subtitle=tip))
         sheet.present()
+
+
+class MappingEditorBar(EditorHeader):
+    def __init__(self, window):
+        tools = [
+            (_("Tutorial"), "help-browser-symbolic", self.tutorial),
+            (_("Rename"), "document-edit-symbolic", self.rename),
+            (_("Clear"), "edit-clear-all-symbolic", self.clear),
+        ]
+        super().__init__(window, tools, lambda: window.finish_profile(False),
+                         lambda: window.finish_profile(True))
+
+    def sync(self):
+        edit = self.window.profiles.edit
+        if edit:
+            self.title.set_text(_("Editing profile · %s") % edit.name)
+            self.save.set_sensitive(self.window.profiles.dirty())
+
+    def rename(self):
+        from waydroid_helper.controller.app.mapping_profiles_dialog import (
+            ask_profile_text,
+        )
+
+        workspace = self.window.profiles
+        edit = workspace.edit
+
+        def update(name):
+            if workspace.edit is edit:
+                edit.name = name
+                self.sync()
+
+        ask_profile_text(self.window, _("Rename profile"), edit.name, update)
+
+    def clear(self):
+        self.window.on_clear_widgets(None)
+        self.sync()

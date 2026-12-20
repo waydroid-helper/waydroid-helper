@@ -14,6 +14,22 @@ from waydroid_helper.controller.widgets.components.gamepad_skill_casting import 
 from waydroid_helper.util.numeric import clamp
 
 
+def settings_panel(title):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    box.set_size_request(250, -1)
+    label = Gtk.Label(label=title, halign=Gtk.Align.CENTER)
+    label.add_css_class("heading")
+    box.append(label)
+    return box
+
+
+def confirm_settings(box, confirm):
+    button = Gtk.Button(label=_("OK"), halign=Gtk.Align.END)
+    button.add_css_class("suggested-action")
+    button.connect("clicked", lambda *_: confirm())
+    box.append(button)
+
+
 class WidgetSettingsPopoverPresenter:
     """Builds and tears down widget settings popovers."""
 
@@ -122,14 +138,8 @@ class WidgetSettingsPopoverPresenter:
         popover.connect("closed", on_popover_closed)
 
     def _populate_content(self, popover: Gtk.Popover, widget) -> None:
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        main_box.set_size_request(250, -1)
+        main_box = settings_panel(f"{widget.WIDGET_NAME} {_('Settings')}")
         popover.set_child(main_box)
-
-        title_label = Gtk.Label()
-        title_label.set_markup(f"<b>{widget.WIDGET_NAME} {_('Settings')}</b>")
-        title_label.set_halign(Gtk.Align.CENTER)
-        main_box.append(title_label)
 
         if isinstance(widget, GamepadSkillCasting):
             main_box.append(self._gamepad_skill_settings(widget))
@@ -140,15 +150,12 @@ class WidgetSettingsPopoverPresenter:
             return
 
         main_box.append(config_manager.create_ui_panel())
-        confirm_button = Gtk.Button(label=_("OK"), halign=Gtk.Align.END)
-        confirm_button.add_css_class("suggested-action")
 
-        def on_confirm_clicked(btn):
+        def on_confirm_clicked():
             config_manager.emit("confirmed")
             popover.popdown()
 
-        confirm_button.connect("clicked", on_confirm_clicked)
-        main_box.append(confirm_button)
+        confirm_settings(main_box, on_confirm_clicked)
 
     def _gamepad_skill_settings(self, widget):
         from waydroid_helper.controller.app.emulator_preferences import add_switch_row

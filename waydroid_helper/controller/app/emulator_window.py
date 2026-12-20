@@ -33,6 +33,7 @@ from waydroid_helper.controller.app.emulator_tools import EmulatorTools
 from waydroid_helper.controller.app.emulator_tasks import AndroidTasks
 from waydroid_helper.controller.app.emulator_toolbar import EmulatorToolbar
 from waydroid_helper.controller.app.emulator_viewport import EmulatorViewport
+from waydroid_helper.controller.app.emulator_xtmapper import XtMapper
 from waydroid_helper.controller.app.window import MappingWindow
 from waydroid_helper.compat_widget import MessageDialog, ToolbarView
 from waydroid_helper.controller.core.control_msg import InjectKeycodeMsg
@@ -101,6 +102,7 @@ class EmulatorWindow(MappingWindow):
             read_input_windows=self.adb.read_input_windows,
             on_recording_changed=self._sync_input_route,
         )
+        self.xtmapper = XtMapper(self)
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
@@ -116,6 +118,7 @@ class EmulatorWindow(MappingWindow):
             release_input=self._release_mapping_input,
         )
         self.foreground_package = "home"
+        self.foreground_task = 0
         self.profile_dialog = None
         self.preferences.connect(
             "changed::emulator-hint-opacity", self._sync_hint_opacity
@@ -210,7 +213,9 @@ class EmulatorWindow(MappingWindow):
         self.connect("notify::fullscreened", self._fullscreen_changed)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._xt_f1_pressed = False
         keys.connect("key-pressed", self._on_shortcut)
+        keys.connect("key-released", self._on_shortcut_release)
         self.add_controller(keys)
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -373,6 +378,7 @@ class EmulatorWindow(MappingWindow):
             await self._wait_for_adb_authorization(self.adb)
             await apply_android_mode(self.adb.serial, mode)
             self._set_active_display_mode(mode)
+            self.xtmapper.attach(self.adb.serial)
             service.start()
             self.android_tasks = AndroidTasks(
                 self.adb.serial,
@@ -386,7 +392,6 @@ class EmulatorWindow(MappingWindow):
             except Exception as error:
                 logger.exception("Could not restore virtual GPS on %s", self.session.socket)
                 self.show_notification(str(error))
-            self.ime_setup.attach(self.adb.serial)
             await asyncio.shield(self.session.launcher.task())
             raise ConnectionError(_("Waydroid session ended."))
         except Exception as error:
@@ -399,6 +404,7 @@ class EmulatorWindow(MappingWindow):
             self._release_mapping_input()
             self._sync_input_route(connected=False)
             self.key_mapping_handler.forget_presses()
+            await self.xtmapper.detach()
             await self.cleanup_scrcpy()
             await self.tools.location.detach()
             await self.ime_setup.detach()
@@ -416,15 +422,39 @@ class EmulatorWindow(MappingWindow):
 
     def _sync_control_input(self):
         available = self.server.input_available()
-        self.fixed.set_visible(available)
+        self.fixed.set_visible(available and not self.xtmapper.active)
         self._sync_input_route(connected=available)
         self._sync_display_settings()
+
+    def mapper_changed(self):
+        self._release_mapping_input()
+        self.key_mapping_handler.forget_presses()
+        self._guest_buttons.clear()
+        self._sync_control_input()
+        if not self.xtmapper.active:
+            self.select_input()
+        self.toolbar.sync_mode()
+
+    def sync_mapper_settings(self):
+        if self.device_settings:
+            self.device_settings.input.sync()
+        self.toolbar.sync_mode()
+
+    def focus_input(self):
+        if self.xtmapper.editor:
+            self.xtmapper.editor.canvas.grab_focus()
+            return
+        target = self.canvas if self.canvas.get_focusable() else self.viewport.guest
+        target.grab_focus()
 
     def _sync_input_route(self, *_, connected=None):
         if self._is_closing:
             return
         if connected is None:
             connected = self.server.input_available()
+        # XtMapper's Wayland surface needs both keyboard and pointer focus.
+        # A connected scrcpy control channel still serves the navigation bar.
+        connected = connected and not self.xtmapper.active
         if not connected:
             self._guest_buttons.clear()
         elif self._guest_buttons:
@@ -522,6 +552,7 @@ class EmulatorWindow(MappingWindow):
         if not self.is_active() or self.dialog_visible():
             self.key_mapping_handler.forget_presses()
             if not self.is_active():
+                self._xt_f1_pressed = False
                 self.input_router.forget_input()
                 if self._guest_buttons:
                     # The release may be delivered to a different window.
@@ -549,14 +580,17 @@ class EmulatorWindow(MappingWindow):
         package = next((app["package"] for app in apps if app["id"] == active), "home")
         # Android can change the foreground independently of our tab buttons.
         # Keep the edit transaction tied to its original package until exit.
-        self.foreground_package = package
+        self.foreground_task = active
+        if self.foreground_package != package:
+            self.foreground_package = package
+            self.xtmapper.foreground_changed()
         if package != self.profiles.package and not self.profiles.edit:
             if self.profile_dialog:
                 self.profile_dialog.close()
             self.select_input()
 
     def select_input(self, kind=None):
-        if self.profiles.edit:
+        if self.profiles.edit or self.xtmapper.active:
             return
         if self.foreground_package != self.profiles.package or (
             kind and kind != self.profiles.kind
@@ -569,7 +603,7 @@ class EmulatorWindow(MappingWindow):
         self.toolbar.sync_mode()
 
     def open_profiles(self):
-        if self.profiles.edit:
+        if self.profiles.edit or self.xtmapper.active:
             return
         if self.profile_dialog is None:
             self.profile_dialog = MappingProfilesDialog(self, self.profiles.kind)
@@ -599,6 +633,9 @@ class EmulatorWindow(MappingWindow):
         self.queue_editor_refresh()
 
     def _redraw_controls(self, *_args):
+        if self.xtmapper.editor:
+            for target in self.xtmapper.editor.canvas.targets:
+                target.queue_draw()
         for widget in self.workspace_manager.iter_widgets():
             widget.queue_draw()
 
@@ -613,7 +650,7 @@ class EmulatorWindow(MappingWindow):
             self._editor_refresh = GLib.idle_add(update)
 
     def edit_profile(self, new=False, ident=None):
-        if self.profiles.edit:
+        if self.profiles.edit or self.xtmapper.active or self.xtmapper.operation:
             return
         self._release_mapping_input()
         try:
@@ -654,7 +691,7 @@ class EmulatorWindow(MappingWindow):
     def task_action(self, action, task_id):
         if self.android_tasks and not self.profiles.edit:
             self.android_tasks.command(action, task_id)
-        self.canvas.grab_focus()
+        self.focus_input()
 
     def send_key(self, keycode):
         if self.profiles.edit:
@@ -724,9 +761,25 @@ class EmulatorWindow(MappingWindow):
         self.set_title(_("Waydroid Emulator"))
         self.toolbar.sync_mode()
 
+    def _on_shortcut_release(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_F1:
+            self._xt_f1_pressed = False
+
     def _on_shortcut(self, controller, keyval, keycode, state):
         if self.dialog_visible():
             return False
+        if self.xtmapper.active:
+            if keyval == Gdk.KEY_F1:
+                if self._xt_f1_pressed:
+                    return True
+                self._xt_f1_pressed = True
+            if self.xtmapper.editor:
+                return self.xtmapper.editor.key(keyval, keycode, state)
+            if keyval == Gdk.KEY_F1:
+                self.xtmapper.edit()
+                return True
+            if keyval != Gdk.KEY_F11:
+                return False
         if self.profiles.edit:
             if keyval == Gdk.KEY_Menu or (
                 keyval == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK
@@ -777,7 +830,7 @@ class EmulatorWindow(MappingWindow):
 
     def _fullscreen_changed(self, *_):
         fullscreen = self.is_fullscreen()
-        self.toolbar.widget.set_visible(not fullscreen or bool(self.profiles.edit))
+        self.toolbar.widget.set_visible(not fullscreen or bool(self.profiles.edit or self.xtmapper.editor))
         self.exit_fullscreen.set_visible(fullscreen)
         if not fullscreen:
             self.set_resizable(False)
@@ -912,8 +965,13 @@ class EmulatorWindow(MappingWindow):
         if self.device_settings is None:
             dialog = DeviceSettings(self, self.preferences, restart=self.restart_now)
             self.device_settings = dialog
-            dialog.connect("unmap" if isinstance(dialog, Gtk.Window) else "closed",
-                           lambda *_args: setattr(self, "device_settings", None))
+
+            def closed(*_args):
+                self.device_settings = None
+                if not self._is_closing:
+                    self.focus_input()
+
+            dialog.connect("unmap" if isinstance(dialog, Gtk.Window) else "closed", closed)
             self._sync_display_settings()
         if page:
             self.device_settings.stack.set_visible_child_name(page)
