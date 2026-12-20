@@ -137,7 +137,9 @@ class EmulatorViewport(Gtk.Widget):
         canvas_scale = (view_w / map_w, view_h / map_h)
         self.canvas.allocate(map_w, map_h, -1, position.scale(*canvas_scale))
         if self.editor:
-            self.editor.allocate(map_w, map_h, -1, position.scale(*canvas_scale))
+            # XtMapper uses normalized coordinates. Keep its keycaps and
+            # buttons in GTK units even on a high-resolution Android display.
+            self.editor.allocate(view_w, view_h, -1, position)
         # GTK can reuse child snapshots when only the ancestor transform
         # changes. Let the workspace invalidate just its scaled artwork.
         if self.canvas_scale != canvas_scale:

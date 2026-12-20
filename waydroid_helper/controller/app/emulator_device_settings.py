@@ -50,12 +50,12 @@ class InputSettingsPage(Adw.PreferencesPage):
 
     def sync(self):
         mapper = self.mapper
-        busy = mapper.operation is not None
+        busy = mapper.busy
         self._syncing = True
         if not busy:
             self.choice.set_selected(int(mapper.active))
         self._syncing = False
-        available = bool(mapper.serial) and not busy and not mapper.window.restarting
+        available = mapper.available
         self.choice.set_sensitive(available)
         self.passthrough.set_visible(not mapper.active)
         self.open.set_visible(mapper.active)
@@ -64,7 +64,7 @@ class InputSettingsPage(Adw.PreferencesPage):
             subtitle = _("Connecting to Android…")
         elif mapper.error:
             subtitle = mapper.error
-        elif not mapper.serial:
+        elif not mapper.connected:
             subtitle = _("Connect to Android to change the key mapper.")
         elif mapper.active:
             subtitle = _("Helper mappings are off. Switching back closes XtMapper.")

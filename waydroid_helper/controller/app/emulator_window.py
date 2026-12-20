@@ -33,7 +33,8 @@ from waydroid_helper.controller.app.emulator_tools import EmulatorTools
 from waydroid_helper.controller.app.emulator_tasks import AndroidTasks
 from waydroid_helper.controller.app.emulator_toolbar import EmulatorToolbar
 from waydroid_helper.controller.app.emulator_viewport import EmulatorViewport
-from waydroid_helper.controller.app.emulator_xtmapper import XtMapper
+from waydroid_helper.controller.app.emulator_xtmapper import EmulatorMapperHost
+from waydroid_helper.controller.xtmapper.controller import XtMapperController
 from waydroid_helper.controller.app.window import MappingWindow
 from waydroid_helper.compat_widget import MessageDialog, ToolbarView
 from waydroid_helper.controller.core.control_msg import InjectKeycodeMsg
@@ -102,7 +103,8 @@ class EmulatorWindow(MappingWindow):
             read_input_windows=self.adb.read_input_windows,
             on_recording_changed=self._sync_input_route,
         )
-        self.xtmapper = XtMapper(self)
+        self.mapper_host = EmulatorMapperHost(self)
+        self.xtmapper = XtMapperController(self.mapper_host)
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
@@ -384,7 +386,6 @@ class EmulatorWindow(MappingWindow):
                 self.adb.serial,
                 self._tasks_changed,
                 self.show_notification,
-                unavailable=lambda: self.toolbar.tabs.update_tasks([], 0),
             )
             observer = asyncio.create_task(self.android_tasks.observe())
             try:
@@ -412,7 +413,7 @@ class EmulatorWindow(MappingWindow):
                 observer.cancel()
                 await asyncio.gather(observer, return_exceptions=True)
                 self.android_tasks = None
-                self.toolbar.tabs.update_tasks([], 0)
+                self._tasks_changed([], 0)
 
     def _on_control_connected(self, _event):
         if self._is_closing:
@@ -441,8 +442,8 @@ class EmulatorWindow(MappingWindow):
         self.toolbar.sync_mode()
 
     def focus_input(self):
-        if self.xtmapper.editor:
-            self.xtmapper.editor.canvas.grab_focus()
+        if self.xtmapper.editing:
+            self.mapper_host.focus()
             return
         target = self.canvas if self.canvas.get_focusable() else self.viewport.guest
         target.grab_focus()
@@ -580,8 +581,8 @@ class EmulatorWindow(MappingWindow):
         package = next((app["package"] for app in apps if app["id"] == active), "home")
         # Android can change the foreground independently of our tab buttons.
         # Keep the edit transaction tied to its original package until exit.
-        self.foreground_task = active
-        if self.foreground_package != package:
+        if (self.foreground_task, self.foreground_package) != (active, package):
+            self.foreground_task = active
             self.foreground_package = package
             self.xtmapper.foreground_changed()
         if package != self.profiles.package and not self.profiles.edit:
@@ -633,9 +634,7 @@ class EmulatorWindow(MappingWindow):
         self.queue_editor_refresh()
 
     def _redraw_controls(self, *_args):
-        if self.xtmapper.editor:
-            for target in self.xtmapper.editor.canvas.targets:
-                target.queue_draw()
+        self.mapper_host.redraw()
         for widget in self.workspace_manager.iter_widgets():
             widget.queue_draw()
 
@@ -650,7 +649,7 @@ class EmulatorWindow(MappingWindow):
             self._editor_refresh = GLib.idle_add(update)
 
     def edit_profile(self, new=False, ident=None):
-        if self.profiles.edit or self.xtmapper.active or self.xtmapper.operation:
+        if self.profiles.edit or self.xtmapper.active or self.xtmapper.busy:
             return
         self._release_mapping_input()
         try:
@@ -762,6 +761,7 @@ class EmulatorWindow(MappingWindow):
         self.toolbar.sync_mode()
 
     def _on_shortcut_release(self, controller, keyval, keycode, state):
+        self.mapper_host.key_released(keycode)
         if keyval == Gdk.KEY_F1:
             self._xt_f1_pressed = False
 
@@ -773,8 +773,8 @@ class EmulatorWindow(MappingWindow):
                 if self._xt_f1_pressed:
                     return True
                 self._xt_f1_pressed = True
-            if self.xtmapper.editor:
-                return self.xtmapper.editor.key(keyval, keycode, state)
+            if self.xtmapper.editing:
+                return self.mapper_host.key(keyval, keycode, state)
             if keyval == Gdk.KEY_F1:
                 self.xtmapper.edit()
                 return True
@@ -830,7 +830,7 @@ class EmulatorWindow(MappingWindow):
 
     def _fullscreen_changed(self, *_):
         fullscreen = self.is_fullscreen()
-        self.toolbar.widget.set_visible(not fullscreen or bool(self.profiles.edit or self.xtmapper.editor))
+        self.toolbar.widget.set_visible(not fullscreen or bool(self.profiles.edit or self.xtmapper.editing))
         self.exit_fullscreen.set_visible(fullscreen)
         if not fullscreen:
             self.set_resizable(False)

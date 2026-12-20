@@ -92,9 +92,14 @@ waydroid_helper/controller/app/host_ime.py
 waydroid_helper/controller/app/desktop_ime_setup.py
 waydroid_helper/controller/app/emulator_window.py
 waydroid_helper/controller/app/emulator_xtmapper.py
-waydroid_helper/controller/app/xtmapper_editor.py
-waydroid_helper/controller/app/xtmapper_profile.py
-waydroid_helper/controller/app/xtmapper_settings.py
+waydroid_helper/controller/xtmapper/codec.py
+waydroid_helper/controller/xtmapper/controller.py
+waydroid_helper/controller/xtmapper/controls.py
+waydroid_helper/controller/xtmapper/profile.py
+waydroid_helper/controller/xtmapper/repository.py
+waydroid_helper/controller/xtmapper/service.py
+waydroid_helper/controller/xtmapper/ui/editor.py
+waydroid_helper/controller/xtmapper/ui/settings.py
 waydroid_helper/controller/app/workspace_manager.py
 waydroid_helper/controller/core/__init__.py
 waydroid_helper/controller/core/constants.py

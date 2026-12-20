@@ -132,8 +132,7 @@ class EmulatorToolbar:
 
     def set_compact(self, compact):
         self.editor.compact(compact)
-        if self.window.xtmapper.editor:
-            self.window.xtmapper.editor.compact(compact)
+        self.window.mapper_host.compact(compact)
         if self.tabs.compact == compact:
             return
         # Both actions remain in More. Give their space to the scrolling tab
@@ -349,13 +348,13 @@ class EmulatorToolbar:
 
     def sync_mode(self):
         external = self.window.xtmapper.active
-        xt_editor = self.window.xtmapper.editor
-        available = not self.window.xtmapper.operation and not xt_editor
+        xt_editor = self.window.xtmapper.editing
+        available = not self.window.xtmapper.busy and not xt_editor
         self.mapping.set_visible(not external)
         self.mapping.set_sensitive(available)
         self.xtmapper.set_visible(external)
         self.xtmapper.set_sensitive(available)
-        busy = external and self.window.xtmapper.operation is not None
+        busy = external and self.window.xtmapper.busy
         if busy != (self.xtmapper.get_child() is self.xt_progress):
             self.xt_progress.set_spinning(busy)
             if busy:
@@ -377,7 +376,7 @@ class EmulatorToolbar:
         editing = self.window.profiles.edit is not None
         self.widget.set_visible(editing or bool(xt_editor) or not self.window.is_fullscreen())
         if xt_editor:
-            self.chrome.set_visible_child(xt_editor.bar)
+            self.chrome.set_visible_child_name("xtmapper")
         else:
             self.chrome.set_visible_child_name("edit" if editing else "normal")
         self.window.edit_shade.set_visible(editing)
