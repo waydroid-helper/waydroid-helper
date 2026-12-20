@@ -1,3 +1,10 @@
+waydroid-helper (0.3.5-1) unstable; urgency=medium
+
+  * Fix the disabled Save button in Extension Settings after changing a value.
+  * Keep GTK signal handlers active while dialogs and pages are open.
+
+ -- Rikka <ayasa0520@gmail.com>  Sun, 20 Dec 2026 14:40:51 +0800
+
 waydroid-helper (0.3.4-1) unstable; urgency=medium
 
   * Use the selected GPU and forward multi-touch input in the embedded window.

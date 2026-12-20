@@ -1,5 +1,5 @@
 Name:           waydroid-helper
-Version:        0.3.4
+Version:        0.3.5
 Release:        0.%(date +%%Y%%m%%d.%%H)%{?dist}
 Summary:        A GUI application for Waydroid configuration and extension installation
 
@@ -183,6 +183,10 @@ install -Dm644 subprojects/libmanette/COPYING %{buildroot}%{_datadir}/licenses/%
 %{_prefix}/lib/systemd/user/waydroid-monitor.service
 
 %changelog
+* Sun Dec 20 2026 Rikka <ayasa0520@gmail.com> - 0.3.5-1
+- Fix the disabled Save button in Extension Settings after changing a value.
+- Keep GTK signal handlers active while dialogs and pages are open.
+
 * Sun Dec 20 2026 Rikka <ayasa0520@gmail.com> - 0.3.4-1
 - Use the selected GPU and forward multi-touch input in the embedded window.
 - Add optional keyboard and mouse passthrough and support relative pointer motion.
