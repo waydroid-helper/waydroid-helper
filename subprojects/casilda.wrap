@@ -2,4 +2,4 @@
 directory = casilda
 # Upstream: https://gitlab.gnome.org/jpu/casilda.git
 url = https://github.com/waydroid-helper/casilda.git
-revision = 0f419d213c16f01e1a51bb17d45488d3565b0cb1
+revision = abb43362fc6ffcb24ffd5c0def2bc4a853ab9c33
