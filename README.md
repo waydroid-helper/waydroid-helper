@@ -130,18 +130,6 @@ sudo meson install -C build --no-rebuild
 
 Choose **Try embedded window** in the instance's **Key Mapper** group to use Android and its key mappings in the same window. You can also run `waydroid-helper --emulator`. If the default session is already running, the window asks before restarting it. Closing the window stops the session it started.
 
-In **Device settings → Input → Key mapper**, choose Waydroid Helper (the default) or [XtMapper](https://github.com/Xtr126/XtMapper). Only one mapper runs at a time. If XtMapper is missing, selecting it opens the extension page. The built-in editor needs extension version `2026.12.20.1` or later. Restart Waydroid after installing or updating the extension.
-
-With XtMapper selected, open the Android app you want to map and press **F1** or click the keyboard button. You can skip creating a profile in Android. Right-click an empty spot to add a control. For a swipe, a two-point shift or a macro, select the tool and drag to draw the gesture. Click a key label to bind a physical key. Drag a control to move it. Hover over it to reveal the upper-right **×** and lower-right settings button. Mouse aim and the left-click target form one control.
-
-**Save**, **Ctrl+S** or **F1** closes the editor and imports the profile in the background. Helper binds it to the app that was in front when editing began. When you edit a native XtMapper profile, Helper keeps the original and saves your changes to a copy named `WDH <package>`, adding a number if the name is taken. The editor opens the currently bound profile on your next visit. If the profile changed elsewhere, Helper reopens your draft and asks you to reload before saving.
-
-Saving enables Waydroid input and automatic profile selection in XtMapper. Mapping resumes after the service restarts. Helper removes the editor overlay when editing ends. To see key hints during play, enable **Show controls in Android** in the editor settings. This setting affects all XtMapper profiles. Use **More → Open XtMapper** for the Android interface.
-
-If XtMapper shows **Rebind a copy** while switching apps, it has stopped mapping because the selected profile lacks valid physical key bindings. To keep its layout, activate that profile in the Android interface, choose **Rebind a copy** and follow the prompts. The original stays available. For a new layout, press **F1** in the game, add controls and save.
-
-The emulator keeps Helper and XtMapper profiles separate. While XtMapper is active, Helper suspends its keyboard, mouse and gamepad mappings, desktop input method and input recording. Switching back closes XtMapper and restores your Helper profile. This choice is available only in the embedded window.
-
 The embedded window uses a pinned revision of [Waydroid Helper’s Casilda fork](https://github.com/waydroid-helper/casilda), based on [upstream Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0.
 
 Meson enables the embedded window when it can build Casilda with Meson 1.8+, GTK 4.24+, wlroots 0.20 and GObject Introspection. Gamepad input in that window uses [Waydroid Helper’s libmanette fork](https://github.com/waydroid-helper/libmanette), based on [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13. It is enabled when libevdev, libgudev and hidapi-hidraw are also available. The Flatpak bundle includes both features out of the box, and the interface shows the features included in the installed package.

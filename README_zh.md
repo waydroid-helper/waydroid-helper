@@ -130,18 +130,6 @@ sudo meson install -C build --no-rebuild
 
 在实例详情的“按键映射器”中点击“试用内嵌窗口”，即可在同一个窗口中使用 Android 和按键映射。也可以运行 `waydroid-helper --emulator`。如果默认会话正在运行，窗口会先询问是否重启该会话。关闭内嵌窗口会停止它启动的会话。
 
-在“设备设置 → 输入 → 按键映射方案”中选择 Waydroid Helper（默认）或 [XtMapper](https://github.com/Xtr126/XtMapper)。两套映射互斥。首次选择 XtMapper 时，若尚未安装扩展，Helper 会打开安装页。内嵌编辑器需要 `2026.12.20.1` 或更高版本的 XtMapper 扩展。安装或更新后请重启 Waydroid。
-
-选择 XtMapper 后，打开要映射的 Android 应用，按 **F1** 或点击工具栏的键盘按钮进入编辑。可以跳过 Android 端的新建方案提示。在空白处右键添加控件。添加双向滑动、双键换位或录制宏时，选好工具后拖动画出轨迹。点击键名再按下实体键即可改键，拖动控件即可移动。鼠标悬停或选中后，点击右上角的 **×** 删除，点击右下角的齿轮调整设置。鼠标瞄准和左键开火属于同一个控件。
-
-点击“保存”、按 **Ctrl+S** 或 **F1** 会退出编辑并在后台导入键位。Helper 会把方案绑定到进入编辑时的应用。编辑已有的 XtMapper 原生方案时，Helper 会保留原件，在名为 `WDH <包名>` 的副本中保存修改。若名称已被占用，副本名称会加上序号。再次编辑时会打开当前绑定的方案。若其他窗口修改过方案，Helper 会保留编辑内容并提示重新打开，避免覆盖新配置。
-
-保存时，Helper 会在 XtMapper 中启用 Waydroid 输入模式和自动切换方案。映射服务重启后，映射恢复生效。退出编辑后，Helper 会移除编辑层。要在游戏中显示按键提示，可在编辑器设置中打开“在 Android 中显示键位提示”。这项设置对所有 XtMapper 方案生效。通过“更多 → 打开 XtMapper”可进入 Android 端界面。
-
-如果切换应用时看到“Rebind a copy”提示，说明当前方案缺少有效的实体键绑定，XtMapper 已停止映射。要沿用原布局，请在 Android 端的 XtMapper 中手动启用该方案，选择“Rebind a copy”，按提示给副本重新绑键。原方案会保留。要重新配置，直接在游戏中按 **F1**，添加控件后保存即可。
-
-Helper 和 XtMapper 的键位配置相互独立。启用 XtMapper 期间，Helper 的键鼠映射、手柄映射、桌面输入法和输入录制会暂停。切回 Waydroid Helper 会关闭 XtMapper 并恢复原来的 Helper 配置。此选项仅适用于内嵌窗口。
-
 内嵌窗口使用 [Waydroid Helper 维护的 Casilda 分支](https://github.com/waydroid-helper/casilda)，基于 [GNOME GitLab 上的上游 Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0，构建时固定到具体提交。
 
 构建环境具备 Meson 1.8+、GTK 4.24+、wlroots 0.20 和 GObject Introspection 时，默认启用内嵌窗口。窗口内的手柄输入使用 [Waydroid Helper 维护的 libmanette](https://github.com/waydroid-helper/libmanette)，基于 [GNOME libmanette](https://gitlab.gnome.org/GNOME/libmanette) 0.2.13。同时具备 libevdev、libgudev 和 hidapi-hidraw 时，默认启用手柄。Flatpak 版默认内置这两项功能，界面只会显示当前安装包提供的入口。
