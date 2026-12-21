@@ -1652,20 +1652,16 @@ msgid "To edit controls here, open a game and press F1."
 msgstr "Откройте игру и нажмите F1, чтобы настроить управление в эмуляторе."
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Connecting to Android…"
-msgstr "Подключение к Android…"
+msgid "Runs on the desktop and maps keyboard, mouse and gamepad input to touch gestures."
+msgstr "На компьютере преобразует ввод с клавиатуры, мыши и геймпада в сенсорные жесты."
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Connect to Android to change the key mapper."
-msgstr "Подключитесь к Android, чтобы изменить способ привязки клавиш."
+msgid "Runs on the desktop and maps keyboard and mouse input to touch gestures."
+msgstr "На компьютере преобразует ввод с клавиатуры и мыши в сенсорные жесты."
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Helper mappings are off. Switching back closes XtMapper."
-msgstr "Привязки Helper отключены. При переключении обратно на Helper приложение XtMapper закроется."
-
-#: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Choosing XtMapper opens its extension page if installation is needed."
-msgstr "Если XtMapper ещё не установлен, при его выборе откроется страница расширения."
+msgid "Runs in Android and maps keyboard and mouse input to touch gestures."
+msgstr "В Android преобразует ввод с клавиатуры и мыши в сенсорные жесты."
 
 #: waydroid_helper/controller/xtmapper/service.py
 msgid "XtMapper did not start. Restart Waydroid after installing the extension."

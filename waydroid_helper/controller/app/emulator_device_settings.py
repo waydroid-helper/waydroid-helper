@@ -4,6 +4,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gtk
 
+from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.compat_widget import Dialog, ToolbarView
 from waydroid_helper.controller.app.emulator_display import DisplaySettingsPage
 
@@ -14,8 +15,15 @@ class InputSettingsPage(Adw.PreferencesPage):
         self.mapper = mapper
         group = Adw.PreferencesGroup()
         self.add(group)
+        self._descriptions = (
+            _("Runs on the desktop and maps keyboard, mouse and gamepad input to touch gestures.")
+            if GAMEPAD
+            else _("Runs on the desktop and maps keyboard and mouse input to touch gestures."),
+            _("Runs in Android and maps keyboard and mouse input to touch gestures."),
+        )
         self.choice = Adw.ComboRow(
             title=_("Key mapper"),
+            subtitle=self._descriptions[0],
             model=Gtk.StringList.new(["Waydroid Helper", "XtMapper"]),
             use_markup=False,
         )
@@ -41,18 +49,19 @@ class InputSettingsPage(Adw.PreferencesPage):
         self.open.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.open.connect("activated", lambda *_: mapper.open())
         group.add(self.open)
-        self.sync()
         self.choice.connect("notify::selected", self._selected)
+        self.sync()
 
     def _selected(self, row, _spec):
+        selected = row.get_selected()
+        row.set_subtitle(self._descriptions[selected])
         if not self._syncing:
-            self.mapper.select(row.get_selected() == 1)
+            self.mapper.select(selected == 1)
 
     def sync(self):
         mapper = self.mapper
-        busy = mapper.busy
         self._syncing = True
-        if not busy:
+        if not mapper.busy:
             self.choice.set_selected(int(mapper.active))
         self._syncing = False
         available = mapper.available
@@ -60,17 +69,6 @@ class InputSettingsPage(Adw.PreferencesPage):
         self.passthrough.set_visible(not mapper.active)
         self.open.set_visible(mapper.active)
         self.open.set_sensitive(available)
-        if busy:
-            subtitle = _("Connecting to Android…")
-        elif mapper.error:
-            subtitle = mapper.error
-        elif not mapper.connected:
-            subtitle = _("Connect to Android to change the key mapper.")
-        elif mapper.active:
-            subtitle = _("Helper mappings are off. Switching back closes XtMapper.")
-        else:
-            subtitle = _("Choosing XtMapper opens its extension page if installation is needed.")
-        self.choice.set_subtitle(subtitle)
 
 
 def performance_page(settings):

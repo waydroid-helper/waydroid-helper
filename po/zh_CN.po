@@ -3012,20 +3012,16 @@ msgid "To edit controls here, open a game and press F1."
 msgstr "打开游戏后，按 F1 即可在模拟器中编辑键位。"
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Connecting to Android…"
-msgstr "正在连接 Android…"
+msgid "Runs on the desktop and maps keyboard, mouse and gamepad input to touch gestures."
+msgstr "在桌面端将键鼠和手柄输入转换为触屏操作。"
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Connect to Android to change the key mapper."
-msgstr "连接 Android 后即可切换按键映射方案。"
+msgid "Runs on the desktop and maps keyboard and mouse input to touch gestures."
+msgstr "在桌面端将键鼠输入转换为触屏操作。"
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Helper mappings are off. Switching back closes XtMapper."
-msgstr "已暂停 Helper 的按键映射。切换回 Helper 会关闭 XtMapper。"
-
-#: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "Choosing XtMapper opens its extension page if installation is needed."
-msgstr "如果尚未安装 XtMapper，选择它后会打开扩展安装页。"
+msgid "Runs in Android and maps keyboard and mouse input to touch gestures."
+msgstr "在 Android 中将键鼠输入转换为触屏操作。"
 
 #: waydroid_helper/controller/xtmapper/service.py
 msgid "XtMapper did not start. Restart Waydroid after installing the extension."
