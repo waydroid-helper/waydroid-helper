@@ -8,6 +8,12 @@ i18n = import('i18n')
 gnome = import('gnome')
 pkgdatadir = get_option('prefix') / get_option('datadir') / meson.project_name()
 
+# Track changes to the pinned sources even when only a wrap changes.
+# Meson otherwise keeps the old subproject paths in an existing build.
+fs = import('fs')
+fs.read('subprojects/casilda.wrap')
+fs.read('subprojects/libmanette.wrap')
+
 embedded = get_option('embedded_window').require(meson.version().version_compare('>=1.8'),
   error_message: 'Casilda requires Meson 1.8 or later')
 has_embedded_window = false

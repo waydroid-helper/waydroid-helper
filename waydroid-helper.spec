@@ -129,10 +129,10 @@ meson compile -C build
 DESTDIR=%{buildroot} meson install -C build --no-rebuild
 %if %{with embedded_window}
 sh packaging/obs/install-private-casilda.sh %{buildroot} %{_libdir}
-install -Dm644 subprojects/casilda/COPYING %{buildroot}%{_datadir}/licenses/%{name}/Casilda-COPYING
+sh packaging/obs/install-subproject-license.sh casilda %{buildroot}%{_datadir}/licenses/%{name}/Casilda-COPYING
 %endif
 %if %{with gamepad}
-install -Dm644 subprojects/libmanette/COPYING %{buildroot}%{_datadir}/licenses/%{name}/libmanette-COPYING
+sh packaging/obs/install-subproject-license.sh libmanette %{buildroot}%{_datadir}/licenses/%{name}/libmanette-COPYING
 %endif
 
 %files

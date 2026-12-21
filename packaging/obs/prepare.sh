@@ -18,9 +18,11 @@ export SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$commit")
 git archive --prefix="$name/" "$commit" -- . ':(exclude)debian' | tar -x -C "$work"
 package=$work/$name
 # Resolve the committed wraps on the publisher. OBS workers build this source offline.
-meson subprojects download --sourcedir "$package" casilda libmanette
+# Keep the downloaded archives outside the source tree compared by dpkg-source.
+MESON_PACKAGE_CACHE_DIR="$work/packagecache" meson subprojects download --sourcedir "$package" casilda libmanette
+rm -f "$package/subprojects/.wraplock"
 tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
-    --exclude-vcs --exclude='.wraplock' -cf - "$name" | gzip -n > "$work/$archive"
+    --exclude-vcs -cf - "$name" | gzip -n > "$work/$archive"
 git archive "$commit" debian | tar -x -C "$work/$name"
 
 # Debian keeps its packaging delta separate from the common upstream archive.

@@ -24,7 +24,7 @@ package() {
     DESTDIR="$pkgdir" meson install -C "$srcdir/build" --no-rebuild
     sh "$srcdir/$pkgname/packaging/obs/install-private-casilda.sh" "$pkgdir" /usr/lib
     for lib in casilda libmanette; do
-        install -Dm644 "$srcdir/$pkgname/subprojects/$lib/COPYING" "$pkgdir/usr/share/licenses/$pkgname/$lib-COPYING"
+        sh "$srcdir/$pkgname/packaging/obs/install-subproject-license.sh" "$lib" "$pkgdir/usr/share/licenses/$pkgname/$lib-COPYING"
     done
     install -Dm644 "$srcdir/$pkgname/COPYING" "$pkgdir/usr/share/licenses/$pkgname/COPYING"
 }
