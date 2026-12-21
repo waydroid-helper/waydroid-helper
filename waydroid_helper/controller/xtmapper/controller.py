@@ -45,7 +45,7 @@ class MapperHost(Protocol):
     @property
     def foreground(self) -> Foreground: ...
     @property
-    def resolution(self) -> Size: ...
+    def resolution(self) -> Size | None: ...
 
     async def require_extension(self, *, restore: bool) -> bool: ...
     async def show_extension(self) -> None: ...
@@ -80,6 +80,7 @@ class XtMapperController:
         self._task: asyncio.Task | None = None
         self._draft: Draft | None = None
         self._return_task = 0
+        self._restore_pending = False
         self.active = False
         self.error = ""
 
@@ -107,13 +108,21 @@ class XtMapperController:
 
     def attach(self, serial: str):
         self._device = self._connect(serial)
-        if self._host.preferred:
-            self.select(True, restore=True)
+        self._restore_pending = self._host.preferred
+        if self._restore_pending:
+            self.restore_if_ready()
         else:
             self._host.restore_helper(serial)
             self._host.sync()
 
+    def restore_if_ready(self):
+        # A Helper edit can start from the toolbar while Android boots.
+        if self._restore_pending and self.available:
+            self._restore_pending = False
+            self.select(True, restore=True)
+
     async def detach(self):
+        self._restore_pending = False
         device, self._device = self._device, None
         task = self._task
         if task:
@@ -223,7 +232,8 @@ class XtMapperController:
     def _prefetch(self):
         app = self._host.foreground
         if self._device and self.active and self.available and app.mappable:
-            self._device.profiles.prefetch(app.package, self._host.resolution)
+            if size := self._host.resolution:
+                self._device.profiles.prefetch(app.package, size)
 
     def edit(self):
         if not self.active or not self.available:
@@ -232,11 +242,15 @@ class XtMapperController:
         if not app.mappable:
             self._host.notify(_("Open the Android app you want to map first."))
             return
-        self._run(Operation.OPEN, lambda device: self._edit(device, app))
+        size = self._host.resolution
+        if size is None:
+            self._host.notify(_("Android screen size is unavailable."))
+            return
+        self._run(Operation.OPEN, lambda device: self._edit(device, app, size))
 
-    async def _edit(self, device: XtMapperDevice, app: Foreground):
+    async def _edit(self, device: XtMapperDevice, app: Foreground, size: Size):
         try:
-            snapshot = await device.profiles.load(app.package, self._host.resolution)
+            snapshot = await device.profiles.load(app.package, size)
         except asyncio.CancelledError:
             if not self.connected or self._host.closing or self._host.foreground == app:
                 raise
@@ -282,12 +296,15 @@ class XtMapperController:
             self._host.refresh_editor()
             self._host.notify(error)
             return
+        size = self._host.resolution
+        if size is None:
+            self._host.notify(_("Android screen size is unavailable."))
+            return
         # Keep only the data for a retry. No dormant GTK target or caret survives
         # the asynchronous save, and the guest immediately gets its input back.
         self._dismiss()
         self._device.profiles.invalidate()
         self._return_task = self._host.foreground.task
-        size = self._host.resolution
         self._run(Operation.SAVE, lambda device: self._save(device, draft, size))
 
     def _live(self) -> bool:

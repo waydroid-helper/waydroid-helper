@@ -23,6 +23,7 @@ class WidgetSettingsPopoverPresenter:
         self.canvas = canvas
         self.input_surface = input_surface
         self.event_bus = event_bus
+        self.modal_active = False
 
     def show(self, widget, autohide: bool) -> None:
         popover = Gtk.Popover()
@@ -66,6 +67,7 @@ class WidgetSettingsPopoverPresenter:
         click_controller.connect("released", lambda c, n, x, y: True)
         mask_layer.add_controller(click_controller)
 
+        self.modal_active = True
         disabled_controllers = self._disable_window_controllers()
         overlay.add_overlay(mask_layer)
         mask_layer.set_visible(True)
@@ -75,6 +77,7 @@ class WidgetSettingsPopoverPresenter:
             self._restore_window_controllers(disabled_controllers)
             if mask_layer.get_parent():
                 overlay.remove_overlay(mask_layer)
+            self.modal_active = False
 
             widget.get_config_manager().clear_ui_references()
             p.unparent()

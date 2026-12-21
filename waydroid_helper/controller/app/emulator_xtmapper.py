@@ -30,6 +30,9 @@ class EmulatorMapperHost:
 
     @property
     def resolution(self):
+        # The geometry retains the previous display until the new handshake.
+        if not self._window.server.input_available():
+            return None
         return self._window.screen_geometry.get_resolution()
 
     async def require_extension(self, *, restore):

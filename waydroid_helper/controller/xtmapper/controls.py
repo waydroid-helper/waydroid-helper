@@ -144,8 +144,17 @@ class MouseAim(MouseMotion):
         x, y = position
         return cls((position, (x + (0.15 if x < 0.75 else -0.15), y)))
 
+    @property
+    def uses_screen_bounds(self) -> bool:
+        # XtMapper treats either zero half-extent as the entire display.
+        return 0 in self.extent
+
     def resized(self, horizontal: bool, distance: float) -> MouseAim:
         x, y = self.extent
+        if self.uses_screen_bounds:
+            # On the first resize, keep the other axis covering the screen.
+            cx, cy = self.points[0]
+            x, y = max(cx, 1 - cx), max(cy, 1 - cy)
         size = max(0.02, min(distance, 1.0))
         return replace(self, extent=(size, y) if horizontal else (x, size))
 

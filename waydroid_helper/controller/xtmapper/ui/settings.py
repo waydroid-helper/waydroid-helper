@@ -74,8 +74,11 @@ class SettingsForm(SettingsPanel):
             widget.set_snap_to_ticks(True)
 
         def changed(w):
-            new = w.get_value() / factor
-            change(round(new / step) * step if type(value) is int else new)
+            # Snap in display units before converting percentages to fractions.
+            new = w.get_value()
+            if step >= 1:
+                new = round(new / step) * step
+            change(new / factor if factor != 1 else new)
 
         widget.connect("value-changed", changed)
         self.row(text).append(widget)

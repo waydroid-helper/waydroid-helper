@@ -90,8 +90,7 @@ class Target(EditableWidget):
     def position(self, width, height):
         x, y = self.control.points[self.point]
         self.cx, self.cy = x * width, y * height
-        side, area = self.geometry(width, height)
-        self.handles = ResizeHandles.centered(self.cx, self.cy, *area) if area else None
+        side, self.handles = self.geometry(width, height)
         self.width = self.height = side
         self.x, self.y = self.cx - side / 2, self.cy - side / 2
         self.allocate(
@@ -178,7 +177,7 @@ class Target(EditableWidget):
 class RadialTarget(Target):
     def geometry(self, width, height):
         side = max(60, round(self.control.radius * min(width, height) * 2) + 12)
-        return side, (side, side)
+        return side, ResizeHandles.centered(self.cx, self.cy, side, side)
 
     def draw_widget_content(self, cr, width, height):
         art.mouse_walk(cr, width / 2, height / 2, width / 2 - 6)
@@ -211,8 +210,10 @@ class SightTarget(Target):
     def geometry(self, width, height):
         control = self.control
         if isinstance(control, MouseAim) and control.limited:
+            if control.uses_screen_bounds:
+                return 62, ResizeHandles(width, height, anchor=(self.cx, self.cy))
             x, y = control.extent
-            return 62, (2 * x * width, 2 * y * height)
+            return 62, ResizeHandles.centered(self.cx, self.cy, 2 * x * width, 2 * y * height)
         return 62, None
 
     def draw_widget_content(self, cr, width, height):
@@ -224,7 +225,8 @@ class SightTarget(Target):
             w, h = self.handles.width, self.handles.height
             snapshot.save()
             snapshot.translate(Graphene.Point().init(*self.handles.origin))
-            art.snapshot_range_guides(snapshot, w, h, (w / 2, h / 2), self.is_selected)
+            anchor = self.handles.anchor or (w / 2, h / 2)
+            art.snapshot_range_guides(snapshot, w, h, anchor, self.is_selected)
             snapshot.restore()
 
 

@@ -69,6 +69,9 @@ class EditorSession(ABC):
     def key_released(self, code: int) -> None:
         """Optional handling for bindings that complete on release."""
 
+    def forget_keys(self) -> None:
+        """Discard held keys when another window may receive their releases."""
+
 
 class EditorHost:
     """Mount a session's header and canvas together, then release both on exit."""

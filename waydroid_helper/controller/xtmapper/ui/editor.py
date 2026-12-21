@@ -32,6 +32,7 @@ class XtMapperEditor(EditorSession):
         )
         self.header.title.set_text(_("Editing profile · %s") % ("XtMapper · " + package))
         self._pending_modifier = None
+        self._captured_keys: set[int] = set()
 
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
         drag.connect("drag-begin", self._begin)
@@ -128,13 +129,21 @@ class XtMapperEditor(EditorSession):
         else:
             self.sync(_("XtMapper does not recognize this physical key."))
 
+    def forget_keys(self):
+        self._pending_modifier = None
+        self._captured_keys.clear()
+
     def key_released(self, code):
+        self._captured_keys.discard(code)
         if self._pending_modifier == code:
             self._pending_modifier = None
             if self.session.binding:
                 self._assign(code)
 
     def key(self, val, code, state):
+        # After capture, repeats of the same press must not become commands.
+        if code in self._captured_keys:
+            return True
         if self.settings.popup:
             return False
         if self.session.dragging and val != Gdk.KEY_Escape:
@@ -162,6 +171,7 @@ class XtMapperEditor(EditorSession):
         elif val == Gdk.KEY_F11:
             self.window.toggle_fullscreen()
         elif self.session.binding:
+            self._captured_keys.add(code)
             self._assign(code)
         elif val in (Gdk.KEY_Delete, Gdk.KEY_BackSpace):
             self.session.delete()

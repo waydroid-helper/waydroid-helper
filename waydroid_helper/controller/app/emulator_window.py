@@ -404,6 +404,8 @@ class EmulatorWindow(MappingWindow):
                 self.adb.serial,
                 self._tasks_changed,
                 self.show_notification,
+                # Losing the tab monitor says nothing about the foreground app.
+                unavailable=lambda: self.toolbar.tabs.update_tasks([], 0),
             )
             observer = asyncio.create_task(self.android_tasks.observe())
             try:
@@ -572,6 +574,8 @@ class EmulatorWindow(MappingWindow):
             self.key_mapping_handler.forget_presses()
             if not self.is_active():
                 self._f1_pressed = False
+                if editor := self.editors.current:
+                    editor.forget_keys()
                 self.input_router.forget_input()
                 if self._guest_buttons:
                     # The release may be delivered to a different window.
@@ -671,6 +675,9 @@ class EmulatorWindow(MappingWindow):
         super().switch_mode(self.EDIT_MODE)
 
     def finish_profile(self, save):
+        # Window shortcuts and header buttons bypass the masked canvas.
+        if self.settings_popover_presenter.modal_active:
+            return False
         try:
             if save:
                 # Keyboard shortcuts can save with a keycap still focused.
@@ -682,6 +689,7 @@ class EmulatorWindow(MappingWindow):
             self.show_notification(str(error))
             return False
         super().switch_mode(self.MAPPING_MODE)
+        self.xtmapper.restore_if_ready()
         self.select_input()
         return True
 
