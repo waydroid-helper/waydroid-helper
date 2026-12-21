@@ -1,6 +1,6 @@
 """Present the same content as a native dialog or a transient window."""
 
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, GLib, GObject, Gtk
 
 from . import ADW_VERSION
 
@@ -48,7 +48,9 @@ class Dialog(_BaseDialog):
     @staticmethod
     def _on_close_attempt(dialog) -> None:
         if not dialog.emit("close-request"):
-            dialog.force_close()
+            # A standalone dialog is still inside Gtk.Window's close-request
+            # handler here. GTK ignores a recursive close until it returns.
+            GLib.idle_add(dialog.force_close)
 
     def set_content(self, widget: Gtk.Widget | None) -> None:
         if _NATIVE_DIALOG:
