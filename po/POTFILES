@@ -76,6 +76,7 @@ waydroid_helper/controller/app/window.py
 waydroid_helper/controller/app/embedded_session.py
 waydroid_helper/controller/app/emulator_viewport.py
 waydroid_helper/controller/app/emulator_display.py
+waydroid_helper/controller/app/emulator_editor.py
 waydroid_helper/controller/app/emulator_device_settings.py
 waydroid_helper/controller/app/emulator_tools.py
 waydroid_helper/controller/app/emulator_location.py
@@ -91,6 +92,15 @@ waydroid_helper/controller/app/emulator_tasks.py
 waydroid_helper/controller/app/host_ime.py
 waydroid_helper/controller/app/desktop_ime_setup.py
 waydroid_helper/controller/app/emulator_window.py
+waydroid_helper/controller/app/emulator_xtmapper.py
+waydroid_helper/controller/xtmapper/codec.py
+waydroid_helper/controller/xtmapper/controller.py
+waydroid_helper/controller/xtmapper/controls.py
+waydroid_helper/controller/xtmapper/profile.py
+waydroid_helper/controller/xtmapper/repository.py
+waydroid_helper/controller/xtmapper/service.py
+waydroid_helper/controller/xtmapper/ui/editor.py
+waydroid_helper/controller/xtmapper/ui/settings.py
 waydroid_helper/controller/app/workspace_manager.py
 waydroid_helper/controller/core/__init__.py
 waydroid_helper/controller/core/constants.py
@@ -114,6 +124,7 @@ waydroid_helper/controller/platform/base.py
 waydroid_helper/controller/platform/wayland/__init__.py
 waydroid_helper/controller/platform/wayland/platform.py
 waydroid_helper/controller/ui/__init__.py
+waydroid_helper/controller/ui/editor_controls.py
 waydroid_helper/controller/ui/menus.py
 waydroid_helper/controller/ui/styles.py
 waydroid_helper/controller/widgets/__init__.py

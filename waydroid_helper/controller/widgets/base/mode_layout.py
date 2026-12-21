@@ -13,15 +13,18 @@ class WidgetGeometry:
 
 
 class ModeLayoutHost(Protocol):
-    x: int
-    y: int
-    width: int
-    height: int
+    x: float
+    y: float
+    width: float
+    height: float
     mapping_mode: bool
-    mapping_start_x: float
-    mapping_start_y: float
     MAPPING_MODE_WIDTH: int
     MAPPING_MODE_HEIGHT: int
+
+    @property
+    def mapping_start_x(self) -> float: ...
+    @property
+    def mapping_start_y(self) -> float: ...
 
     def get_allocated_width(self) -> int: ...
     def get_allocated_height(self) -> int: ...
@@ -49,7 +52,7 @@ class WidgetModeLayout:
         host.queue_draw()
         return True
 
-    def get_widget_bounds(self, host: ModeLayoutHost) -> tuple[int, int, int, int]:
+    def get_widget_bounds(self, host: ModeLayoutHost) -> tuple[float, float, float, float]:
         parent = host.get_parent()
         if parent is None:
             return 0, 0, host.width, host.height
@@ -68,8 +71,8 @@ class WidgetModeLayout:
         return WidgetGeometry(
             x=host.x,
             y=host.y,
-            width=host.width,
-            height=host.height,
+            width=int(host.width),
+            height=int(host.height),
         )
 
     def _apply_geometry(self, host: ModeLayoutHost, geometry: WidgetGeometry) -> None:

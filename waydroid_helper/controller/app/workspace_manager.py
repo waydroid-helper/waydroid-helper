@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType, WidgetPlacement
 from waydroid_helper.controller.core.utils import is_point_in_rect
+from waydroid_helper.controller.widgets.base.edit_interaction import is_drag, resize_cursor
 from waydroid_helper.util.numeric import clamp
 
 
@@ -36,13 +37,6 @@ class WorkspaceHost(Protocol):
 class WorkspaceManager:
     """处理编辑模式下的所有UI交互"""
 
-    _RESIZE_CURSORS = {
-        "n": "ns-resize", "s": "ns-resize",
-        "w": "ew-resize", "e": "ew-resize",
-        "nw": "nwse-resize", "se": "nwse-resize",
-        "ne": "nesw-resize", "sw": "nesw-resize",
-    }
-
     def __init__(
         self,
         host: WorkspaceHost,
@@ -57,7 +51,7 @@ class WorkspaceManager:
         self.click_to_bind = click_to_bind
         self._cursor_name: str | None = None
 
-        self.clear_interaction_state()
+        self._reset_interaction()
         self.event_bus.subscribe(
             EventType.CREATE_WIDGET,
             self._on_create_widget_requested,
@@ -96,7 +90,7 @@ class WorkspaceManager:
         elif self._dragging_handle:
             self._sub_handle.handle_sub_handle_motion(*self.global_to_local_coords(self.selected_widget, x, y))
         elif self.selected_widget:
-            if abs(x - self.interaction_start_x) > 5 or abs(y - self.interaction_start_y) > 5:
+            if is_drag(x - self.interaction_start_x, y - self.interaction_start_y):
                 self._begin_drag(x, y)
 
         self._update_cursor(x, y)
@@ -130,13 +124,13 @@ class WorkspaceManager:
             return
 
         direction = self.resize_direction
-        cursor_name = self._RESIZE_CURSORS.get(direction)
+        cursor_name = resize_cursor(direction)
         if direction is None and self.dragging_widget is None:
             widget = self.get_widget_at_position(x, y)
             if widget is not None and widget.is_selected:
                 local = self.global_to_local_coords(widget, x, y)
                 direction, handle = self._painted_handle_at(widget.resizer, widget.sub_handle, local)
-                cursor_name = "grab" if handle else self._RESIZE_CURSORS.get(direction)
+                cursor_name = "grab" if handle else resize_cursor(direction)
         self._set_cursor_name(cursor_name)
 
     @staticmethod
@@ -154,14 +148,15 @@ class WorkspaceManager:
 
     def handle_pointer_release(self, x=None, y=None):
         """处理编辑模式下的指针释放事件"""
-        if self.resize_direction:
-            self._resizer.on_resize_release()
-        elif self._dragging_handle:
-            self._sub_handle.finish_sub_handle_drag()
-        elif (self.click_to_bind and self.dragging_widget is None and self._editor
-              and x is not None and y is not None
-              and abs(x - self.interaction_start_x) <= 5
-              and abs(y - self.interaction_start_y) <= 5):
+        if (
+            self.click_to_bind
+            and self.dragging_widget is None
+            and not self.resize_direction
+            and not self._dragging_handle
+            and self._editor
+            and x is not None and y is not None
+            and not is_drag(x - self.interaction_start_x, y - self.interaction_start_y)
+        ):
             self._editor.capture_at(*self.global_to_local_coords(self.selected_widget, x, y))
         self.clear_interaction_state()
         if x is not None and y is not None:
@@ -280,7 +275,14 @@ class WorkspaceManager:
         self.clear_interaction_state()
 
     def clear_interaction_state(self):
-        """Reset transient pointer state owned by the workspace manager."""
+        """Release any active grip on pointer-up, deselection or cancellation."""
+        if self.resize_direction:
+            self._resizer.on_resize_release()
+        elif self._dragging_handle:
+            self._sub_handle.finish_sub_handle_drag()
+        self._reset_interaction()
+
+    def _reset_interaction(self):
         self._set_cursor_name(None)
         self.dragging_widget = None
         self._editor = None

@@ -106,10 +106,7 @@ class RightClickToWalk(PositionedTouchControl):
 
     def draw_widget_content(self, cr, width, height):
         x, y, r = width / 2, height / 2, min(width, height) / 2 - 6
-        art.disc(cr, x, y, r, art.BODY, art.OUTLINE)
-        art.disc(cr, x, y, r * .76, (.08, .09, .12, .52), art.OUTLINE, 1)
-        art.compass(cr, x, y, r * .57)
-        art.mouse(cr, x, y, min(15, r * .28), True)
+        art.mouse_walk(cr, x, y, r)
 
     def draw_text_content(self, cr, width, height):
         pass

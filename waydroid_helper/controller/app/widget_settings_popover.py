@@ -10,6 +10,7 @@ from gi.repository import Adw, Gdk, Gtk
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType, MaskPoint
 from waydroid_helper.controller.core.utils import is_point_in_rect
+from waydroid_helper.controller.ui.editor_controls import SettingsPanel
 from waydroid_helper.controller.widgets.components.gamepad_skill_casting import GamepadSkillCasting
 from waydroid_helper.util.numeric import clamp
 
@@ -22,6 +23,7 @@ class WidgetSettingsPopoverPresenter:
         self.canvas = canvas
         self.input_surface = input_surface
         self.event_bus = event_bus
+        self.modal_active = False
 
     def show(self, widget, autohide: bool) -> None:
         popover = Gtk.Popover()
@@ -65,6 +67,7 @@ class WidgetSettingsPopoverPresenter:
         click_controller.connect("released", lambda c, n, x, y: True)
         mask_layer.add_controller(click_controller)
 
+        self.modal_active = True
         disabled_controllers = self._disable_window_controllers()
         overlay.add_overlay(mask_layer)
         mask_layer.set_visible(True)
@@ -74,6 +77,7 @@ class WidgetSettingsPopoverPresenter:
             self._restore_window_controllers(disabled_controllers)
             if mask_layer.get_parent():
                 overlay.remove_overlay(mask_layer)
+            self.modal_active = False
 
             widget.get_config_manager().clear_ui_references()
             p.unparent()
@@ -122,14 +126,8 @@ class WidgetSettingsPopoverPresenter:
         popover.connect("closed", on_popover_closed)
 
     def _populate_content(self, popover: Gtk.Popover, widget) -> None:
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        main_box.set_size_request(250, -1)
+        main_box = SettingsPanel(f"{widget.WIDGET_NAME} {_('Settings')}")
         popover.set_child(main_box)
-
-        title_label = Gtk.Label()
-        title_label.set_markup(f"<b>{widget.WIDGET_NAME} {_('Settings')}</b>")
-        title_label.set_halign(Gtk.Align.CENTER)
-        main_box.append(title_label)
 
         if isinstance(widget, GamepadSkillCasting):
             main_box.append(self._gamepad_skill_settings(widget))
@@ -140,15 +138,12 @@ class WidgetSettingsPopoverPresenter:
             return
 
         main_box.append(config_manager.create_ui_panel())
-        confirm_button = Gtk.Button(label=_("OK"), halign=Gtk.Align.END)
-        confirm_button.add_css_class("suggested-action")
 
-        def on_confirm_clicked(btn):
+        def on_confirm_clicked():
             config_manager.emit("confirmed")
             popover.popdown()
 
-        confirm_button.connect("clicked", on_confirm_clicked)
-        main_box.append(confirm_button)
+        main_box.add_confirm(on_confirm_clicked)
 
     def _gamepad_skill_settings(self, widget):
         from waydroid_helper.controller.app.emulator_preferences import add_switch_row

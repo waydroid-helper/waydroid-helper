@@ -22,11 +22,16 @@ class Keycap:
 
 
 def keycap(widget, region, *, compact=False):
-    x, y, w, h = region["bounds"]
     keys = region["get_keys"]()
     if widget.capture_region == region["id"] and widget.capture_preview is not None:
         keys = {widget.capture_preview}
     label = " / ".join(sorted(combo.format_keycap(widget.key_registry.keycap_labels) for combo in keys))
+    return label_keycap(widget, region["bounds"], label, compact=compact)
+
+
+def label_keycap(widget, bounds, label, *, compact=False):
+    """Measure a display label independently of the mapper's key format."""
+    x, y, w, h = bounds
     layout = widget.create_pango_layout(label)
     size = 10 if compact else 13
     font = Pango.FontDescription.from_string("Sans Bold")
@@ -49,9 +54,11 @@ def keycap(widget, region, *, compact=False):
 
 def paint(widget, cr, region, *, compact=False):
     box = keycap(widget, region, compact=compact)
-    ident = region["id"]
-    editing = widget.capture_region == ident
-    if editing or (not compact and widget.hover_region == ident):
+    widget.draw_keycap(cr, region["id"], box, compact=compact)
+
+
+def paint_keycap(cr, box, *, editing, hovered, caret):
+    if editing or hovered:
         rounded(
             cr,
             box.cx - box.width / 2,
@@ -68,7 +75,7 @@ def paint(widget, cr, region, *, compact=False):
     )
     cr.set_source_rgba(1, 1, 1, 0.96)
     PangoCairo.show_layout(cr, box.layout)
-    if editing and widget.caret_visible:
+    if editing and caret:
         width = max(10, box.width - 6)
         cr.rectangle(box.cx - width / 2, box.cy + box.height / 2 - 2, width, 2)
         cr.fill()

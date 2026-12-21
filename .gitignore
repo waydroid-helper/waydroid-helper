@@ -33,6 +33,7 @@ CLAUDE.md
 .serena/
 .cursor/
 /subprojects/casilda/
+/subprojects/casilda-*/
 /subprojects/libmanette/
 /subprojects/libmanette-*/
 /subprojects/packagecache/

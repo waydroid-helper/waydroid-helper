@@ -12,7 +12,7 @@ from gi.repository import Gdk, GLib, Graphene, Gtk
 def artwork_scale(widget: Gtk.Widget) -> float:
     """Physical pixels per canvas unit, including the embedded viewport fit."""
     native = widget.get_native()
-    if native is None:
+    if not isinstance(native, Gtk.Widget):
         return widget.get_scale_factor()
 
     # The controls keep their saved logical allocation while the viewport
@@ -27,7 +27,11 @@ def artwork_scale(widget: Gtk.Widget) -> float:
 
 
 def snapshot_artwork(
-    widget: Gtk.Widget, snapshot: Gtk.Snapshot, draw: Callable[[cairo.Context, int, int], None]
+    widget: Gtk.Widget,
+    snapshot: Gtk.Snapshot,
+    draw: Callable[[cairo.Context, int, int], None],
+    *,
+    padding: int = 0,
 ) -> None:
     """Retain one independently positioned layer of a control's artwork."""
     width, height = widget.get_width(), widget.get_height()
@@ -38,7 +42,8 @@ def snapshot_artwork(
     # endpoint is visible. Record the commands first so transparent
     # margins cost neither texture memory nor blending bandwidth. Cairo
     # reports outward-rounded ink extents within the widget's clip.
-    recording = cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, (0, 0, width, height))
+    bounds = cairo.Rectangle(-padding, -padding, width + padding * 2, height + padding * 2)
+    recording = cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, bounds)
     cr = cairo.Context(recording)
     draw(cr, width, height)
     x, y, w, h = map(int, recording.ink_extents())

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from gettext import gettext as _
 
-from gi.repository import Adw, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, GLib, Gtk
 
 from waydroid_helper.compat_widget import Dialog, HeaderBar, MessageDialog, ToolbarView
 from waydroid_helper.extensions.manager import ExtensionManager
@@ -12,34 +12,9 @@ from waydroid_helper.extensions.models import InstalledPackage
 from waydroid_helper.extensions.settings import EnumSetting
 from waydroid_helper.extensions.ui.confirmation import show_error
 from waydroid_helper.ui.host_integration import show_host_install_dialog
+from waydroid_helper.ui.popovers import choice_factory
 from waydroid_helper.util import Task, connect_weakly
 from waydroid_helper.util.host import MissingHostComponents
-
-
-def _choice_factory(*, popup: bool) -> Gtk.SignalListItemFactory:
-    """Let long property values wrap instead of ellipsizing them at 20 characters."""
-    def setup(_factory, item: Gtk.ListItem) -> None:
-        box = Gtk.Box(spacing=6)
-        box.append(Gtk.Label(
-            xalign=0, hexpand=True, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-            max_width_chars=40,
-        ))
-        if popup:
-            check = Gtk.Image.new_from_icon_name("object-select-symbolic")
-            item.bind_property(
-                "selected", check, "opacity", GObject.BindingFlags.SYNC_CREATE,
-                lambda _binding, selected: float(selected),
-            )
-            box.append(check)
-        item.set_child(box)
-
-    def bind(_factory, item: Gtk.ListItem) -> None:
-        item.get_child().get_first_child().set_text(item.get_item().get_string())
-
-    factory = Gtk.SignalListItemFactory()
-    factory.connect("setup", setup)
-    factory.connect("bind", bind)
-    return factory
 
 
 def settings_button(manager: ExtensionManager, installed: InstalledPackage) -> Gtk.Button:
@@ -90,8 +65,8 @@ class SettingsDialog(Dialog):
         if variant:
             name = variant.name
         group.set_title(GLib.markup_escape_text(f"{name} · {installed.version}"))
-        selected_factory = _choice_factory(popup=False)
-        menu_factory = _choice_factory(popup=True)
+        selected_factory = choice_factory(popup=False)
+        menu_factory = choice_factory()
         for item in installed.settings:
             current = self._original[item.id]
             row = Adw.ComboRow(title=GLib.markup_escape_text(item.property))

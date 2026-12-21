@@ -41,39 +41,8 @@ class ResizeGeometryCalculator:
     """Computes resize hit targets and new bounds without GTK state."""
 
     BORDER = 8
-    HANDLE_SIZE = 4
     FALLBACK_MIN_WIDTH = 50
     FALLBACK_MIN_HEIGHT = 30
-
-    @classmethod
-    def handles(
-        cls,
-        width: float,
-        height: float,
-        anchor: tuple[float, float] | None = None,
-    ):
-        inset = cls.HANDLE_SIZE / 2
-        ax, ay = anchor if anchor is not None else (width / 2, height / 2)
-        return (
-            ("n", ax, inset),
-            ("s", ax, height - inset),
-            ("w", inset, ay),
-            ("e", width - inset, ay),
-        )
-
-    @classmethod
-    def handle_at(
-        cls,
-        x: float,
-        y: float,
-        width: float,
-        height: float,
-        anchor: tuple[float, float] | None = None,
-    ) -> str | None:
-        for direction, cx, cy in cls.handles(width, height, anchor=anchor):
-            if abs(x - cx) <= cls.BORDER and abs(y - cy) <= cls.BORDER:
-                return direction
-        return None
 
     def hit_test(
         self,

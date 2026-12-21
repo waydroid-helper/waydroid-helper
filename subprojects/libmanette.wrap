@@ -1,5 +1,7 @@
-[wrap-git]
-directory = libmanette
+[wrap-file]
 # Upstream: https://gitlab.gnome.org/GNOME/libmanette.git
-url = https://github.com/waydroid-helper/libmanette.git
-revision = f04d4ebaac8043dc54570769f441ef421ba7042a
+# Meson reuses an existing source directory, so keep it specific to the commit.
+directory = libmanette-f04d4ebaac8043dc54570769f441ef421ba7042a
+source_url = https://codeload.github.com/waydroid-helper/libmanette/tar.gz/f04d4ebaac8043dc54570769f441ef421ba7042a
+source_filename = libmanette-f04d4ebaac8043dc54570769f441ef421ba7042a.tar.gz
+source_hash = 909afc1a9d6a7ebfda13fd9ded30ddaebdd494433859ac1e6504b42433294384

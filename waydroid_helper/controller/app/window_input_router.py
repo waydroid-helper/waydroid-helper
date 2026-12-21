@@ -133,10 +133,12 @@ class WindowInputRouter:
         deps = self._dependencies
         guest = deps.native_keyboard
         if keycode not in self._key_owners:
-            if deps.input_available():
-                self._key_owners[keycode] = deps.host
-            elif guest is not None and deps.window.get_focus() is guest:
+            # The emulator can give Casilda exclusive keyboard focus while
+            # keeping the Android control channel open for navigation.
+            if guest is not None and deps.window.get_focus() is guest:
                 self._key_owners[keycode] = guest
+            elif deps.input_available():
+                self._key_owners[keycode] = deps.host
             else:
                 self._key_owners[keycode] = None
         elif guest is not None and deps.window.get_focus() is guest:

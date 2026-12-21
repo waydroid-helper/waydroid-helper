@@ -4,7 +4,7 @@
 提供装饰器模式的基础接口
 """
 
-from functools import wraps
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     )
 
 
-class WidgetDecorator: 
+class WidgetDecorator:
     """组件装饰器基类"""
 
     BEHAVIOR_CONTRACTS: tuple[type["WidgetDecoratorBehavior"], ...] = ()
@@ -36,24 +36,14 @@ class WidgetDecorator:
         return self.BEHAVIOR_CONTRACTS
 
 
-def widget_decorator(decorator_class):
-    """Install the behavior after the component has built its own state."""
+def widget_decorator(decorator_class: type[WidgetDecorator]):
+    """Declare a behavior on a widget class without wrapping its constructor."""
 
     def configure(widget_class=None, **options):
         def decorate(cls):
-            original_init = cls.__init__
-
-            @wraps(original_init)
-            def initialize(self, *args, **kwargs):
-                original_init(self, *args, **kwargs)
-                behavior = decorator_class(self, **options)
-                for contract in behavior.iter_behavior_contracts():
-                    self.register_widget_behavior(contract, behavior)
-
-            cls.__init__ = initialize
+            cls.declare_behavior(partial(decorator_class, **options))
             return cls
 
-        # Both @Editable and @Editable(max_keys=1) use the same installer.
         return decorate if widget_class is None else decorate(widget_class)
 
     return configure

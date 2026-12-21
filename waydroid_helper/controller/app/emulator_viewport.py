@@ -26,6 +26,7 @@ class EmulatorViewport(Gtk.Widget):
         )
         self.guest = compositor
         self.canvas = canvas
+        self.editor = None
         self._input_state = None
         self.mapping_size = self.DEFAULT_WINDOW_SIZE
         self.configured_output = None
@@ -49,11 +50,30 @@ class EmulatorViewport(Gtk.Widget):
         if state == self._input_state:
             return
         self._input_state = state
+        if self.editor:
+            return
         self.set_pointer_target(connected and not passthrough)
         self.canvas.set_focusable(connected)
         self.guest.set_focusable(not connected)
         if self.get_mapped():
             (self.canvas if connected else self.guest).grab_focus()
+
+    def set_editor(self, editor):
+        # The external editor is a sibling, outside the Helper input canvas.
+        # Drop the guest's pointer constraint before interacting with GTK.
+        if self.editor:
+            self.editor.unparent()
+        self.editor = editor
+        if editor:
+            self.guest.set_can_target(False)
+            self.compositor.set_can_target(False)
+            self.guest.set_focusable(False)
+            editor.set_parent(self)
+        else:
+            connected, passthrough = self._input_state
+            self._input_state = None
+            self.set_mapping_input(connected, passthrough=passthrough)
+        self.queue_allocate()
 
     def set_pointer_target(self, canvas):
         changed = self.canvas.get_can_target() != canvas
@@ -116,6 +136,10 @@ class EmulatorViewport(Gtk.Widget):
         # transform maps both drawing and pointer events to the visible output.
         canvas_scale = (view_w / map_w, view_h / map_h)
         self.canvas.allocate(map_w, map_h, -1, position.scale(*canvas_scale))
+        if self.editor:
+            # XtMapper uses normalized coordinates. Keep its keycaps and
+            # buttons in GTK units even on a high-resolution Android display.
+            self.editor.allocate(view_w, view_h, -1, position)
         # GTK can reuse child snapshots when only the ancestor transform
         # changes. Let the workspace invalidate just its scaled artwork.
         if self.canvas_scale != canvas_scale:
@@ -125,6 +149,10 @@ class EmulatorViewport(Gtk.Widget):
 
     def do_snapshot(self, snapshot):
         self.snapshot_child(self.compositor, snapshot)
+        if self.editor:
+            self.snapshot_child(self.editor, snapshot)
+        # In XtMapper mode the Helper controls are hidden and this layer is
+        # input-transparent. Its shared notifications remain above the editor.
         self.snapshot_child(self.canvas, snapshot)
 
     def detach(self):

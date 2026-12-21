@@ -1,65 +1,50 @@
-#!/usr/bin/env python3
-"""
-可编辑装饰器
-在点选的键名位置捕获绑定。
-"""
+"""Route a focused Helper keycap's GTK input into its chord capture session."""
 
-import gi
-
-gi.require_version('Gtk', '4.0')
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, Gtk
 
 from waydroid_helper.controller.core.handler import InputEventType
-from waydroid_helper.controller.core.runtime import WidgetInputEventFactory
-from waydroid_helper.util.log import logger
-
-from waydroid_helper.controller.widgets.base.decorator_contracts import (
-    EditableWidgetBehavior,
-)
+from waydroid_helper.controller.widgets.base.decorator_contracts import EditableWidgetBehavior
 
 from .base_decorator import WidgetDecorator, widget_decorator
 from .editable_session import EditableCaptureSession
 
 
 class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
-    """可编辑装饰器"""
+    """A click starts capture after the workspace has ruled out a drag."""
 
     BEHAVIOR_CONTRACTS = (EditableWidgetBehavior,)
-    
-    def __init__(self, widget, max_keys=2, **kwargs):
-        """初始化可编辑装饰器
-        
-        Args:
-            widget: 要装饰的组件
-            max_keys: 最多可以捕获的按键数量，默认为2
-            **kwargs: 其他参数
-        """
-        self.max_keys_param = max_keys
-        super().__init__(widget, **kwargs)
-    
-    def _setup_decorator(self):
-        """设置可编辑功能"""
-        logger.debug(f"EditableDecorator for {type(self._wrapped_widget).__name__}")
-        
-        self._capture_session = EditableCaptureSession(self.max_keys_param)
-        logger.debug("EditableDecorator initialized")
-        # Capture starts on a keycap release, after workspace drag arbitration.
-        self._blink_source = 0
-        self._hook_keyboard_events()
-        self._hook_mouse_events()
+
+    def __init__(self, widget, max_keys=2):
+        super().__init__(widget)
+        self._capture_session = EditableCaptureSession(max_keys)
+        self._events = widget.runtime_context.input_event_factory
+
+        widget.set_focusable(True)
+        widget.set_can_focus(True)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._capture_key, InputEventType.KEY_PRESS)
+        keys.connect("key-released", self._capture_key, InputEventType.KEY_RELEASE)
+        widget.add_controller(keys)
+
+        buttons = Gtk.GestureClick(button=0)
+        buttons.connect("pressed", self._capture_button, InputEventType.MOUSE_PRESS)
+        buttons.connect("released", self._capture_button, InputEventType.MOUSE_RELEASE)
+        widget.add_controller(buttons)
+
+        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll.connect("scroll", self._capture_scroll)
+        widget.add_controller(scroll)
+
         focus = Gtk.EventControllerFocus()
         focus.connect("leave", lambda *_: self.finish_editing())
-        self._wrapped_widget.add_controller(focus)
-        self._wrapped_widget.connect("unmap", lambda *_: self.finish_editing())
-        
-        # 不再使用拦截器，改为提供查询方法给window使用
-        
-        # 监听is_selected属性变化
-        self._wrapped_widget.connect('notify::is-selected', self._on_selection_changed)
-        
-        logger.debug(f"EditableDecorator applied to {type(self._wrapped_widget).__name__}")
-        logger.debug(f"Component focusable: {self._wrapped_widget.get_focusable()}")
-    
+        widget.add_controller(focus)
+        widget.connect("unmap", lambda *_: self.finish_editing())
+        widget.connect("notify::is-selected", self._on_selection_changed)
+
+    def _on_selection_changed(self, widget, _pspec):
+        if not widget.is_selected:
+            self.finish_editing()
+
     def capture_at(self, x, y):
         self.capture_region(self._wrapped_widget.get_region_at_position(x, y))
 
@@ -67,206 +52,37 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         current = self._capture_session.current_edit_region
         if current and region and current["id"] == region["id"]:
             return
-        if current:
-            self.finish_editing()
-        if region:
-            self.start_region_editing(region)
-
-    def _hook_keyboard_events(self):
-        """Hook键盘事件处理文本输入"""
-        # 确保组件可获得焦点
-        self._wrapped_widget.set_focusable(True)
-        self._wrapped_widget.set_can_focus(True)
-        
-        # 添加键盘事件控制器
-        self.key_controller = Gtk.EventControllerKey()
-        self.key_controller.connect('key-pressed', self._on_key_pressed)
-        self.key_controller.connect('key-released', self._on_key_released)
-        self._wrapped_widget.add_controller(self.key_controller)
-        
-        logger.debug(f"Keyboard event controller set, component focusable: {self._wrapped_widget.get_focusable()}")
-    
-    def _hook_mouse_events(self):
-        """Hook鼠标事件处理鼠标按键捕获"""
-        # 添加鼠标点击事件控制器
-        self.mouse_controller = Gtk.GestureClick()
-        self.mouse_controller.set_button(0)  # 监听所有鼠标按键
-        self.mouse_controller.connect('pressed', self._on_mouse_pressed)
-        self.mouse_controller.connect('released', self._on_mouse_released)
-        self._wrapped_widget.add_controller(self.mouse_controller)
-        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
-        scroll.connect("scroll", self._capture_scroll)
-        self._wrapped_widget.add_controller(scroll)
-        
-        logger.debug("Mouse event controller set")
-    
-    def _on_mouse_pressed(self, controller, n_press, x, y):
-        """处理鼠标按键按下事件 - 鼠标按键捕获模式"""
-        # 只有在编辑状态且处于编辑模式时才捕获鼠标按键
-        if not self._capture_session.is_editing:
-            return False
-        
-        # 检查当前是否处于编辑模式（而不是映射模式）
-        if not self._is_toplevel_in_edit_mode():
-            return False
-            
-        input_event = self._create_capture_mouse_event(
-            InputEventType.MOUSE_PRESS, controller, n_press, x, y
-        )
-        if input_event is None or input_event.button is None:
-            return False
-
-        logger.debug(
-            "Mouse button pressed: button=%s, position=(%.1f, %.1f), editing=%s",
-            input_event.button,
-            x,
-            y,
-            self._capture_session.is_editing,
-        )
-
-        if input_event.button == 1:  # 左键
-            logger.debug(f"Ignore mouse left button (conflict of duty)")
-            return False
-
-        if input_event.key:
-            logger.debug(f"Mouse button pressed: {input_event.key}")
-            self.capture_external_key(input_event.key, True)
-            self._wrapped_widget.queue_draw()
-            return True  # 消费掉这个事件，避免触发其他逻辑
-        
-        return False
-    
-    def _on_mouse_released(self, controller, n_press, x, y):
-        """处理鼠标按键释放事件"""
-        # 只有在编辑状态且处于编辑模式时才处理鼠标释放
-        if not self._capture_session.is_editing:
-            return False
-        
-        # 检查当前是否处于编辑模式（而不是映射模式）
-        if not self._is_toplevel_in_edit_mode():
-            return False
-            
-        input_event = self._create_capture_mouse_event(
-            InputEventType.MOUSE_RELEASE, controller, n_press, x, y
-        )
-        if input_event is None or input_event.button is None:
-            return False
-
-        logger.debug(f"Mouse button released: button={input_event.button}")
-
-        if input_event.button == 1:  # 左键
-            logger.debug(f"Ignore mouse left button (conflict of duty)")
-            return False
-
-        if input_event.key:
-            logger.debug(f"Mouse button released: {input_event.key}")
-            self.capture_external_key(input_event.key, False)
-            self._wrapped_widget.queue_draw()
-            return True
-        
-        return False
-    
-    def _on_selection_changed(self, widget, pspec):
-        """当选择状态改变时的回调"""
-        if not widget.is_selected and self._capture_session.is_editing:
-            logger.debug(f"Component lost selection, confirm key capture")
-            self.finish_editing(True)
-    
-    def start_region_editing(self, region):
-        """开始编辑指定区域的按键"""
-        if not self._capture_session.begin_region_editing(
-            self._wrapped_widget,
-            region,
-        ):
-            return
-        
+        self.finish_editing()
         widget = self._wrapped_widget
-        widget.capture_region = region["id"]
-        widget.caret_visible = True
-        widget.grab_focus()
-        widget.queue_draw()
+        if region and self._capture_session.begin_region_editing(widget, region):
+            widget.set_capture_region(region["id"])
+            widget.grab_focus()
 
-        def blink():
-            widget.caret_visible = not widget.caret_visible
-            widget.queue_draw()
-            return GLib.SOURCE_CONTINUE
-
-        self._blink_source = GLib.timeout_add(500, blink)
-
-    def _get_input_event_factory(self) -> WidgetInputEventFactory:
-        """Return the input adapter injected by the controller composition root."""
-        return self._wrapped_widget.runtime_context.input_event_factory
-
-    def _create_capture_key_event(
-        self,
-        event_type: InputEventType,
-        controller,
-        keyval,
-        keycode,
-    ):
-        return self._get_input_event_factory().create_key_event(
-            event_type,
-            controller,
-            keyval,
-            keycode,
-            0,
-        )
-
-    def _create_capture_mouse_event(
-        self,
-        event_type: InputEventType,
-        controller,
-        n_press,
-        x,
-        y,
-    ):
-        return self._get_input_event_factory().create_mouse_capture_event(
-            event_type,
-            controller,
-            n_press,
-            x,
-            y,
-        )
-    
-    def _on_key_released(self, controller, keyval, keycode, state):
-        """处理按键弹起事件"""
+    def _capture_key(self, controller, keyval, keycode, _state, event_type):
         if not self._capture_session.is_editing:
             return False
-            
-        input_event = self._create_capture_key_event(
-            InputEventType.KEY_RELEASE, controller, keyval, keycode
-        )
-        if input_event and input_event.key:
-            self.capture_external_key(input_event.key, False)
-            logger.debug(f"Key released: {input_event.key} ({keyval})")
+        # The session tracks physical modifiers in press order.
+        event = self._events.create_key_event(event_type, controller, keyval, keycode, 0)
+        if event and event.key:
+            self.capture_external_key(event.key, event_type == InputEventType.KEY_PRESS)
         return True
-    
-    def _on_key_pressed(self, controller, keyval, keycode, state):
-        """处理键盘按键 - 按键捕获模式"""
-        logger.debug(f"Keyboard key event: keyval={keyval}, keycode={keycode}, state={state}, is_editing={self._capture_session.is_editing}")
-        
-        if not self._capture_session.is_editing:
-            logger.debug(f"Received key but not in edit mode: {keyval}")
+
+    def _capture_button(self, controller, n_press, x, y, event_type):
+        if (
+            not self._capture_session.is_editing
+            or not self._wrapped_widget.runtime_context.is_edit_mode()
+        ):
             return False
-        
-        logger.debug(f"Key capture mode key: {keyval} (keycode: {keycode})")
-        
-        input_event = self._create_capture_key_event(
-            InputEventType.KEY_PRESS, controller, keyval, keycode
-        )
-        if input_event and input_event.key:
-            logger.debug(
-                f"Key pressed: {input_event.key} "
-                f"(original keyval: {input_event.key_symbol_name})"
-            )
-            self.capture_external_key(input_event.key, True)
-            self._wrapped_widget.queue_draw()
-        return True
-    
+        event = self._events.create_mouse_capture_event(event_type, controller, n_press, x, y)
+        # The primary button remains available for selecting or moving controls.
+        if not event or event.button in (None, Gdk.BUTTON_PRIMARY) or not event.key:
+            return False
+        return self.capture_external_key(event.key, event_type == InputEventType.MOUSE_PRESS)
+
     def _capture_scroll(self, controller, dx, dy):
         if not self._capture_session.is_editing:
             return False
-        event = self._get_input_event_factory().create_scroll_event(controller, dx, dy)
+        event = self._events.create_scroll_event(controller, dx, dy)
         if event.key is None:
             return False
         self.capture_external_key(event.key, True)
@@ -284,27 +100,12 @@ class EditableDecorator(WidgetDecorator, EditableWidgetBehavior):
         return True
 
     def finish_editing(self, apply_changes=True):
-        """结束按键捕获"""
-        if not self._capture_session.is_editing:
-            return
-        self._capture_session.finish(self._wrapped_widget, apply_changes)
-        if self._blink_source:
-            GLib.source_remove(self._blink_source)
-            self._blink_source = 0
-        self._wrapped_widget.capture_region = None
-        self._wrapped_widget.queue_draw()
+        if self._capture_session.is_editing:
+            self._capture_session.finish(self._wrapped_widget, apply_changes)
+            self._wrapped_widget.set_capture_region(None)
 
-    def _is_toplevel_in_edit_mode(self) -> bool:
-        if not self._wrapped_widget.runtime_context.is_edit_mode():
-            logger.debug("Controller is not in edit mode; skip capture")
-            return False
-
-        return True
-    
     def cancel_editing(self):
-        """取消按键捕获"""
         self.finish_editing(False)
-    
 
-# 创建装饰器函数
+
 Editable = widget_decorator(EditableDecorator)

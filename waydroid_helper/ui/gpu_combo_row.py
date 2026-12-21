@@ -1,9 +1,10 @@
-from typing import cast
-import gi
 from gettext import gettext as _
+from operator import attrgetter
+from typing import cast
 
-gi.require_version("Pango", "1.0")
-from gi.repository import Gtk, Adw, GObject, Gio, Pango
+from gi.repository import Adw, Gio, GObject, Gtk
+
+from .popovers import choice_factory
 
 
 class OptionItem(GObject.Object):
@@ -23,30 +24,10 @@ class GpuComboRow(Adw.ComboRow):
         super().__init__(**kwargs)
 
         self.store = Gio.ListStore(item_type=OptionItem)
-
-        # 创建自定义的factory来为每个选项添加tooltip
-        factory = Gtk.SignalListItemFactory()
-        factory.connect("setup", self._on_factory_setup)
-        factory.connect("bind", self._on_factory_bind)
-
+        get_label = attrgetter("label")
+        self.set_factory(choice_factory(popup=False, get_text=get_label))
+        self.set_list_factory(choice_factory(get_text=get_label))
         self.set_model(self.store)
-        self.set_factory(factory)
-
-
-    def _on_factory_setup(self, factory, list_item):
-        """设置每个列表项的UI"""
-        label = Gtk.Label()
-        label.set_xalign(0.0)  # 左对齐
-        label.set_ellipsize(Pango.EllipsizeMode.END)  # 文本过长时显示省略号
-        list_item.set_child(label)
-
-    def _on_factory_bind(self, factory, list_item):
-        """绑定数据到每个列表项"""
-        item = list_item.get_item()
-        label = list_item.get_child()
-
-        if item and label:
-            label.set_text(item.label)
 
     def set_gpu_info(self, devices: list[tuple[str, str]]):
         """Populate the widget from SDK values supplied by the page."""

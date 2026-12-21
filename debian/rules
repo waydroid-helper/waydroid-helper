@@ -27,10 +27,10 @@ manette_typelib = $(wildcard $(package_dir)/usr/lib/*/waydroid-helper/gamepad/Ma
 override_dh_installdocs:
 	dh_installdocs
 ifneq ($(casilda_typelib),)
-	install -m644 subprojects/casilda/COPYING $(package_dir)/usr/share/doc/waydroid-helper/Casilda-COPYING
+	sh packaging/obs/install-subproject-license.sh casilda $(package_dir)/usr/share/doc/waydroid-helper/Casilda-COPYING
 endif
 ifneq ($(manette_typelib),)
-	install -m644 subprojects/libmanette/COPYING $(package_dir)/usr/share/doc/waydroid-helper/libmanette-COPYING
+	sh packaging/obs/install-subproject-license.sh libmanette $(package_dir)/usr/share/doc/waydroid-helper/libmanette-COPYING
 endif
 
 override_dh_makeshlibs:

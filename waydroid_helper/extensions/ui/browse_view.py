@@ -10,6 +10,7 @@ from gi.repository import Adw, GLib, GObject, Gtk
 from waydroid_helper.extensions.manager import ExtensionManager
 from waydroid_helper.extensions.models import Category, Extension, ExtensionManagerState
 from waydroid_helper.extensions.ui.extension_row import ExtensionRow
+from waydroid_helper.ui.popovers import choice_factory
 
 
 class BrowseView(Gtk.Box):
@@ -54,7 +55,7 @@ class BrowseView(Gtk.Box):
         filters.set_margin_bottom(8)
         category_label = Gtk.Label(label=_("Category"), xalign=0)
         filters.append(category_label)
-        self._category = Gtk.DropDown()
+        self._category = Gtk.DropDown(list_factory=choice_factory())
         self._category.connect("notify::selected", self._on_category_selected)
         filters.append(self._category)
         self._compat_check = Gtk.CheckButton(label=_("Compatible only"))
