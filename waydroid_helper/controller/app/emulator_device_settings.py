@@ -7,10 +7,11 @@ from gi.repository import Adw, Gtk
 from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.compat_widget import Dialog, ToolbarView
 from waydroid_helper.controller.app.emulator_display import DisplaySettingsPage
+from waydroid_helper.ui.mapper_input_rows import add_mapper_input_rows
 
 
 class InputSettingsPage(Adw.PreferencesPage):
-    def __init__(self, settings, mapper):
+    def __init__(self, settings, mapper, defaults):
         super().__init__()
         self.mapper = mapper
         group = Adw.PreferencesGroup()
@@ -28,19 +29,6 @@ class InputSettingsPage(Adw.PreferencesPage):
             use_markup=False,
         )
         group.add(self.choice)
-        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        settings.bind("emulator-input-passthrough", switch, "active", 0)
-        self.passthrough = Adw.ActionRow(
-            title=_("Pass through unmapped keys and mouse events"),
-            subtitle=_(
-                "Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
-                "Wayland. Mappings and shortcuts still take priority. Input recording temporarily "
-                "uses scrcpy."
-            ),
-            activatable_widget=switch,
-        )
-        self.passthrough.add_suffix(switch)
-        group.add(self.passthrough)
         self.open = Adw.ActionRow(
             title=_("Open XtMapper"),
             subtitle=_("To edit controls here, open a game and press F1."),
@@ -49,8 +37,29 @@ class InputSettingsPage(Adw.PreferencesPage):
         self.open.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.open.connect("activated", lambda *_: mapper.open())
         group.add(self.open)
+
+        self.helper_input = Adw.PreferencesGroup(title="Waydroid Helper")
+        self.helper_input.add(self._passthrough_row(settings))
+        add_mapper_input_rows(self.helper_input, defaults)
+        self.add(self.helper_input)
         self.choice.connect("notify::selected", self._selected)
         self.sync()
+
+    @staticmethod
+    def _passthrough_row(settings) -> Adw.ActionRow:
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        settings.bind("emulator-input-passthrough", switch, "active", 0)
+        passthrough = Adw.ActionRow(
+            title=_("Pass through unmapped keys and mouse events"),
+            subtitle=_(
+                "Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
+                "Wayland. Mappings and shortcuts still take priority. Input recording temporarily "
+                "uses scrcpy."
+            ),
+            activatable_widget=switch,
+        )
+        passthrough.add_suffix(switch)
+        return passthrough
 
     def _selected(self, row, _spec):
         selected = row.get_selected()
@@ -66,7 +75,7 @@ class InputSettingsPage(Adw.PreferencesPage):
         self._syncing = False
         available = mapper.available
         self.choice.set_sensitive(available)
-        self.passthrough.set_visible(not mapper.active)
+        self.helper_input.set_visible(not mapper.active)
         self.open.set_visible(mapper.active)
         self.open.set_sensitive(available)
 
@@ -102,7 +111,7 @@ class DeviceSettings(Dialog):
 
         self.stack = Adw.ViewStack()
         self.display = DisplaySettingsPage(preferences, self._restart)
-        self.input = InputSettingsPage(preferences, parent.xtmapper)
+        self.input = InputSettingsPage(preferences, parent.xtmapper, parent.config.default_handler)
         self._handler = preferences.connect("changed::emulator-display-mode", self.display.settings_changed)
         theme = Gtk.IconTheme.get_for_display(self.get_display())
         for child, name, title, symbolic, fallback in (

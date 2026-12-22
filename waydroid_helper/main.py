@@ -108,7 +108,11 @@ class WaydroidHelperApplication(Adw.Application):
 
     def on_preferences_action(self, widget: Gtk.Widget, _: GObject.Object):
         """Callback for the app.preferences action."""
-        self.logger.info("app.preferences action activated")
+        from .ui.window import WaydroidHelperWindow
+
+        window = self.get_active_window()
+        if isinstance(window, WaydroidHelperWindow):
+            window.show_preferences()
 
     def create_action(
         self,

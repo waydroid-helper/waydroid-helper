@@ -33,6 +33,14 @@ msgstr "Не удалось обновить список расширений"
 msgid "_Preferences"
 msgstr "_Настройки"
 
+#: waydroid_helper/ui/window.py:75
+msgid "Preferences"
+msgstr "Настройки"
+
+#: waydroid_helper/ui/window.py:68
+msgid "Show legacy key mapping window in instance details"
+msgstr "Показывать прежнее окно привязки клавиш в сведениях об экземпляре"
+
 #: waydroid_helper/window.py:91
 msgid "_About waydroid-helper"
 msgstr "_О waydroid-helper"
@@ -119,9 +127,9 @@ msgstr "Немедленно перезапустите пользователь
 msgid "Key Mapper"
 msgstr "Привязка клавиш"
 
-#: waydroid_helper/instance_detail_page.py:359
-msgid "Key Mapping Window"
-msgstr "Окно привязки клавиш"
+#: waydroid_helper/ui/instance_detail_page.py:176
+msgid "Key Mapping Window (Legacy)"
+msgstr "Окно привязки клавиш (классическое)"
 
 #: waydroid_helper/instance_detail_page.py:361
 msgid "Manage key mapping overlay window for game control"
@@ -134,6 +142,7 @@ msgstr "Настройки привязки клавиш"
 #: waydroid_helper/instance_detail_page.py:377
 #: waydroid_helper/instance_detail_page.py:434
 #: waydroid_helper/instance_detail_page.py:440
+#: waydroid_helper/ui/instance_detail_page.py:222
 msgid "Open"
 msgstr "Открыть"
 
@@ -1516,17 +1525,13 @@ msgstr "Нарисуйте траекторию ползунка, затем н�
 msgid "Drag from the soft-pull target to the full-pull target, then squeeze the trigger"
 msgstr "Проведите от точки слабого нажатия до точки полного нажатия, затем нажмите курок"
 
-#: waydroid_helper/instance_detail_page.py:394
-msgid "Embedded Waydroid window (experimental)"
-msgstr "Встроенное окно Waydroid (тестовая версия)"
+#: waydroid_helper/ui/instance_detail_page.py:219
+msgid "Key Mapping Window"
+msgstr "Окно привязки клавиш"
 
 #: waydroid_helper/instance_detail_page.py:395
 msgid "Use Android and its key mappings together in a Casilda window."
 msgstr "Пользуйтесь Android и настройками управления в одном окне Casilda."
-
-#: waydroid_helper/instance_detail_page.py:397
-msgid "Try embedded window"
-msgstr "Попробовать"
 
 #: waydroid_helper/instance_detail_page.py:541
 #, python-format

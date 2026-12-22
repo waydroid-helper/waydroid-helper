@@ -11,12 +11,13 @@ import asyncio
 from waydroid_helper.build_features import EMBEDDED_WINDOW
 from waydroid_helper.util.state_waiter import wait_for_state
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from waydroid_helper.controller.app.window import create_keymapper
 from .infobar import InfoBar
 from .shared_folder import SharedFoldersWidget
 from waydroid_helper.util import Task, connect_weakly, logger
+from waydroid_helper.util.host import APP_ID
 from waydroid_helper.util.subprocess_manager import SubprocessManager, launch_helper
 from waydroid_helper.waydroid import Waydroid, WaydroidState
 from waydroid_helper.compat_widget import MessageDialog, NavigationPage, Spinner, StackToolbar
@@ -172,7 +173,7 @@ class InstanceDetailPage(NavigationPage):
         group.set_title(_("Key Mapper"))
 
         key_mapping_row = Adw.ActionRow.new()
-        key_mapping_row.set_title(_("Key Mapping Window"))
+        key_mapping_row.set_title(_("Key Mapping Window (Legacy)"))
         key_mapping_row.set_subtitle(
             _("Manage key mapping overlay window for game control")
         )
@@ -203,14 +204,23 @@ class InstanceDetailPage(NavigationPage):
         key_mapping_row.add_suffix(button_box)
         group.add(key_mapping_row)
 
+        # Without Casilda the legacy row is the only entry. Hide its group
+        # as well so the details page never shows an empty section heading.
+        Gio.Settings.new(APP_ID).bind(
+            "show-legacy-key-mapping-window",
+            key_mapping_row if EMBEDDED_WINDOW else group,
+            "visible",
+            Gio.SettingsBindFlags.GET,
+        )
         if not EMBEDDED_WINDOW:
             return group
 
         embedded_row = Adw.ActionRow(
-            title=_("Embedded Waydroid window (experimental)"),
+            title=_("Key Mapping Window"),
             subtitle=_("Use Android and its key mappings together in a Casilda window."),
         )
-        open_embedded = self._create_action_button(_("Try embedded window"))
+        open_embedded = self._create_action_button(_("Open"))
+        open_embedded.add_css_class("suggested-action")
         open_embedded.connect(
             "clicked", lambda button: Task.create_task(self._open_embedded_window(button))
         )

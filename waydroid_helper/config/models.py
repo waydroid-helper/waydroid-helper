@@ -97,16 +97,36 @@ class RootConfig(GObject.Object):
         if migrate_legacy:
             self.migrate_legacy_file_config()
     
+    def bind_default_handler(self) -> None:
+        """Enable live input settings only for a running mapper.
+
+        The management window also owns a RootConfig, but its preferences
+        dialog must be able to discard edits until the user confirms.
+        """
+        for binding in self.DEFAULT_HANDLER_SETTINGS:
+            self._settings.bind(
+                binding.settings_key, self.default_handler,
+                binding.property_name, Gio.SettingsBindFlags.DEFAULT,
+            )
+
     def load_from_settings(self) -> None:
+        self._loaded_values: dict[str, Any] = {}
         for config_object, binding in self._iter_settings_bindings():
             value = self._get_setting_value(config_object, binding)
             config_object.set_property(binding.property_name, value)
-    
-    def save_to_settings(self) -> bool:
+            self._loaded_values[binding.settings_key] = value
+
+    def save_to_settings(self, *, changed_only: bool = False) -> bool:
         try:
             for config_object, binding in self._iter_settings_bindings():
                 value = config_object.get_property(binding.property_name)
+                # The emulator can change shared input defaults while the
+                # legacy dialog is open. Compare against the original edit
+                # baseline so confirming an unrelated change preserves them.
+                if changed_only and value == self._loaded_values[binding.settings_key]:
+                    continue
                 self._set_setting_value(binding, value)
+                self._loaded_values[binding.settings_key] = value
             return True
         except Exception as e:
             logger.error(f"Failed to save configuration: {e}")

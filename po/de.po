@@ -28,6 +28,14 @@ msgstr "Erweiterungsliste konnte nicht aktualisiert werden"
 msgid "_Preferences"
 msgstr "_Einstellungen"
 
+#: waydroid_helper/ui/window.py:75
+msgid "Preferences"
+msgstr "Einstellungen"
+
+#: waydroid_helper/ui/window.py:68
+msgid "Show legacy key mapping window in instance details"
+msgstr "Klassisches Fenster für die Tastenbelegung in den Instanzdetails anzeigen"
+
 #: waydroid_helper/window.py:91
 msgid "_About waydroid-helper"
 msgstr "_Über waydroid-helper"
@@ -114,9 +122,9 @@ msgstr "Der systemd user service muss umgehend neu gestartet werden"
 msgid "Key Mapper"
 msgstr ""
 
-#: waydroid_helper/instance_detail_page.py:359
-msgid "Key Mapping Window"
-msgstr ""
+#: waydroid_helper/ui/instance_detail_page.py:176
+msgid "Key Mapping Window (Legacy)"
+msgstr "Fenster für die Tastenbelegung (klassisch)"
 
 #: waydroid_helper/instance_detail_page.py:361
 msgid "Manage key mapping overlay window for game control"
@@ -129,8 +137,9 @@ msgstr ""
 #: waydroid_helper/instance_detail_page.py:377
 #: waydroid_helper/instance_detail_page.py:434
 #: waydroid_helper/instance_detail_page.py:440
+#: waydroid_helper/ui/instance_detail_page.py:222
 msgid "Open"
-msgstr ""
+msgstr "Öffnen"
 
 #: waydroid_helper/instance_detail_page.py:429
 #: waydroid_helper/gsf_retriever.py:237
@@ -1348,17 +1357,13 @@ msgstr "Den Pfad für den Regler zeichnen, dann den gewünschten Trigger betäti
 msgid "Drag from the soft-pull target to the full-pull target, then squeeze the trigger"
 msgstr "Vom Ziel für leichtes Drücken zum Ziel für vollständiges Drücken ziehen, dann den Trigger betätigen"
 
-#: waydroid_helper/instance_detail_page.py:394
-msgid "Embedded Waydroid window (experimental)"
-msgstr "Eingebettetes Waydroid-Fenster (experimentell)"
+#: waydroid_helper/ui/instance_detail_page.py:219
+msgid "Key Mapping Window"
+msgstr "Fenster für die Tastenbelegung"
 
 #: waydroid_helper/instance_detail_page.py:395
 msgid "Use Android and its key mappings together in a Casilda window."
 msgstr "Android und die Tastenbelegung gemeinsam in einem Casilda-Fenster verwenden."
-
-#: waydroid_helper/instance_detail_page.py:397
-msgid "Try embedded window"
-msgstr "Fenster ausprobieren"
 
 #: waydroid_helper/instance_detail_page.py:541
 #, python-format

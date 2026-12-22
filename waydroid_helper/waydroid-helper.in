@@ -131,7 +131,7 @@ if __name__ == '__main__':
     parser.add_argument("--open-extension", metavar="ID", help="Open an extension detail page")
     parser.set_defaults(emulator=False)
     if EMBEDDED_WINDOW:
-        parser.add_argument("--emulator", action="store_true", help="Open the experimental embedded Waydroid window")
+        parser.add_argument("--emulator", action="store_true", help="Open the embedded Waydroid window")
     parser.add_argument("--start-mount", action="store_true", help="Start the mounting service")
     parser.add_argument("--start-monitor", action="store_true", help="Start the monitoring service")
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")

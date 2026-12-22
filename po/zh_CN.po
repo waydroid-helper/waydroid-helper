@@ -27,6 +27,14 @@ msgstr "无法更新扩展列表"
 msgid "_Preferences"
 msgstr "首选项"
 
+#: waydroid_helper/ui/window.py:75
+msgid "Preferences"
+msgstr "首选项"
+
+#: waydroid_helper/ui/window.py:68
+msgid "Show legacy key mapping window in instance details"
+msgstr "在实例详情中显示传统按键映射窗口入口"
+
 #: waydroid_helper/window.py:91
 msgid "_About waydroid-helper"
 msgstr "关于"
@@ -113,9 +121,9 @@ msgstr "立即重启 systemd 用户级服务"
 msgid "Key Mapper"
 msgstr "按键映射器"
 
-#: waydroid_helper/instance_detail_page.py:359
-msgid "Key Mapping Window"
-msgstr "按键映射窗口"
+#: waydroid_helper/ui/instance_detail_page.py:176
+msgid "Key Mapping Window (Legacy)"
+msgstr "按键映射窗口（传统）"
 
 #: waydroid_helper/instance_detail_page.py:361
 msgid "Manage key mapping overlay window for game control"
@@ -128,6 +136,7 @@ msgstr "按键映射设置"
 #: waydroid_helper/instance_detail_page.py:377
 #: waydroid_helper/instance_detail_page.py:434
 #: waydroid_helper/instance_detail_page.py:440
+#: waydroid_helper/ui/instance_detail_page.py:222
 msgid "Open"
 msgstr "打开"
 
@@ -455,39 +464,39 @@ msgstr "默认输入处理器"
 msgid "Configure default keyboard and mouse input behavior"
 msgstr "配置默认键盘和鼠标输入行为"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:106
+#: waydroid_helper/ui/mapper_input_rows.py:34
 msgid "Keyboard Inject Mode"
 msgstr "键盘注入模式"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:107
+#: waydroid_helper/ui/mapper_input_rows.py:35
 msgid "Keyboard injection mode"
 msgstr "键盘输入注入模式"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:110
+#: waydroid_helper/ui/mapper_input_rows.py:31
 msgid "Mixed"
 msgstr "混合"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:111
+#: waydroid_helper/ui/mapper_input_rows.py:31
 msgid "Text"
 msgstr "文本"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:112
+#: waydroid_helper/ui/mapper_input_rows.py:31
 msgid "Raw"
 msgstr "原始"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:120
+#: waydroid_helper/ui/mapper_input_rows.py:18
 msgid "Natural Scroll"
 msgstr "自然滚动"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:121
+#: waydroid_helper/ui/mapper_input_rows.py:19
 msgid "Use natural mouse wheel scrolling"
 msgstr "使用鼠标自然滚动"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:132
+#: waydroid_helper/ui/mapper_input_rows.py:22
 msgid "Mouse Hover"
 msgstr "鼠标 hover"
 
-#: waydroid_helper/key_mapping_preference_dialog.py:133
+#: waydroid_helper/ui/mapper_input_rows.py:23
 msgid "Enabling hover may affect key mapping"
 msgstr "开启 hover 可能影响按键映射"
 
@@ -2748,17 +2757,13 @@ msgstr "从浅扣触点拖到深扣触点，再扣一下要绑定的扳机"
 msgid "Trigger thresholds"
 msgstr "扳机触发阈值"
 
-#: waydroid_helper/instance_detail_page.py:394
-msgid "Embedded Waydroid window (experimental)"
-msgstr "Waydroid 内嵌窗口（测试版）"
+#: waydroid_helper/ui/instance_detail_page.py:219
+msgid "Key Mapping Window"
+msgstr "按键映射窗口"
 
 #: waydroid_helper/instance_detail_page.py:395
 msgid "Use Android and its key mappings together in a Casilda window."
 msgstr "在同一个 Casilda 窗口中显示 Android 画面并使用按键映射。"
-
-#: waydroid_helper/instance_detail_page.py:397
-msgid "Try embedded window"
-msgstr "试用内嵌窗口"
 
 #: waydroid_helper/instance_detail_page.py:541
 #, python-format

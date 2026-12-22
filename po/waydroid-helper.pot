@@ -33,6 +33,14 @@ msgstr ""
 msgid "_Preferences"
 msgstr ""
 
+#: waydroid_helper/ui/window.py:75
+msgid "Preferences"
+msgstr ""
+
+#: waydroid_helper/ui/window.py:68
+msgid "Show legacy key mapping window in instance details"
+msgstr ""
+
 #: waydroid_helper/window.py:91
 msgid "_About waydroid-helper"
 msgstr ""
@@ -119,8 +127,8 @@ msgstr ""
 msgid "Key Mapper"
 msgstr ""
 
-#: waydroid_helper/instance_detail_page.py:359
-msgid "Key Mapping Window"
+#: waydroid_helper/ui/instance_detail_page.py:176
+msgid "Key Mapping Window (Legacy)"
 msgstr ""
 
 #: waydroid_helper/instance_detail_page.py:361
@@ -134,6 +142,7 @@ msgstr ""
 #: waydroid_helper/instance_detail_page.py:377
 #: waydroid_helper/instance_detail_page.py:434
 #: waydroid_helper/instance_detail_page.py:440
+#: waydroid_helper/ui/instance_detail_page.py:222
 msgid "Open"
 msgstr ""
 
@@ -443,39 +452,39 @@ msgstr ""
 msgid "Configure default keyboard and mouse input behavior"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:106
+#: waydroid_helper/ui/mapper_input_rows.py:34
 msgid "Keyboard Inject Mode"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:107
+#: waydroid_helper/ui/mapper_input_rows.py:35
 msgid "Keyboard injection mode"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:110
+#: waydroid_helper/ui/mapper_input_rows.py:31
 msgid "Mixed"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:111
+#: waydroid_helper/ui/mapper_input_rows.py:31
 msgid "Text"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:112
+#: waydroid_helper/ui/mapper_input_rows.py:31
 msgid "Raw"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:120
+#: waydroid_helper/ui/mapper_input_rows.py:18
 msgid "Natural Scroll"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:121
+#: waydroid_helper/ui/mapper_input_rows.py:19
 msgid "Use natural mouse wheel scrolling"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:132
+#: waydroid_helper/ui/mapper_input_rows.py:22
 msgid "Mouse Hover"
 msgstr ""
 
-#: waydroid_helper/key_mapping_preference_dialog.py:133
+#: waydroid_helper/ui/mapper_input_rows.py:23
 msgid "Enabling hover may affect key mapping"
 msgstr ""
 
@@ -2290,16 +2299,12 @@ msgstr ""
 msgid "Trigger thresholds"
 msgstr ""
 
-#: waydroid_helper/instance_detail_page.py:394
-msgid "Embedded Waydroid window (experimental)"
+#: waydroid_helper/ui/instance_detail_page.py:219
+msgid "Key Mapping Window"
 msgstr ""
 
 #: waydroid_helper/instance_detail_page.py:395
 msgid "Use Android and its key mappings together in a Casilda window."
-msgstr ""
-
-#: waydroid_helper/instance_detail_page.py:397
-msgid "Try embedded window"
 msgstr ""
 
 #: waydroid_helper/instance_detail_page.py:541

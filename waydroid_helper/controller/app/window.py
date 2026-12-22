@@ -65,7 +65,7 @@ from waydroid_helper.controller.ui.menus import ContextMenuManager
 from waydroid_helper.controller.ui.styles import StyleManager
 from waydroid_helper.controller.widgets.factory import WidgetFactory
 from waydroid_helper.controller.widgets.spec import EditingContext, Placement
-from waydroid_helper.util import AdbHelper, logger
+from waydroid_helper.util import AdbHelper, connect_weakly, logger
 
 if TYPE_CHECKING:
     from waydroid_helper.controller.widgets.base import BaseWidget
@@ -210,13 +210,7 @@ class MappingWindow(Adw.Window):
         )
         self.key_mapping_manager = KeyMappingManager(self.event_bus)
         self.config = RootConfig()
-        # Handlers receive an immutable snapshot so controller input processing
-        # stays independent from the persistence backend and from live UI state.
-        default_handler_config = DefaultHandlerRuntimeConfig(
-            keyboard_inject_mode=self.config.default_handler.keyboard_inject_mode,
-            mouse_natural_scroll=self.config.default_handler.mouse_natural_scroll,
-            mouse_hover=self.config.default_handler.mouse_hover,
-        )
+        self.config.bind_default_handler()
         self.server = Server("127.0.0.1", self.event_bus, self.screen_geometry)
         self.runtime_context = ControllerRuntimeContext(
             event_bus=self.event_bus,
@@ -227,7 +221,7 @@ class MappingWindow(Adw.Window):
             key_mapping_service=self.key_mapping_manager,
             is_edit_mode=lambda: self.current_mode == self.EDIT_MODE,
             pointer_input_ownership=self.pointer_input_ownership,
-            default_handler_config=default_handler_config,
+            default_handler_config=self._input_defaults(),
             pointer_platform=self.pointer_platform.get,
             schedule_after_control_barrier=self.server.schedule_after_barrier,
         )
@@ -280,6 +274,7 @@ class MappingWindow(Adw.Window):
             is_only_touch=self.server.is_only_touch,
             read_input_windows=self.adb.read_input_windows,
         )
+        connect_weakly(self.config.default_handler, "notify", self._on_input_defaults_changed)
         self.event_handler_chain.add_handler(self.key_mapping_handler)
         self.event_handler_chain.add_handler(self.default_handler)
 
@@ -339,6 +334,18 @@ class MappingWindow(Adw.Window):
             subscriber=self,
         )
         self.start_window()
+
+    def _input_defaults(self) -> DefaultHandlerRuntimeConfig:
+        # Keep GSettings and mutable UI objects out of the input handlers.
+        defaults = self.config.default_handler
+        return DefaultHandlerRuntimeConfig(
+            keyboard_inject_mode=defaults.keyboard_inject_mode,
+            mouse_natural_scroll=defaults.mouse_natural_scroll,
+            mouse_hover=defaults.mouse_hover,
+        )
+
+    def _on_input_defaults_changed(self, *_args) -> None:
+        self.default_handler.apply_config(self._input_defaults())
 
     def control_display(self) -> str | None:
         return None

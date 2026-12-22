@@ -43,6 +43,10 @@
     <key name="is-fullscreen" type="b">
       <default>false</default>
     </key>
+    <key name="show-legacy-key-mapping-window" type="b">
+      <default>false</default>
+      <summary>Show the legacy key mapping window entry in instance details</summary>
+    </key>
     <key name="key-mapping-config-migrated" type="b">
       <default>false</default>
       <summary>Whether the legacy key mapping window configuration was migrated</summary>

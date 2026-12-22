@@ -13,6 +13,7 @@ waydroid_helper/waydroid.py
 waydroid_helper/ui/gsf_retriever.py
 waydroid_helper/model_controller.py
 waydroid_helper/ui/key_mapping_preference_dialog.py
+waydroid_helper/ui/mapper_input_rows.py
 waydroid_helper/controller/app/gamepad_preview.py
 waydroid_helper/controller/app/gamepad_settings.py
 waydroid_helper/ui/gpu_combo_row.py

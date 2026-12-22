@@ -19,7 +19,7 @@ from waydroid_helper.controller.core.handler.event_handlers import (
     EventHandlerPriority, InputEvent, InputEventHandler, InputEventSource, InputEventType,
     InputModifierState,
 )
-from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
+from waydroid_helper.controller.core.runtime import ControllerRuntimeContext, DefaultHandlerRuntimeConfig
 
 
 class DefaultEventHandler(InputEventHandler):
@@ -48,18 +48,13 @@ class DefaultEventHandler(InputEventHandler):
         # 可配置的默认行为
         self.key_mappings: dict[str, Callable[[InputEvent], None]] = {}
         self.mouse_mappings: dict[int, Callable[[InputEvent], None]] = {}
-        default_config = runtime_context.default_handler_config
-        self.keyboard_handler: KeyboardDefault = KeyboardDefault(
-            runtime_context.event_bus,
-            self._resolve_keyboard_inject_mode(default_config.keyboard_inject_mode),
-        )
+        self.keyboard_handler = KeyboardDefault(runtime_context.event_bus)
         self.mouse_handler: MouseDefault = MouseDefault(
             runtime_context.event_bus,
             runtime_context.screen_geometry,
-            natural_scroll=default_config.mouse_natural_scroll,
-            mouse_hover=default_config.mouse_hover,
             read_input_windows=read_input_windows,
         )
+        self.apply_config(runtime_context.default_handler_config)
         self.touch_handler = TouchDefault(runtime_context, is_only_touch)
         self.handler_map: dict[InputEventType | str, Callable[[InputEvent], bool]] = {
             InputEventType.KEY_PRESS: self._handle_default_key_press,
@@ -70,6 +65,15 @@ class DefaultEventHandler(InputEventHandler):
             InputEventType.MOUSE_SCROLL: self._handle_default_mouse_scroll,
             InputEventType.MOUSE_ZOOM: self._handle_default_mouse_zoom,
         }
+
+    def apply_config(self, config: DefaultHandlerRuntimeConfig) -> None:
+        # Update in place so held keys still release with their original
+        # keycodes and active mouse gestures keep their pointer state.
+        self.keyboard_handler.inject_mode = self._resolve_keyboard_inject_mode(
+            config.keyboard_inject_mode
+        )
+        self.mouse_handler.natural_scroll = config.mouse_natural_scroll
+        self.mouse_handler.mouse_hover = config.mouse_hover
 
     def _resolve_keyboard_inject_mode(self, config_value: str) -> KeyInjectMode:
         inject_mode = KeyInjectMode.from_config_value(config_value)

@@ -116,7 +116,7 @@ meson setup --prefix /usr build
 sudo ninja -C build install
 ```
 
-Meson 选项 `embedded_window` 和 `gamepad` 默认为 `auto`，传入 `-Dembedded_window=enabled` 或 `-Dgamepad=enabled` 可强制启用对应功能，设为 `disabled` 可关闭（详见 [Casilda 内嵌窗口（测试版）](#casilda-内嵌窗口测试版)）。
+Meson 选项 `embedded_window` 和 `gamepad` 默认为 `auto`，传入 `-Dembedded_window=enabled` 或 `-Dgamepad=enabled` 可强制启用对应功能，设为 `disabled` 可关闭（详见 [Casilda 内嵌窗口](#casilda-内嵌窗口)）。
 
 重新构建已有的安装：
 
@@ -126,9 +126,9 @@ meson compile -C build
 sudo meson install -C build --no-rebuild
 ```
 
-## Casilda 内嵌窗口（测试版）
+## Casilda 内嵌窗口
 
-在实例详情的“按键映射器”中点击“试用内嵌窗口”，即可在同一个窗口中使用 Android 和按键映射。也可以运行 `waydroid-helper --emulator`。如果默认会话正在运行，窗口会先询问是否重启该会话。关闭内嵌窗口会停止它启动的会话。
+在实例详情的“按键映射器”中，点击“按键映射窗口”旁的“打开”，即可在同一个窗口中使用 Android 和按键映射。也可以运行 `waydroid-helper --emulator`。如果默认会话正在运行，窗口会先询问是否重启该会话。关闭内嵌窗口会停止它启动的会话。
 
 内嵌窗口使用 [Waydroid Helper 维护的 Casilda 分支](https://github.com/waydroid-helper/casilda)，基于 [GNOME GitLab 上的上游 Casilda](https://gitlab.gnome.org/jpu/casilda) 1.6.0，构建时固定到具体提交。
 
