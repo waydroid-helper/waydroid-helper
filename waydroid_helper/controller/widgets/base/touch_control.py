@@ -67,7 +67,7 @@ class TouchControl(BaseWidget):
         width=100,
         height=100,
         text="",
-        default_keys=None,
+        binding_rows=None,
         *,
         runtime_context
     ):
@@ -78,7 +78,7 @@ class TouchControl(BaseWidget):
             height,
             self.WIDGET_NAME,
             text,
-            default_keys,
+            binding_rows,
             min_width=self.MIN_WIDTH,
             min_height=self.MIN_HEIGHT,
             runtime_context=runtime_context,

@@ -9,14 +9,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Protocol
 
-from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType, WidgetPlacement
+from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
 from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.base.edit_interaction import is_drag, resize_cursor
 from waydroid_helper.util.numeric import clamp
 
 
 if TYPE_CHECKING:
-    from waydroid_helper.controller.widgets.base import BaseWidget
+    from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
 
 
 class WorkspaceHost(Protocol):
@@ -27,9 +27,7 @@ class WorkspaceHost(Protocol):
     window, keeping unrelated window services outside the workspace boundary.
     """
 
-    def create_widget_at_position(self, widget: BaseWidget, x: int, y: int) -> None: ...
-
-    def unregister_widget_key_mapping(self, widget: BaseWidget) -> bool: ...
+    def queue_editor_refresh(self) -> None: ...
 
     def fixed_move(self, widget: BaseWidget, x: int, y: int) -> None: ...
 
@@ -53,19 +51,10 @@ class WorkspaceManager:
 
         self._reset_interaction()
         self.event_bus.subscribe(
-            EventType.CREATE_WIDGET,
-            self._on_create_widget_requested,
-            subscriber=self,
-        )
-        self.event_bus.subscribe(
             EventType.DELETE_WIDGET,
             self._on_delete_widget_requested,
             subscriber=self,
         )
-
-    def _on_create_widget_requested(self, event: Event[WidgetPlacement]):
-        placement = event.data
-        self.host.create_widget_at_position(placement.widget, placement.x, placement.y)
 
     def _on_delete_widget_requested(self, event: Event[BaseWidget]):
         self.delete_specific_widget(event.data)
@@ -97,6 +86,10 @@ class WorkspaceManager:
 
     def _begin_drag(self, x, y):
         widget = self.selected_widget
+        # Sibling order is saved in the profile. Merely focusing a keycap
+        # must not change it, even if the attempted binding is rejected.
+        if widget.get_next_sibling():
+            widget.insert_after(self.fixed, self.fixed.get_last_child())
         start = self.interaction_start_x, self.interaction_start_y
         local = self.global_to_local_coords(widget, *start)
         if self.pending_resize_direction:
@@ -172,11 +165,6 @@ class WorkspaceManager:
         widget.set_selected(True)
         if widget.get_parent() is not self.fixed:
             return
-        # Reorder siblings without unparenting. Removing the pressed GTK widget
-        # here cancels its gesture sequence and loses its key capture focus.
-        if widget.get_next_sibling():
-            widget.insert_after(self.fixed, self.fixed.get_last_child())
-
         # The original overlay binds a whole control region on double-click.
         # The embedded editor reserves a single stationary keycap click for
         # binding so users can still drag a control by its body.
@@ -197,11 +185,8 @@ class WorkspaceManager:
             )
         if self._resizer and not self.pending_resize_direction and not self.pending_sub_handle:
             self.pending_resize_direction = self._resizer.check_resize_direction(local_x, local_y)
-        if self.pending_resize_direction:
-            if self._editor:
-                self._editor.finish_editing()
-            return
-        widget.on_widget_clicked(local_x, local_y)
+        if self.pending_resize_direction and self._editor:
+            self._editor.finish_editing()
 
     def get_widget_at_position(self, x, y) -> BaseWidget | None:
         """获取指定位置的组件"""
@@ -262,11 +247,8 @@ class WorkspaceManager:
         if widget and widget.get_parent() == self.fixed:
             if self.selected_widget is widget:
                 self.clear_interaction_state()
-            # Unmapping can commit the last captured key. Unsubscribe after
-            # that commit so deletion cannot leave a live binding behind.
             self.fixed.remove(widget)
             widget.on_delete()
-            self.host.unregister_widget_key_mapping(widget)
 
     def cleanup(self):
         """清理WorkspaceManager的资源，包括事件订阅"""
@@ -276,6 +258,8 @@ class WorkspaceManager:
 
     def clear_interaction_state(self):
         """Release any active grip on pointer-up, deselection or cancellation."""
+        if self.dragging_widget or self.resize_direction or self._dragging_handle:
+            self.host.queue_editor_refresh()
         if self.resize_direction:
             self._resizer.on_resize_release()
         elif self._dragging_handle:

@@ -88,7 +88,7 @@ class KeyMappingPreferenceDialog(Dialog):
             title=_("Default Input Handler"),
             description=_("Configure default keyboard and mouse input behavior"),
         )
-        add_mapper_input_rows(input_group, self.config.default_handler)
+        add_mapper_input_rows(input_group, self.config.mapper_input)
         preferences_page.add(input_group)
 
         # Cage 设置组

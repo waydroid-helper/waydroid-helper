@@ -13,29 +13,20 @@ from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.core.utils import timed_steps
 from waydroid_helper.controller.widgets.base import control_art as art
 
-from waydroid_helper.controller.widgets.components.cancel_casting import \
-    CancelCasting
 from waydroid_helper.util.log import logger
 from gi.repository import Gtk
 
 from waydroid_helper.controller.android.input import AMotionEventAction
-from waydroid_helper.controller.core.event_bus import CircleProjection, WidgetPlacement
+from waydroid_helper.controller.core.event_bus import CircleProjection
+from waydroid_helper.controller.bindings import BindingRows
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
     Event,
     EventType,
-    KeyCombination,
 )
 from waydroid_helper.controller.widgets.base.touch_control import PositionedTouchControl
-from waydroid_helper.controller.core.handler.event_handlers import (
-    InputEvent,
-    InputEventType,
-)
-from waydroid_helper.controller.widgets.config import (create_dropdown_config,
-                                                       create_slider_config,
-                                                       create_switch_config)
-from waydroid_helper.controller.widgets.decorators import (Editable, Resizable,
-                                                           ResizableDecorator)
+from waydroid_helper.controller.core.key_mapping import Activation
+from waydroid_helper.controller.widgets.config import create_dropdown_config, create_slider_config
 from waydroid_helper.util.numeric import clamp
 
 class SkillState(Enum):
@@ -56,8 +47,6 @@ class CastTiming(Enum):
     MANUAL = "manual"  # 手动释放
 
 
-@Editable
-@Resizable(resize_strategy=ResizableDecorator.RESIZE_CENTER)
 class SkillCasting(PositionedTouchControl):
     """技能释放按钮组件 - 圆形半透明按钮"""
 
@@ -78,17 +67,6 @@ class SkillCasting(PositionedTouchControl):
     MAPPING_MODE_HEIGHT = 30
     _PROJECTION_KEYS = ("circle_radius", "tilt_angle", "camera_fov", "origin_x", "origin_y")
 
-    cancel_button_widget = {"widget": None}
-    cancel_button_config = create_switch_config(
-        key="enable_cancel_button",
-        label=pgettext("Controller Widgets", "Enable Cancel Button"),
-        value=False,
-        description=pgettext(
-            "Controller Widgets",
-            "Enable a cancel casting button that can interrupt ongoing skill casting",
-        ),
-    )
-
     @property
     def MAPPING_MODE_WIDTH(self):
         return self._mapping_label_width()
@@ -100,7 +78,7 @@ class SkillCasting(PositionedTouchControl):
         width: int = 150,
         height: int = 150,
         text: str = "",
-        default_keys: set[KeyCombination] | None = None,
+        binding_rows: BindingRows | None = None,
         *,
         runtime_context: ControllerRuntimeContext,
     ):
@@ -112,14 +90,13 @@ class SkillCasting(PositionedTouchControl):
             min(width, height),
             pgettext("Controller Widgets", "Skill Casting"),
             text,
-            default_keys,
+            binding_rows,
             min_width=25,
             min_height=25,
             runtime_context=runtime_context,
         )
 
         self._skill_state = SkillState.INACTIVE
-        self._cursor_position = (0, 0)
         self._current_position = (self.center_x, self.center_y)
         self._current_task: asyncio.Task[None] | None = None
         self._key_released_during_moving = False
@@ -134,34 +111,30 @@ class SkillCasting(PositionedTouchControl):
         # 监听选中状态变化，用于圆形绘制通知
         self.connect("notify::is-selected", self._update_circle_overlay)
 
-        self.event_bus.subscribe(EventType.MOUSE_MOTION, self._on_mouse_motion, subscriber=self)
         self.event_bus.subscribe(EventType.CANCEL_CASTING, self._on_cancel_casting, subscriber=self)
 
-    @property
-    def is_reentrant(self) -> bool:
-        return self.get_config_value("cast_timing") == CastTiming.IMMEDIATE.value
-
-    def _on_mouse_motion(self, event: Event[InputEvent]) -> None:
-        position = event.data.position
-        if position is None:
-            return
-        # Every placed skill sees the same cursor stream. Remember the latest
-        # position for the next press, but only project it while steering a
-        # live contact. A timed move keeps the target captured at key-down.
-        self._cursor_position = position
+    def on_pointer_motion(self, position: tuple[int, int]) -> None:
         if self._skill_state in (SkillState.ACTIVE, SkillState.LOCKED):
             self._current_position = self._map_circle_to_circle(*position)
             self._emit_touch_event(AMotionEventAction.MOVE, replaceable=True)
 
-    def on_key_triggered(
-        self, key_combination: KeyCombination | None = None, event: InputEvent | None = None
-    ) -> bool:
-        if event is None or event.event_type != InputEventType.KEY_PRESS:
-            return False
+    def on_key_triggered(self, event: "Activation") -> bool:
         if self._skill_state == SkillState.LOCKED:
             self.stop_gesture()
-        elif self._skill_state == SkillState.INACTIVE:
-            target = self._map_circle_to_circle(*self._cursor_position)
+            return True
+        if self._cancel_target_position is not None:
+            # Finish at the cancel button before starting the next cast.
+            self._current_position = self._cancel_target_position
+            self._emit_touch_event(AMotionEventAction.MOVE)
+            self.stop_gesture()
+        elif (
+            self._key_released_during_moving
+            and self.get_config_value("cast_timing") == CastTiming.ON_RELEASE.value
+        ):
+            # A quick second press finishes the preceding short cast first.
+            self.stop_gesture()
+        if self._skill_state == SkillState.INACTIVE:
+            target = self._map_circle_to_circle(*event.position)
             if self.pointer_id_manager.allocate(self) is None:
                 return False
             # GTK may deliver the release before the event loop starts the
@@ -173,28 +146,25 @@ class SkillCasting(PositionedTouchControl):
             self._current_task = asyncio.create_task(self._move_to_target(target))
         return True
 
-    def on_key_released(
-        self, key_combination: KeyCombination | None = None, event: InputEvent | None = None
-    ) -> bool:
+    def on_key_released(self, event: "Activation") -> None:
         if self._skill_state == SkillState.ACTIVE:
             self.stop_gesture()
         elif self._skill_state == SkillState.MOVING:
             self._key_released_during_moving = True
-        return True
 
     def _on_cancel_casting(self, event: Event[tuple[float, float]]) -> None:
-        target = event.data
-        if self._skill_state == SkillState.MOVING:
-            # Finish the initial stroke before moving to the cancel button.
-            self._cancel_target_position = target
-        elif self._skill_state in (SkillState.ACTIVE, SkillState.LOCKED):
+        if self._skill_state in (SkillState.INACTIVE, SkillState.CANCELING):
+            return
+        # A moving cast finishes its initial stroke before the cancel stroke.
+        self._cancel_target_position = event.data
+        if self._skill_state != SkillState.MOVING:
             self._skill_state = SkillState.CANCELING
-            self._current_task = asyncio.create_task(self._move_to_target(target))
+            self._current_task = asyncio.create_task(self._move_to_target(event.data))
 
     async def _move_to_target(self, target: tuple[float, float]) -> None:
         try:
             await self._smooth_move_to_target(target)
-            if self._cancel_target_position is not None:
+            if self._skill_state == SkillState.MOVING and self._cancel_target_position is not None:
                 self._skill_state = SkillState.CANCELING
                 await self._smooth_move_to_target(self._cancel_target_position)
 
@@ -339,8 +309,6 @@ class SkillCasting(PositionedTouchControl):
             ),
         )
 
-        # 添加取消施法按钮配置
-
         self.add_config_item(circle_radius_config)
         self._radius_config = circle_radius_config
         self.add_config_item(tilt_angle_config)
@@ -348,50 +316,15 @@ class SkillCasting(PositionedTouchControl):
         self.add_config_item(origin_x_config)
         self.add_config_item(origin_y_config)
         self.add_config_item(cast_timing_config)
-        self.add_config_item(self.cancel_button_config)
 
         for key in self._PROJECTION_KEYS:
             self.add_config_change_callback(key, self._on_projection_changed)
-        self.add_config_change_callback(
-            "enable_cancel_button", self._on_cancel_button_config_changed
-        )
 
     def _on_projection_changed(self, key, value, restoring):
         if self.is_selected:
             self._update_circle_overlay()
         if key == "circle_radius":
             self.queue_draw()
-
-    def _on_cancel_button_config_changed(self, key, value, restoring):
-        if not restoring:
-            if value:
-                self._enable_cancel_button()
-            else:
-                self._disable_cancel_button()
-
-    def _enable_cancel_button(self):
-        """启用取消施法按钮"""
-        if self.cancel_button_widget["widget"] is not None:
-            return
-
-        w, h = self.screen_geometry.get_host_resolution()
-        # 发送事件通知window创建取消按钮
-        placement = WidgetPlacement(
-            CancelCasting(runtime_context=self.runtime_context), 0.8 * w, h / 2
-        )
-        self.event_bus.emit(Event(EventType.CREATE_WIDGET, self, placement))
-        self.cancel_button_widget["widget"] = placement.widget
-
-    def _disable_cancel_button(self):
-        """禁用取消施法按钮"""
-        if self.cancel_button_widget["widget"] is None:
-            return
-
-        # 发送事件通知window删除取消按钮
-        self.event_bus.emit(
-            Event(EventType.DELETE_WIDGET, self, self.cancel_button_widget["widget"])
-        )
-        self.cancel_button_widget["widget"] = None
 
     def _update_circle_overlay(self, *_args):
         circle_data = None

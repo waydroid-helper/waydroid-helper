@@ -67,7 +67,6 @@ class TriggerSlider(TriggerPath):
 
 class DualStageTrigger(TriggerPath):
     SPEC = SPECS["dualstagetrigger"]
-    DEFAULT_TRIGGER = "Pad_LT"
     WIDGET_NAME = _("Dual-stage trigger")
     WIDGET_DESCRIPTION = _("Hold the first point on a soft pull and add the second point on a full pull.")
     PLACEMENT_HINT = _("Drag from the soft-pull target to the full-pull target, then squeeze the trigger")

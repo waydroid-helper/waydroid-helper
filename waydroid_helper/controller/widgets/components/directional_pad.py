@@ -3,21 +3,21 @@ from __future__ import annotations
 import asyncio
 from enum import Enum
 from gettext import gettext as _, pgettext
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.widgets.base import control_art as art
 
-from waydroid_helper.controller.core.handler.event_handlers import InputEvent
+from waydroid_helper.controller.core.key_mapping import Activation
 
 if TYPE_CHECKING:
     from cairo import Context, Surface
     from waydroid_helper.controller.widgets.base.base_widget import EditableRegion
 
 from waydroid_helper.controller.android.input import AMotionEventAction
+from waydroid_helper.controller.bindings import BindingRows
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
-    KeyCombination,
 )
 from waydroid_helper.controller.widgets.base.touch_control import PositionedTouchControl
 from waydroid_helper.controller.core.event_bus import Event, EventType
@@ -27,8 +27,6 @@ from waydroid_helper.controller.widgets.config import (
     create_dropdown_config,
     create_slider_config,
 )
-from waydroid_helper.controller.widgets.decorators import (Editable, Resizable,
-                                                           ResizableDecorator)
 from waydroid_helper.util.log import logger
 
 class MovementMode(Enum):
@@ -37,9 +35,6 @@ class MovementMode(Enum):
     PAN = "pan"
 
 
-# 使用带参数的 Resizable 装饰器，设置中心缩放策略
-@Resizable(resize_strategy=ResizableDecorator.RESIZE_CENTER)
-@Editable(max_keys=1)
 class DirectionalPad(PositionedTouchControl):
     """方向键组件"""
 
@@ -57,10 +52,6 @@ class DirectionalPad(PositionedTouchControl):
         "Drag and place it onto the game's movement wheel to control walking direction. After assigning keys, drag the dotted frame to resize the button; make sure the blue frame of the directional pad matches the size of the game wheel.",
     )
 
-    # 方向常量
-    DIRECTIONS = ["up", "down", "left", "right"]
-    DEFAULT_KEYS = {"up": "W", "down": "S", "left": "A", "right": "D"}
-
     def __init__(
         self,
         x: int = 0,
@@ -68,7 +59,7 @@ class DirectionalPad(PositionedTouchControl):
         width: int = 150,
         height: int = 150,
         text: str = "",
-        direction_keys: dict[str, KeyCombination | None] | None = None,
+        binding_rows: BindingRows | None = None,
         *,
         runtime_context: ControllerRuntimeContext,
     ):
@@ -79,19 +70,13 @@ class DirectionalPad(PositionedTouchControl):
             min(width, height),
             pgettext("Controller Widgets", "Directional Pad"),
             text,
+            binding_rows,
             min_width=60,
             min_height=60,
             runtime_context=runtime_context,
         )
-        self.direction_keys: dict[str, KeyCombination | None] = dict.fromkeys(self.DIRECTIONS)
-        if direction_keys is None:
-            self._set_default_keys()
-        else:
-            self.direction_keys = {direction: direction_keys[direction] for direction in self.DIRECTIONS}
-        self._update_final_keys()
-
         self.pressed_directions: dict[str, bool] = {
-            direction: False for direction in self.DIRECTIONS
+            direction: False for direction in self.SPEC.rows
         }
 
         self._joystick_active = False
@@ -129,7 +114,7 @@ class DirectionalPad(PositionedTouchControl):
         )
         self.config_manager.set_visible("pan_speed", False)
         self.add_config_change_callback("movement_mode", lambda key, value, restoring: self.set_movement_mode(value))
-        self.swipehold_radius_factor = 1
+        self.swipehold_radius_factor = 1.0
 
         self.event_bus.subscribe(EventType.SWIPEHOLD_RADIUS, self.on_swipehold_radius_changed, subscriber=self)
     
@@ -265,15 +250,6 @@ class DirectionalPad(PositionedTouchControl):
         for direction in self.pressed_directions:
             self.pressed_directions[direction] = False
 
-    def _set_default_keys(self):
-        """为未设置的方向设置默认按键"""
-        for direction in self.DIRECTIONS:
-            if not self.direction_keys[direction]:
-                key_name = self.DEFAULT_KEYS[direction]
-                key = self.key_registry.get_by_name(key_name)
-                if key:
-                    self.direction_keys[direction] = KeyCombination([key])
-
     @staticmethod
     def _button_centers(x: float, y: float, distance: float) -> dict[str, tuple[float, float]]:
         return {
@@ -293,44 +269,9 @@ class DirectionalPad(PositionedTouchControl):
                 "id": direction,
                 "name": f"{direction}方向",
                 "bounds": (int(x - size), int(y - size), int(size * 2), int(size * 2)),
-                "get_keys": self._make_key_getter(direction),
-                "set_keys": self._make_key_setter(direction),
             }
             for direction, (x, y) in centers.items()
         ]
-
-    def _make_key_getter(self, direction: str):
-        """为指定方向创建按键获取函数"""
-
-        def get_keys() -> set[KeyCombination]:
-            key = self.direction_keys.get(direction)
-            return {key} if key else set()
-
-        return get_keys
-
-    def _make_key_setter(self, direction: str) -> Callable[[set[KeyCombination]], None]:
-        """为指定方向创建按键设置函数"""
-
-        def set_keys(keys: set[KeyCombination]):
-            # 设置对应方向的按键（取第一个，因为现在只支持单个按键）
-            if keys:
-                self.direction_keys[direction] = next(iter(keys))
-            else:
-                self.direction_keys[direction] = None
-
-            self._update_final_keys()
-
-            # 重绘以更新显示
-            self.queue_draw()
-
-        return set_keys
-
-    def _update_final_keys(self):
-        """Publish the union for the next subscription reconciliation."""
-        self.set_default_keys({key for key in self.direction_keys.values() if key is not None})
-
-    def get_layout_binding_rows(self) -> dict[str, set[KeyCombination]]:
-        return {name: {key} if key else set() for name, key in self.direction_keys.items()}
 
     def draw_text_content(self, cr: "Context[Surface]", width: int, height: int):
         """重写文本绘制 - 显示按键映射信息"""
@@ -352,7 +293,7 @@ class DirectionalPad(PositionedTouchControl):
 
         centers = self._button_centers(center_x, center_y, button_radius)
         for direction, (x, y) in centers.items():
-            key = self.direction_keys[direction]
+            key = next(iter(self.binding_rows[direction]), None)
 
             # 只绘制按键文字，不绘制按钮背景和边框
             key_text = key.format_keycap(self.key_registry.keycap_labels) if key else "?"
@@ -366,57 +307,19 @@ class DirectionalPad(PositionedTouchControl):
                 size = 6
             art.caption(cr, x, y, key_text, size, (1, 1, 1, 0.9))
 
-    def get_direction_from_key(self, key_combination: KeyCombination) -> str | None:
-        """根据按键组合获取对应的方向"""
-        for direction, key in self.direction_keys.items():
-            if key == key_combination:
-                return direction
-        return None
-
-    def on_key_triggered(self, key_combination: KeyCombination | None = None, event: "InputEvent | None" = None) -> bool:
-        """当映射的按键被触发时的行为 - 根据按键确定方向"""
-        if not key_combination:
+    def on_key_triggered(self, event: Activation) -> bool:
+        self.pressed_directions[event.row] = True
+        if not self._update_gesture():
+            self.pressed_directions[event.row] = False
             return False
+        return True
 
-        direction = self.get_direction_from_key(key_combination)
-        if direction:
-            self.pressed_directions[direction] = True
-            if not self._update_gesture():
-                self.pressed_directions[direction] = False
-                return False
-
-            # 这里可以调用具体的方向处理方法
-            self.on_direction_triggered(direction, key_combination)
-            return True
+    def on_key_released(self, event: Activation) -> None:
+        self.pressed_directions[event.row] = False
+        if any(self.pressed_directions.values()):
+            self._update_gesture()
         else:
-            return False
-
-    def on_key_released(self, key_combination: KeyCombination | None = None, event: "InputEvent | None" = None) -> bool:
-        """当映射的按键被弹起时的行为 - 根据按键确定方向"""
-        if not key_combination:
-            return False
-
-        direction = self.get_direction_from_key(key_combination)
-        if direction:
-            self.pressed_directions[direction] = False
-
-            if not any(self.pressed_directions.values()):
-                self.stop_gesture()
-            else:
-                self._update_gesture()
-            # 这里可以调用具体的方向处理方法
-            self.on_direction_released(direction, key_combination)
-            return True
-        else:
-            return False
-
-    def on_direction_triggered(self, direction: str, key_combination: KeyCombination):
-        """方向被触发时的具体处理 - 子类可以重写此方法"""
-        pass
-
-    def on_direction_released(self, direction: str, key_combination: KeyCombination):
-        """方向被释放时的具体处理 - 子类可以重写此方法"""
-        pass
+            self.stop_gesture()
 
     def draw_widget_content(self, cr, width, height):
         x, y, radius = width / 2, height / 2, min(width, height) / 2 - 6

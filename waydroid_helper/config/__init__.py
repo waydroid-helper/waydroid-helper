@@ -1,9 +1,9 @@
 from .file_manager import ConfigManager
-from .models import CageConfig, DefaultHandlerConfig, RootConfig
+from .models import CageConfig, MapperInputConfig, RootConfig
 
 __all__ = [
     "ConfigManager",
     "CageConfig",
-    "DefaultHandlerConfig",
+    "MapperInputConfig",
     "RootConfig"
 ]

@@ -906,10 +906,17 @@ index 0000000..f076a9c
 +    }
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java b/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
-index 02e33e1..ece1dbf 100644
+index 02e33e1..8cda7c2 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
-@@ -16,7 +16,6 @@ public class Pointer {
+@@ -10,13 +10,12 @@ public class Pointer {
+     private final long id;
+
+     /**
+-     * Local pointer id, using the lowest possible values to fill the {@link android.view.MotionEvent.PointerProperties PointerProperties}.
++     * Local id for this contact in {@link android.view.MotionEvent.PointerProperties PointerProperties}.
+      */
+     private final int localId;
  
      private Point point;
      private float pressure;
@@ -930,19 +937,54 @@ index 02e33e1..ece1dbf 100644
 -    }
  }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java b/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
-index a12da71..9cb5b1d 100644
+index a12da71..f62f773 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
-@@ -13,7 +13,7 @@ public class PointersState {
+@@ -12,8 +12,9 @@ public class PointersState {
+     public static final int MAX_POINTERS = 10;
  
      private final List<Pointer> pointers = new ArrayList<>();
++    private int nextLocalId;
  
 -    private int indexOf(long id) {
 +    int indexOf(long id) {
          for (int i = 0; i < pointers.size(); ++i) {
              Pointer pointer = pointers.get(i);
              if (pointer.getId() == id) {
-@@ -87,19 +87,18 @@ public class PointersState {
+@@ -34,7 +35,15 @@ public class PointersState {
+     }
+
+     private int nextUnusedLocalId() {
+-        for (int localId = 0; localId < MAX_POINTERS; ++localId) {
++        // Android resamples consecutive MOVE frames by pointer id. Reusing a
++        // lifted finger's id immediately can turn two taps into a drag when
++        // another finger is moving. A new gesture starts with fresh history.
++        if (pointers.isEmpty()) {
++            nextLocalId = 0;
++        }
++        for (int i = 0; i < MAX_POINTERS; ++i) {
++            int localId = nextLocalId;
++            nextLocalId = (nextLocalId + 1) % MAX_POINTERS;
+             if (isLocalIdAvailable(localId)) {
+                 return localId;
+             }
+@@ -56,7 +65,6 @@ public class PointersState {
+             // it's full
+             return -1;
+         }
+-        // id 0 is reserved for mouse events
+         int localId = nextUnusedLocalId();
+         if (localId == -1) {
+             throw new AssertionError("pointers.size() < maxFingers implies that a local id is available");
+@@ -79,7 +87,6 @@ public class PointersState {
+         for (int i = 0; i < count; ++i) {
+             Pointer pointer = pointers.get(i);
+
+-            // id 0 is reserved for mouse events
+             props[i].id = pointer.getLocalId();
+
+             Point point = pointer.getPoint();
+@@ -87,19 +94,18 @@ public class PointersState {
              coords[i].y = point.getY();
              coords[i].pressure = pointer.getPressure();
          }

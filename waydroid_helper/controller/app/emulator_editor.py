@@ -8,6 +8,8 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+from waydroid_helper.controller.shortcuts import Shortcut
+
 
 class EditorSession(ABC):
     """One presentation of an edit transaction owned by a mapper."""
@@ -55,8 +57,8 @@ class EditorSession(ABC):
     def show_menu(self) -> None:
         """Open this mapper's control catalog at the canvas centre."""
 
-    def key(self, val: int, code: int, state: Gdk.ModifierType) -> bool:
-        if val == Gdk.KEY_F1:
+    def key(self, val: int, code: int, state: Gdk.ModifierType, action: Shortcut | None) -> bool:
+        if action == Shortcut.EDIT:
             self.save()
         elif val == Gdk.KEY_Escape:
             self.reset()

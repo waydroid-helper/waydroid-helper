@@ -1,36 +1,53 @@
-"""Editable camera anchor shared by mouse aim and analog camera controls."""
+"""Camera contacts and editable anchors shared by mouse aim and gamepad sticks."""
 
 import math
+import time
 
-from waydroid_helper.controller.core.camera_pan import PanBounds
+from waydroid_helper.controller.android.input import AMotionEventAction as Motion, AMotionEventButtons
+from waydroid_helper.controller.core.camera_pan import (
+    CameraPanSession,
+    DEFAULT_BATCH_INTERVAL_S,
+    PanBounds,
+)
+from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
+from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.base import control_art as art
-from waydroid_helper.controller.widgets.base.decorator_contracts import ResizeAnchor
+from waydroid_helper.controller.widgets.base.touch_control import TouchControl
 from waydroid_helper.controller.widgets.config import create_slider_config
 from waydroid_helper.util.numeric import clamp
 
 
-class PanAnchorMixin(ResizeAnchor):
+class PanControl(TouchControl):
     """Keep the editable knob inside the widget and the touch anchor proportional."""
 
+    PAN_INTERVAL_S = DEFAULT_BATCH_INTERVAL_S
     ANCHOR_CENTER_SNAP_PX = 4.0
     ANCHOR_RADIUS: float
 
-    def _setup_pan_anchor(self, pan_session, cancel_followup) -> None:
-        # Register both interactions together. The knob and the resize handles
-        # must refer to the same proportional anchor throughout a drag.
-        self.resize_anchor = self
-        self.sub_handle = self
-        self._reset_pan_geometry = pan_session.on_geometry_changed
-        self._cancel_anchor_followup = cancel_followup
+    @property
+    def sub_handle(self):
+        return self
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._pan_session = CameraPanSession(self, batch_interval_s=self.PAN_INTERVAL_S)
         self._anchor_drag_offset = (0.0, 0.0)
-        self._resize_anchor_screen = None
-        self._last_geometry = None
+        self._resize_anchor_screen: tuple[float, float] | None = None
+        self._last_geometry: tuple[tuple[int, int], tuple[int, int]] | None = None
         for axis in ("x", "y"):
             name = f"anchor_{axis}"
-            self.add_config_item(create_slider_config(
-                name, f"Anchor {axis.upper()}", 0.5, 0.0, 1.0, 0.001, visible=False,
-            ))
+            self.add_config_item(
+                create_slider_config(
+                    name,
+                    f"Anchor {axis.upper()}",
+                    0.5,
+                    0.0,
+                    1.0,
+                    0.001,
+                    visible=False,
+                )
+            )
             self.add_config_change_callback(name, self._on_anchor_changed)
 
     def _on_anchor_changed(self, *_args):
@@ -88,7 +105,7 @@ class PanAnchorMixin(ResizeAnchor):
             return width / 2.0, height / 2.0
         return self._anchor_local_coords_for_size(width, height)
 
-    def contains_pan_anchor(self, x, y):
+    def do_contains(self, x, y):
         """In camera-pan mode, leave the pan rectangle transparent until selected."""
         if self.mapping_mode:
             return False
@@ -99,9 +116,7 @@ class PanAnchorMixin(ResizeAnchor):
         ax, ay = self._anchor_local_coords_for_size(width, height)
         if math.hypot(x - ax, y - ay) <= self._radius(width, height):
             return True
-        return self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(
-            x, y
-        )
+        return self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(x, y)
 
     def _set_anchor_local_coords(self, local_x, local_y, *, snap_center=False):
         if self.width <= 0 or self.height <= 0:
@@ -141,9 +156,7 @@ class PanAnchorMixin(ResizeAnchor):
     def hit_test_sub_handle(self, x, y):
         if self.mapping_mode or not self._is_look_mode():
             return None
-        if self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(
-            x, y
-        ):
+        if self.is_point_in_delete_button(x, y) or self.is_point_in_settings_button(x, y):
             return None
         ax, ay = self._anchor_local_coords_for_size(self.width, self.height)
         if math.hypot(x - ax, y - ay) <= self._radius(self.width, self.height):
@@ -160,16 +173,17 @@ class PanAnchorMixin(ResizeAnchor):
         if not self._is_look_mode():
             return
         ox, oy = self._anchor_drag_offset
-        self._set_anchor_local_coords(
-            local_x + ox, local_y + oy, snap_center=True
-        )
+        self._set_anchor_local_coords(local_x + ox, local_y + oy, snap_center=True)
 
     def finish_sub_handle_drag(self):
         self._anchor_drag_offset = (0.0, 0.0)
 
     def _look_button_bounds(self, angle):
         return self._edit_controls.bounds_at_angle(
-            self.width, self.height, angle, self._radius(self.width, self.height),
+            self.width,
+            self.height,
+            angle,
+            self._radius(self.width, self.height),
             center=self._anchor_local_coords_for_size(self.width, self.height),
         )
 
@@ -183,17 +197,61 @@ class PanAnchorMixin(ResizeAnchor):
             return super().get_settings_button_bounds()
         return self._look_button_bounds(math.pi / 4)
 
+    def _schedule_pan_followup(self, delay_s: float) -> None:
+        raise NotImplementedError
+
+    def _cancel_pan_followup(self) -> None:
+        raise NotImplementedError
+
+    def schedule_pan_reset(self, generation: int) -> bool:
+        def on_flushed() -> None:
+            delay = self._pan_session.notify_up_flushed(generation, time.monotonic())
+            if delay is not None:
+                self._schedule_pan_followup(delay)
+
+        return self.runtime_context.server.schedule_after_barrier(on_flushed)
+
+    def pan_down(self, px: int, py: int, dev_w: int, dev_h: int) -> bool:
+        if self.pointer_id_manager.allocate(self) is None:
+            return False
+        return self._emit_pan_touch(Motion.DOWN, px, py, dev_w, dev_h)
+
+    def pan_move(self, px: int, py: int, dev_w: int, dev_h: int) -> bool:
+        return self._emit_pan_touch(Motion.MOVE, px, py, dev_w, dev_h)
+
+    def pan_up(self, px: int, py: int, dev_w: int, dev_h: int) -> None:
+        self._emit_pan_touch(Motion.UP, px, py, dev_w, dev_h)
+        self.release_pan_pointer()
+
+    def release_pan_pointer(self) -> None:
+        self.pointer_id_manager.release(self)
+
+    def _emit_pan_touch(self, action: Motion, px: int, py: int, dev_w: int, dev_h: int) -> bool:
+        pointer = self.pointer_id_manager.get_allocated_id(self)
+        if pointer is None:
+            return False
+        up = action == Motion.UP
+        message = InjectTouchEventMsg(
+            action=action,
+            pointer_id=pointer,
+            position=(px, py, dev_w, dev_h),
+            device_resolution=(dev_w, dev_h),
+            pressure=0.0 if up else 1.0,
+            action_button=0 if action == Motion.MOVE else AMotionEventButtons.PRIMARY,
+            buttons=0 if up else AMotionEventButtons.PRIMARY,
+        )
+        self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
+        return True
+
     def _current_pan_bounds(self) -> PanBounds | None:
         host_w, host_h = self.screen_geometry.get_host_resolution()
         if host_w <= 0 or host_h <= 0:
             return None
-        dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(
-            host_w, host_h
-        )
+        dev_w, dev_h = self.screen_geometry.get_device_resolution_for_client(host_w, host_h)
         geometry = ((host_w, host_h), (dev_w, dev_h))
         if self._last_geometry is not None and self._last_geometry != geometry:
-            self._cancel_anchor_followup()
-            self._reset_pan_geometry()
+            self._cancel_pan_followup()
+            self._pan_session.on_geometry_changed()
         self._last_geometry = geometry
 
         # Use the stored proportional anchor directly for Android touch

@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 from gettext import gettext as _
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, TypeVar, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Callable, TypedDict
 
 import gi
 
-from waydroid_helper.controller.widgets.spec import Bindings, EditingContext, WidgetSpec
+from waydroid_helper.controller.bindings import BindingRows, default_rows
+from waydroid_helper.controller.widgets.spec import EditingContext, WidgetSpec
 from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 
 gi.require_version("Gtk", "4.0")
@@ -25,13 +26,9 @@ from waydroid_helper.controller.core.utils import is_point_in_rect
 from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.base.edit_controls import EditControlAction
 from waydroid_helper.controller.widgets.base.editable_widget import EditableWidget
-from waydroid_helper.controller.widgets.base.decorator_contracts import (
-    EditableWidgetBehavior,
-    ResizableWidgetBehavior,
-    ResizeAnchor,
-    SubHandle,
-    WidgetDecoratorBehavior,
-)
+from waydroid_helper.controller.widgets.base.key_capture import KeyCapture
+from waydroid_helper.controller.widgets.base.resize_anchor import ResizeAnchor, SubHandle
+from waydroid_helper.controller.widgets.base.resizer import Resizer
 from waydroid_helper.controller.widgets.base.draw_overlay import snapshot_artwork
 from waydroid_helper.controller.widgets.base.mode_layout import WidgetModeLayout
 from waydroid_helper.controller.widgets.config import (
@@ -42,13 +39,11 @@ from waydroid_helper.controller.widgets.config import (
 
 if TYPE_CHECKING:
     from cairo import Context, Surface
-    from waydroid_helper.controller.core.handler import InputEvent
+    from waydroid_helper.controller.core.key_mapping import Activation
     from waydroid_helper.controller.widgets.config import ConfigItem
-    from waydroid_helper.controller.widgets.decorators.base_decorator import WidgetDecorator
 from cairo import FontSlant, FontWeight
 from waydroid_helper.util.numeric import clamp
 
-WidgetBehaviorT = TypeVar("WidgetBehaviorT", bound=WidgetDecoratorBehavior)
 
 
 class EditableRegion(TypedDict):
@@ -57,11 +52,9 @@ class EditableRegion(TypedDict):
     id: str
     name: str
     bounds: tuple[float, float, float, float]
-    get_keys: Callable[[], set[KeyCombination]]
-    set_keys: Callable[[set[KeyCombination]], None]
 
 
-class BaseWidget(EditableWidget):
+class BaseWidget(EditableWidget, ResizeAnchor):
     """基础可拖动调整大小组件"""
 
     # 组件元数据 - 子类可以覆盖这些属性
@@ -70,7 +63,7 @@ class BaseWidget(EditableWidget):
     WIDGET_DESCRIPTION = "Base widget, providing basic drag and select functionality"
     # Use the control description unless the editor has a more specific next step.
     PLACED_HINT: str | None = None
-    WIDGET_VERSION = "1.3"
+    WIDGET_VERSION = "1.4"
 
     # 映射模式固定尺寸 - 子类可以覆盖这些值
     MAPPING_MODE_WIDTH = 50  # 默认映射模式宽度
@@ -80,13 +73,13 @@ class BaseWidget(EditableWidget):
 
     # 按键映射特性 - 子类可以覆盖这个值
     SPEC: WidgetSpec
-    _behavior_factories: ClassVar[tuple[Callable[[BaseWidget], WidgetDecorator], ...]] = ()
-    is_reentrant = False
+    capture_region: str | None
 
     SETTINGS_PANEL_AUTO_HIDE = True
 
     # 定义GObject属性
     __gtype_name__ = "BaseWidget"
+    __gsignals__ = {"bindings-changed": (GObject.SignalFlags.RUN_LAST, None, ())}
 
     # 添加mapping_mode属性，用于控制绘制样式
     mapping_mode = GObject.Property(type=bool, default=False)
@@ -99,7 +92,7 @@ class BaseWidget(EditableWidget):
         height:int=100,
         title:str="Component",
         text:str="",
-        default_keys:set[KeyCombination]|None=None,
+        binding_rows: BindingRows | None = None,
         min_width:int=100,
         min_height:int=100,
         *,
@@ -124,48 +117,35 @@ class BaseWidget(EditableWidget):
 
         # 按键映射属性
         self.editing_context = EditingContext()
-        self.final_keys: set[KeyCombination] = (
-            set(default_keys) if default_keys else set()
-        )  # 最终保存的按键组合集合
+        self.binding_rows = (
+            default_rows(self.SPEC, runtime_context.key_registry) if binding_rows is None else binding_rows
+        )
 
         # 交互状态
         self.capture_preview: KeyCombination | None = None
-        self.is_dragging:bool = False
-        self.drag_start_x:int = 0
-        self.drag_start_y:int = 0
-        self.resize_anchor = ResizeAnchor()
-        self.sub_handle: SubHandle | None = None
+        self.binding_errors: dict[str, str] = {}
 
         # 设置大小
         self.set_size_request(width, height)
 
         self._mode_layout = WidgetModeLayout()
-        self._widget_behaviors: dict[
-            type[WidgetDecoratorBehavior],
-            WidgetDecoratorBehavior,
-        ] = {}
-
-        # The composition root owns every runtime dependency. Widgets must not
-        # create isolated event buses, geometry, key registries, or pointer ID
-        # managers because those objects coordinate state across all widgets in
-        # the same controller window.
         self.runtime_context = runtime_context
         self.screen_geometry = runtime_context.screen_geometry
-        event_bus = runtime_context.event_bus
-        pointer_id_manager = runtime_context.pointer_id_manager
-        key_registry = runtime_context.key_registry
-
-        self.config_manager = ConfigManager(event_bus)
-        self.event_bus = event_bus
-        self.pointer_id_manager = pointer_id_manager
-        self.pointer_input_ownership = runtime_context.pointer_input_ownership
-        self.key_registry = key_registry
+        self.event_bus = runtime_context.event_bus
+        self.pointer_id_manager = runtime_context.pointer_id_manager
+        self.key_registry = runtime_context.key_registry
+        self.config_manager = ConfigManager(self.event_bus)
 
         self.setup_event_controllers()
-        for create in self._behavior_factories:
-            behavior = create(self)
-            for contract in behavior.iter_behavior_contracts():
-                self.register_widget_behavior(contract, behavior)
+        self.editor = KeyCapture(self) if self.SPEC.editable else None
+        self.resizer = Resizer(self) if self.SPEC.resize is not None else None
+
+    @property
+    def sub_handle(self) -> SubHandle | None:
+        return None
+
+    def resize_strategy(self):
+        return self.SPEC.resize
 
     def enable_hint_settings(self):
         if not self.HAS_MAPPING_HINT:
@@ -178,12 +158,6 @@ class BaseWidget(EditableWidget):
         )
         self.add_config_change_callback("show_hint", lambda *_: self.queue_draw())
         self.add_config_change_callback("hint_note", self.refresh_mapping_hint)
-
-    def _set_root_cursor(self, cursor_name: str) -> None:
-        root = self.get_root()
-        if root:
-            root = cast("Gtk.Window", root)
-            root.set_cursor_from_name(cursor_name)
 
     def _mapping_label_width(self) -> int:
         # Reserve eight pixels per character, eight for each horizontal pad
@@ -239,56 +213,30 @@ class BaseWidget(EditableWidget):
     def center(self) -> tuple[float, float]:
         return self.center_x, self.center_y
 
-    def set_default_keys(self, default_keys: set[KeyCombination] | None):
-        self.final_keys = set(default_keys or ())
+    def set_binding(self, row: str, combo: KeyCombination) -> None:
+        if self.binding_rows[row] == {combo}:
+            return
+        self.binding_rows[row] = {combo}
+        if row == "default":
+            self.text = combo.display_text
+        self.emit("bindings-changed")
+        self.queue_draw()
 
-    @classmethod
-    def declare_behavior(cls, create: Callable[[BaseWidget], WidgetDecorator]) -> None:
-        # Deriving a widget must not alter the factories of its parent or siblings.
-        cls._behavior_factories = (*cls._behavior_factories, create)
-
-    def register_widget_behavior(
-        self,
-        contract: type[WidgetBehaviorT],
-        behavior: WidgetBehaviorT,
-    ) -> None:
-        """Expose an installed behavior through its typed contract."""
-        if not isinstance(behavior, contract):
-            raise TypeError(
-                f"{type(behavior).__name__} does not implement "
-                f"{contract.__name__}"
-            )
-        self._widget_behaviors[contract] = behavior
-
-    def get_widget_behavior(
-        self,
-        contract: type[WidgetBehaviorT],
-    ) -> WidgetBehaviorT | None:
-        behavior = self._widget_behaviors.get(contract)
-        if behavior is None:
-            return None
-        return cast(WidgetBehaviorT, behavior)
-
-    @property
-    def editor(self) -> EditableWidgetBehavior | None:
-        return self.get_widget_behavior(EditableWidgetBehavior)
-
-    @property
-    def resizer(self) -> ResizableWidgetBehavior | None:
-        return self.get_widget_behavior(ResizableWidgetBehavior)
-
-    def get_layout_key_mappings(self) -> set[KeyCombination]:
-        return set(self.final_keys)
-
-    def get_layout_binding_rows(self) -> dict[str, set[KeyCombination]]:
-        """Expose editor regions uniformly, independent of their JSON representation."""
-        return {"default": self.get_layout_key_mappings()}
-
-    def sync_key_mappings(self) -> None:
-        # An analog trigger has an editable keycap and a saved binding, but
-        # consumes axis samples directly instead of competing for digital keys.
-        keys = self.final_keys if self.SPEC.digital else set()
-        self.runtime_context.key_mapping_service.sync_bindings(self, keys)
+    def show_binding_errors(self, errors: dict[str, str]) -> None:
+        if self.binding_errors != errors:
+            self.binding_errors = errors
+            self.queue_draw()
+        tips = list(dict.fromkeys(errors.values()))
+        if not tips:
+            for combos in self.binding_rows.values():
+                for combo in combos:
+                    if combo.held:
+                        tips.append(_("Hold %s, then press %s. Only Helper receives the first key.") % (
+                            combo.held.keycap, combo.trigger.keycap
+                        ))
+                    elif combo.unordered and not combo.trigger.name.startswith("Pad_"):
+                        tips.append(_("Legacy combination. Record it again to set the key order."))
+        self.set_tooltip_text("\n".join(tips) or None)
 
     def configure_editor(self, context: EditingContext) -> None:
         self.editing_context = context
@@ -297,14 +245,13 @@ class BaseWidget(EditableWidget):
         """Refresh device-dependent settings immediately before opening the panel."""
 
     def initialize_bindings(self) -> None:
-        for combo in self.final_keys:
+        for combo in self.binding_rows.get("default", ()):
             if self.text and combo.matches_saved_label(self.text):
                 self.text = combo.display_text
                 break
-            if not self.text and self.SPEC.digital and self.SPEC.bindings != Bindings.DIRECTIONS:
+            if not self.text:
                 self.text = combo.display_text
                 break
-        self.sync_key_mappings()
 
     def restore_config(self, config, scale_x: float, scale_y: float) -> None:
         self.config_manager.deserialize(config)
@@ -421,6 +368,22 @@ class BaseWidget(EditableWidget):
                 binding_art.paint(self, cr, region)
         else:
             self.draw_text_content(cr, width, height)
+            if self.binding_errors:
+                self._draw_conflict(cr, 2, 2, width - 4, height - 4)
+
+    def draw_keycap(self, cr, ident, cap, *, compact=False):
+        super().draw_keycap(cr, ident, cap, compact=compact)
+        if not compact and ident in self.binding_errors:
+            self._draw_conflict(cr, cap.cx - cap.width / 2, cap.cy - cap.height / 2, cap.width, cap.height)
+
+    @staticmethod
+    def _draw_conflict(cr, x, y, width, height):
+        cr.save()
+        art.rounded(cr, x, y, width, height, 5)
+        cr.set_source_rgb(1, 0.26, 0.28)
+        cr.set_line_width(2)
+        cr.stroke()
+        cr.restore()
 
     def draw_text_content(self, cr:'Context[Surface]', width:int, height:int)->None:
         """绘制文本内容 - 公共逻辑"""
@@ -464,7 +427,7 @@ class BaseWidget(EditableWidget):
             # Layouts store a portable caption alongside the binding. Translate
             # generated captions at paint time so custom text and profile files
             # survive switching between controllers.
-            for combo in self.final_keys:
+            for combo in self.binding_rows.get("default", ()):
                 if text == combo.display_text:
                     text = combo.format_keycap(labels)
                     break
@@ -472,14 +435,13 @@ class BaseWidget(EditableWidget):
 
     def set_mapping_mode(self, mapping_mode: bool)->None:
         """设置映射模式"""
+        if mapping_mode:
+            self.set_tooltip_text(None)
         self._mode_layout.set_mapping_mode(self, mapping_mode)
 
     def get_widget_bounds(self):
         """获取widget的边界信息"""
         return self._mode_layout.get_widget_bounds(self)
-
-    def on_widget_clicked(self, x, y):
-        """widget被点击时的回调 - 子类可以重写"""
 
     def on_widget_double_clicked(self, x, y):
         """Bind the overlay editor's full hit region, including multi-region controls."""
@@ -490,33 +452,16 @@ class BaseWidget(EditableWidget):
                     behavior.capture_region(region)
                     return
 
-    def on_widget_right_clicked(self, x, y) -> bool:
-        """widget被右键点击时的回调 - 子类可以重写"""
-        return False
+    def on_key_triggered(self, event: Activation) -> bool:
+        """Start a gesture for the selected row. Return whether it was accepted."""
+        raise NotImplementedError
 
-    def on_key_triggered(
-        self,
-        key_combination: KeyCombination|None = None,
-        event: "InputEvent | None" = None,
-    ) -> bool:
-        """按键触发时调用的方法（按键按下）
+    def on_key_released(self, event: Activation) -> None:
+        """The last input holding this row has been released. One-shot actions can ignore it."""
 
-        Args:
-            key_combination: 触发的按键组合
-        """
-        raise NotImplementedError("子类必须实现on_key_triggered方法")
-
-    def on_key_released(
-        self,
-        key_combination: KeyCombination|None = None,
-        event: "InputEvent | None" = None,
-    ) -> bool:
-        """按键弹起时调用的方法（按键弹起）
-
-        Args:
-            key_combination: 弹起的按键组合
-        """
-        raise NotImplementedError("子类必须实现on_key_released方法")
+    def on_pointer_motion(self, position: tuple[int, int]) -> None:
+        """Steer a gesture for a control declared with follows_pointer."""
+        raise NotImplementedError
 
     def stop_gesture(self) -> None:
         """Release ongoing input on focus loss. Stateless controls need no cleanup."""
@@ -527,8 +472,6 @@ class BaseWidget(EditableWidget):
             id="default",
             name=self.EDIT_REGION_NAME or self.WIDGET_NAME,
             bounds=(0, 0, self.width, self.height),
-            get_keys=self.get_layout_key_mappings,
-            set_keys=self.set_default_keys,
         )]
 
     def get_region_at_position(self, x:int|float, y:int|float) -> EditableRegion|None:

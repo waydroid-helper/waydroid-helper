@@ -2,20 +2,16 @@
 
 from gettext import gettext as _
 
-from gi.repository import Adw, Gdk, GObject, Gtk
+from gi.repository import Adw, GObject, Gtk
 
 from waydroid_helper.controller.app.emulator_editor import EditorSession
-from waydroid_helper.controller.app.emulator_preferences import (
-    add_hint_opacity,
-    add_switch_row,
-)
+from waydroid_helper.controller.app.emulator_preferences import add_hint_opacity
 from waydroid_helper.controller.app.mapping_profiles import ProfileLibrary
-from waydroid_helper.controller.widgets.base.editable_widget import EditableWidget
 from waydroid_helper.ui.popovers import choice_factory
 
 
 class MappingPanel:
-    def __init__(self, window, button):
+    def __init__(self, window, button) -> None:
         self.window = window
         self.button = button
         self.popover = button.get_popover()
@@ -78,9 +74,13 @@ class MappingPanel:
         body.append(buttons)
         hint_group = Adw.PreferencesGroup()
         body.append(hint_group)
-        self.hints = add_switch_row(hint_group, _("Show control hints (F12)"))
-        self.hint_handler = self.hints.connect(
-            "notify::active", lambda *_: window.toggle_all_widgets_transparency()
+        self.hints = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.hint_row = Adw.ActionRow(activatable_widget=self.hints, use_markup=False)
+        self.hint_row.add_suffix(self.hints)
+        hint_group.add(self.hint_row)
+        window.bind_property(
+            "hints-visible", self.hints, "active",
+            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE,
         )
         opacity = add_hint_opacity(hint_group, _("Opacity"), window.preferences)
         self.hints.bind_property(
@@ -134,10 +134,6 @@ class MappingPanel:
                     Gtk.INVALID_LIST_POSITION,
                 )
             )
-        with self.hints.handler_block(self.hint_handler):
-            self.hints.set_active(
-                not self.window.widget_transparency_controller.is_transparent
-            )
 
 
 class HelperEditor(EditorSession):
@@ -172,22 +168,15 @@ class HelperEditor(EditorSession):
 
     def show_menu(self):
         width, height = self.window.screen_geometry.get_host_resolution()
-        self.window._show_widget_creation_menu(width // 2, height // 2)
-
-    def key(self, val, code, state):
-        # Keep Helper's focused keycap in charge of recording physical keys.
-        if val == Gdk.KEY_F1:
-            focus = self.window.get_focus()
-            if isinstance(focus, EditableWidget) and focus.capture_region is not None:
-                return False
-        self.window.editors.queue_sync()
-        return super().key(val, code, state)
+        self.window.menu_manager.show_widget_creation_menu(width // 2, height // 2)
 
     def sync(self):
         edit = self.window.profiles.edit
         if edit:
-            self.header.title.set_text(_("Editing profile · %s") % edit.name)
-            self.header.save.set_sensitive(self.window.profiles.dirty())
+            issue = self.window.check_bindings()
+            self.header.title.set_text(issue or _("Editing profile · %s") % edit.name)
+            self.header.title.set_tooltip_text(issue)
+            self.header.save.set_sensitive(not issue and self.window.profiles.dirty())
 
     def rename(self):
         from waydroid_helper.controller.app.mapping_profiles_dialog import (
@@ -205,5 +194,5 @@ class HelperEditor(EditorSession):
         ask_profile_text(self.window, _("Rename profile"), edit.name, update)
 
     def clear(self):
-        self.window.on_clear_widgets(None)
+        self.window.clear_widgets()
         self.sync()

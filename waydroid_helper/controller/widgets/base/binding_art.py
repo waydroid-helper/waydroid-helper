@@ -22,7 +22,7 @@ class Keycap:
 
 
 def keycap(widget, region, *, compact=False):
-    keys = region["get_keys"]()
+    keys = widget.binding_rows[region["id"]]
     if widget.capture_region == region["id"] and widget.capture_preview is not None:
         keys = {widget.capture_preview}
     label = " / ".join(sorted(combo.format_keycap(widget.key_registry.keycap_labels) for combo in keys))

@@ -88,7 +88,7 @@ def guide(cr, points):
 
 
 # The editor draws on a dimmed guest surface. Hints are composited on the
-# undimmed surface and the user's F12/opacity settings apply to the result.
+# undimmed surface using the user's visibility and opacity settings.
 BODY = (0.12, 0.14, 0.19, 0.78)
 OUTLINE = (0.82, 0.85, 0.9, 0.32)
 HINT = (0.12, 0.13, 0.16, 0.58)

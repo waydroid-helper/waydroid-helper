@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 from copy import deepcopy
 from dataclasses import dataclass
 from gettext import gettext as _
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from waydroid_helper.controller.bindings import binding_conflicts, encode_rows, layout_bindings
 from waydroid_helper.controller.widgets.spec import EditingContext, SPECS
 from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.storage import write_json_atomic
 
 
+if TYPE_CHECKING:
+    from waydroid_helper.controller.app.window import MappingWindow
+
+
 class ProfileLibrary:
     INPUTS = ("keyboard", "gamepad") if GAMEPAD else ("keyboard",)
 
-    def __init__(self, root: Path, package: str, kind: str):
+    def __init__(self, root: Path, package: str, kind: str, shortcuts=None):
         if (
             kind not in self.INPUTS
             or not re.fullmatch(r"[\w.]+", package)
@@ -28,6 +33,7 @@ class ProfileLibrary:
         ):
             raise ValueError("Invalid mapping profile scope")
         self.kind = kind
+        self.shortcuts = shortcuts
         self.folder = root / package / kind
 
     write = staticmethod(write_json_atomic)
@@ -42,38 +48,7 @@ class ProfileLibrary:
 
     @staticmethod
     def validate(data):
-        if not isinstance(data, dict) or not isinstance(data.get("widgets"), list):
-            raise ValueError(_("Invalid mapping layout"))
-        resolution = data.get("screen_resolution") or {}
-        if not isinstance(resolution, dict) or any(
-            type(size) not in (float, int) or not math.isfinite(size) or size <= 0
-            for size in resolution.values()
-        ):
-            raise ValueError(_("Invalid mapping layout"))
-        if not isinstance(data.get("profile", {}), dict):
-            raise ValueError(_("Invalid mapping layout"))
-        for item in data["widgets"]:
-            if not isinstance(item, dict) or not isinstance(item.get("type"), str):
-                raise ValueError(_("Invalid mapping layout"))
-            bindings = item.get("default_keys", [])
-            directions = item.get("direction_keys", {})
-            if not isinstance(bindings, list) or not isinstance(directions, dict):
-                raise ValueError(_("Invalid mapping layout"))
-            for combo in [*bindings, *directions.values()]:
-                if not isinstance(combo, list) or not all(
-                    isinstance(k, str) for k in combo
-                ):
-                    raise ValueError(_("Invalid mapping layout"))
-            for field in ("x", "y", "width", "height"):
-                value = item.get(field, 100)
-                if type(value) not in (int, float) or not math.isfinite(value):
-                    raise ValueError(_("Invalid mapping layout"))
-                if field in ("width", "height") and value <= 0:
-                    raise ValueError(_("Invalid mapping layout"))
-            if not isinstance(item.get("config", {}), dict) or not all(
-                isinstance(cfg, dict) for cfg in item.get("config", {}).values()
-            ):
-                raise ValueError(_("Invalid mapping layout"))
+        layout_bindings(data)
         return data
 
     def entries(self):
@@ -93,7 +68,17 @@ class ProfileLibrary:
         if not name.strip():
             raise ValueError(_("Enter a profile name"))
         ident = ident or uuid4().hex
-        layout = self.validate(layout)
+        rows = layout_bindings(layout)
+        context = EditingContext(self.kind)
+        for item, bindings in zip(layout["widgets"], rows):
+            if not supports_control(self.kind, item["type"]) or any(
+                not context.accepts(key.name) for combos in bindings.values()
+                for combo in combos for key in combo
+            ):
+                raise ValueError(_("This profile belongs to the other input device"))
+        issues = binding_conflicts(rows, self.shortcuts)
+        if issues:
+            raise ValueError(next(iter(issues.values())))
         info = dict(
             layout.get("profile", {}),
             name=name.strip(),
@@ -129,14 +114,14 @@ def supports_control(kind, control):
 
 def layout_for_input(data, kind):
     """Read old mixed JSON layouts without assigning foreign keys to this device."""
-    ProfileLibrary.validate(data)
+    rows = layout_bindings(data)
     declared = data.get("profile", {}).get("input")
     if declared and declared != kind:
         raise ValueError(_("This profile belongs to the other input device"))
     result = deepcopy(data)
     context = EditingContext(kind)
     widgets = []
-    for item in result["widgets"]:
+    for item, bindings in zip(result["widgets"], rows):
         if kind == "gamepad" and item["type"] == "skillcasting":
             # The old widget already used its placed diameter for the guest
             # touch range. Keep that geometry and binding, and discard only
@@ -148,27 +133,16 @@ def layout_for_input(data, kind):
             item["type"] = "gamepadcancelcasting"
         if not supports_control(kind, item["type"]):
             continue
-        combos = item.get("default_keys", [])
-        if combos:
-            local = [
-                combo
-                for combo in combos
-                if combo
-                and all(
-                    isinstance(key, str)
-                    and context.accepts(key)
-                    for key in combo
-                )
-            ]
-            if not local:
+        local = {
+            name: {combo for combo in combos if all(context.accepts(k.name) for k in combo)}
+            for name, combos in bindings.items()
+        }
+        if local != bindings:
+            if not any(local.values()):
                 continue
-            if local != combos:
-                item.pop("text", None)
-            item["default_keys"] = local
-        if kind == "keyboard" and "direction_keys" in item:
-            for side, keys in item["direction_keys"].items():
-                if any(not context.accepts(key) for key in keys):
-                    item["direction_keys"][side] = []
+            for field in ("text", "default_keys", "binding_rows", "direction_keys"):
+                item.pop(field, None)
+            item.update(encode_rows(SPECS[item["type"]], local))
         widgets.append(item)
     if data["widgets"] and not widgets:
         raise ValueError(_("This layout has no controls for this input device"))
@@ -188,17 +162,15 @@ class ProfileEdit:
 class ProfileWorkspace:
     """One foreground application, one input family and at most one editor."""
 
-    def __init__(self, root, *, capture, restore, release_input):
-        self.capture = capture
-        self.restore = restore
-        self._release_input = release_input
+    def __init__(self, root: Path, canvas: MappingWindow):
+        self.canvas = canvas
         self.root = root
         self.package = "home"
         self.kind = self.preferred_input(self.package)
-        self.edit = None
+        self.edit: ProfileEdit | None = None
 
     def library(self, kind=None):
-        return ProfileLibrary(self.root, self.package, kind or self.kind)
+        return ProfileLibrary(self.root, self.package, kind or self.kind, self.canvas.shortcuts)
 
     def load_initial(self):
         lib = self.library()
@@ -209,13 +181,13 @@ class ProfileWorkspace:
                 if ident
                 else {"widgets": []}
             )
-            if self.restore(data) != len(data["widgets"]):
+            if self.canvas.restore_layout(data) != len(data["widgets"]):
                 raise ValueError(_("Could not load every control in this profile"))
         except (ValueError, OSError, TypeError, KeyError):
             logger.exception(
                 "Could not restore %s profile for %s", self.kind, self.package
             )
-            self.restore({"widgets": []})
+            self.canvas.restore_layout({"widgets": []})
 
     def preferred_input(self, package):
         # Profiles use the Android package name, not the transient task ID.
@@ -251,27 +223,26 @@ class ProfileWorkspace:
             return
         lib = self.library()
         data = layout_for_input(lib.read(ident), self.kind)
-        previous = self.capture()
-        self._release_input()
+        previous = self.canvas.capture_layout()
         try:
-            if self.restore(data) != len(data["widgets"]):
+            if self.canvas.restore_layout(data) != len(data["widgets"]):
                 raise ValueError(_("Could not load every control in this profile"))
             lib.select(ident)
         except Exception:
-            self.restore(previous)
+            self.canvas.restore_layout(previous)
             raise
 
     def begin_edit(self, new=False, ident=None):
         if self.edit:
             return
         lib = self.library()
-        previous = self.capture()
+        previous = self.canvas.capture_layout()
         target = None if new else ident or lib.active()
         if target:
             data = layout_for_input(lib.read(target), self.kind)
             name = data["profile"]["name"]
-            if ident is not None and self.restore(data) != len(data["widgets"]):
-                self.restore(previous)
+            if ident is not None and self.canvas.restore_layout(data) != len(data["widgets"]):
+                self.canvas.restore_layout(previous)
                 raise ValueError(_("Could not load every control in this profile"))
         else:
             names = {entry[1] for entry in lib.entries()}
@@ -280,13 +251,13 @@ class ProfileWorkspace:
                 number += 1
             name = _("Custom profile (%d)") % number
             if new:
-                self.restore({"widgets": []})
-        self.edit = ProfileEdit(target, name, name, self.capture(), previous)
+                self.canvas.restore_layout({"widgets": []})
+        self.edit = ProfileEdit(target, name, name, self.canvas.capture_layout(), previous)
 
     def dirty(self):
         return self.edit is not None and (
             self.edit.name != self.edit.initial_name
-            or self.capture()["widgets"] != self.edit.initial["widgets"]
+            or self.canvas.capture_layout()["widgets"] != self.edit.initial["widgets"]
         )
 
     def finish(self, save):
@@ -297,7 +268,7 @@ class ProfileWorkspace:
             lib = self.library()
             previous_file = lib.read(edit.ident) if edit.ident else None
             info = previous_file["profile"] if previous_file else {}
-            layout = dict(self.capture(), profile=info)
+            layout = dict(self.canvas.capture_layout(), profile=info)
             ident = lib.save(edit.name, layout, edit.ident, info.get("pinned", False))
             if lib.active() != ident:
                 # Saving the document and selecting it update separate files.
@@ -312,7 +283,7 @@ class ProfileWorkspace:
                         lib.write(lib.path(ident), previous_file)
                     raise
         elif not save or not edit.ident:
-            self.restore(edit.previous)
+            self.canvas.restore_layout(edit.previous)
         elif edit.ident:
             self.library().select(edit.ident)
         self.edit = None

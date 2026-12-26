@@ -2,15 +2,13 @@ from gettext import pgettext
 
 from waydroid_helper.controller.widgets.base import control_art as art
 
+from waydroid_helper.controller.bindings import BindingRows
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
-    KeyCombination,
 )
 from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
-from waydroid_helper.controller.widgets.decorators import Editable
 
 
-@Editable
 class CastCancelButton(BaseWidget):
     """取消施法按钮组件"""
 
@@ -40,7 +38,7 @@ class CastCancelButton(BaseWidget):
         width: int = 50,
         height: int = 50,
         text: str = "",
-        default_keys: "set[KeyCombination] | None" = None,
+        binding_rows: BindingRows | None = None,
         *,
         runtime_context: ControllerRuntimeContext,
     ):
@@ -52,7 +50,7 @@ class CastCancelButton(BaseWidget):
             50,
             pgettext("Controller Widgets", "Cancel Casting"),
             text,
-            default_keys,
+            binding_rows,
             min_width=25,
             min_height=25,
             runtime_context=runtime_context,
@@ -61,7 +59,3 @@ class CastCancelButton(BaseWidget):
     def draw_widget_content(self, cr, width, height):
         super().draw_widget_content(cr, width, height)
         art.caption(cr, width / 2, height * .76, "×", 10)
-
-    def on_key_released(self, key_combination=None, event=None):
-        """按键释放时不做任何操作"""
-        return True

@@ -19,6 +19,7 @@ class TimedGesture(TouchControl):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.timer = 0
+        self.wheel_direction: str | None = None
         self.next_notch = None
         self.add_config_item(
             create_slider_config(
@@ -42,21 +43,17 @@ class TimedGesture(TouchControl):
     def paths(self, reverse):
         raise NotImplementedError
 
-    def on_key_triggered(self, key_combination=None, event=None):
-        wheel = (
-            event is not None
-            and event.key is not None
-            and event.key.name.startswith("Wheel_")
-        )
+    def on_key_triggered(self, event):
+        wheel = event.key.is_wheel
         if wheel and self.timer and self.wheel_direction == event.key.name:
             # Real wheels can report several notches in one frame. Restarting
             # at the origin for every notch would cancel the stroke before a
             # MOVE reaches Android. Queue at most one more complete stroke.
-            self.next_notch = (key_combination, event)
+            self.next_notch = event
             return True
         self.stop_gesture()
         self.wheel_direction = event.key.name if wheel else None
-        reverse = self.reverse_binding(key_combination, event)
+        reverse = event.row == "reverse"
         self.tracks = []
         for track in self.paths(reverse):
             points = [
@@ -103,6 +100,7 @@ class TimedGesture(TouchControl):
             ),
         )
         positions = []
+        at_endpoint = True
         for finger, (points, lengths) in enumerate(self.tracks):
             distance = fraction * lengths[-1]
             i = min(len(points) - 2, bisect_right(lengths, distance) - 1)
@@ -119,7 +117,14 @@ class TimedGesture(TouchControl):
             )
             x, y = points[i]
             nx, ny = points[i + 1]
-            positions.append((x + (nx - x) * portion, y + (ny - y) * portion))
+            position = round(x + (nx - x) * portion), round(y + (ny - y) * portion)
+            positions.append(position)
+            if i != len(points) - 2 or position != (round(nx), round(ny)):
+                at_endpoint = False
+        # Reserve the last pixel for the release frame. Android can retain
+        # an extrapolated position across repeated stationary MOVE samples.
+        if at_endpoint and fraction < 1:
+            return GLib.SOURCE_CONTINUE
         if len(positions) == 2:
             self.touch_pair(Motion.MOVE, *positions)
         else:
@@ -130,19 +135,12 @@ class TimedGesture(TouchControl):
             pending = self.next_gesture()
             self.stop_gesture()
             if pending is not None:
-                self.on_key_triggered(*pending)
+                self.on_key_triggered(pending)
             return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
-    def reverse_binding(self, combo, event):
-        return False
-
     def next_gesture(self):
         return self.next_notch
-
-    def on_key_released(self, key_combination=None, event=None):
-        # A key press or one wheel notch launches the complete gesture.
-        return True
 
     def stop_gesture(self):
         self.next_notch = None

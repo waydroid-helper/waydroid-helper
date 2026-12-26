@@ -11,12 +11,12 @@ from enum import Enum
 from gettext import gettext as _, pgettext
 
 from waydroid_helper.controller.android.input import AMotionEventAction
+from waydroid_helper.controller.bindings import BindingRows
 from waydroid_helper.controller.core import (
     EventType,
-    KeyCombination,
     ControllerRuntimeContext,
 )
-from waydroid_helper.controller.core.handler.event_handlers import InputEvent
+from waydroid_helper.controller.core.key_mapping import Activation
 from waydroid_helper.controller.widgets.base.touch_control import TouchControl, emit_primary_touch
 from waydroid_helper.controller.core.key_system import bound_trigger
 from waydroid_helper.controller.widgets.base.trigger_repeat import TriggerRepeat
@@ -25,7 +25,6 @@ from waydroid_helper.controller.widgets.config import (
     create_text_config,
     create_switch_config,
 )
-from waydroid_helper.controller.widgets.decorators import Editable
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.numeric import clamp
 
@@ -37,7 +36,6 @@ class OperatingMethod(Enum):
     CLICK_AFTER_BUTTON = "click_after_button"
 
 
-@Editable
 class RepeatedClick(TouchControl):
     """重复点击组件 - 圆形半透明蓝色按钮"""
 
@@ -69,7 +67,7 @@ class RepeatedClick(TouchControl):
         width: int = 50,
         height: int = 50,
         text: str = "",
-        default_keys: set[KeyCombination] | None = None,
+        binding_rows: BindingRows | None = None,
         *,
         runtime_context: ControllerRuntimeContext,
     ):
@@ -80,7 +78,7 @@ class RepeatedClick(TouchControl):
             50,
             50,
             text,
-            default_keys,
+            binding_rows,
             runtime_context=runtime_context,
         )
 
@@ -110,7 +108,7 @@ class RepeatedClick(TouchControl):
     def _variable_trigger(self):
         if (self.get_config_value("variable_rate")
                 and self.get_config_value("operating_method") == OperatingMethod.LONG_PRESS_COMBO.value):
-            return bound_trigger(self.final_keys)
+            return bound_trigger(self.binding_rows["default"])
         return None
 
     def _trigger_axis(self, event):
@@ -205,11 +203,7 @@ class RepeatedClick(TouchControl):
             self._click_task.cancel()
             self._click_task = None
 
-    def on_key_triggered(
-        self,
-        key_combination: KeyCombination | None = None,
-        event: "InputEvent | None" = None,
-    ) -> bool:
+    def on_key_triggered(self, event: "Activation") -> bool:
         if self._variable_trigger():
             return False
         self.stop_gesture()
@@ -219,25 +213,22 @@ class RepeatedClick(TouchControl):
             except ValueError:
                 logger.warning("Invalid repeated click rate")
                 return True
-            self._click_task = asyncio.create_task(self._repeat_click(1 / clamp(rate, 1, 100)))
+            # A notch has no hold interval, so long-press mode gives it one tap.
+            count = 1 if event.key.is_wheel else None
+            self._click_task = asyncio.create_task(self._repeat_click(1 / clamp(rate, 1, 100), count))
         return True
 
-    def on_key_released(
-        self,
-        key_combination: KeyCombination | None = None,
-        event: "InputEvent | None" = None,
-    ) -> bool:
-        if self._variable_trigger():
-            return False
-        self.stop_gesture()
-        if self.get_config_value("operating_method") == OperatingMethod.CLICK_AFTER_BUTTON.value:
-            try:
-                count = int(self.get_config_value("repeated_click_count") or "20")
-            except ValueError:
-                logger.warning("Invalid repeated click count")
-                return True
-            self._click_task = asyncio.create_task(self._repeat_click(1 / 20, clamp(count, 1, 999)))
-        return True
+    def on_key_released(self, event: Activation) -> None:
+        if self.get_config_value("operating_method") == OperatingMethod.LONG_PRESS_COMBO.value:
+            if not event.key.is_wheel:
+                self.stop_gesture()
+            return
+        try:
+            count = int(self.get_config_value("repeated_click_count") or "20")
+        except ValueError:
+            logger.warning("Invalid repeated click count")
+            return
+        self._click_task = asyncio.create_task(self._repeat_click(1 / 20, clamp(count, 1, 999)))
 
     def setup_config(self) -> None:
         """设置配置项"""
@@ -310,7 +301,7 @@ class RepeatedClick(TouchControl):
         config_manager.set_visible(
             "variable_rate",
             operating_method == OperatingMethod.LONG_PRESS_COMBO.value
-            and bound_trigger(self.final_keys) in self.editing_context.available_triggers(),
+            and bound_trigger(self.binding_rows["default"]) in self.editing_context.available_triggers,
         )
 
         config_manager.set_visible(

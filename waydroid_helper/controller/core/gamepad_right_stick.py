@@ -1,9 +1,9 @@
 """Exclusive routing of one controller's right stick during a held skill."""
 
-from collections.abc import Callable
 from math import hypot
 from typing import Protocol
 
+from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
 from waydroid_helper.controller.core.key_system import KeyCombination
 
 
@@ -14,8 +14,9 @@ class SkillAim(Protocol):
 
 
 class GamepadRightStick:
-    def __init__(self, stop_normal: Callable[[], None]):
-        self.stop_normal = stop_normal
+    def __init__(self, device: object, event_bus: EventBus):
+        self.device = device
+        self.event_bus = event_bus
         self.position = (0.0, 0.0)
         self.owner: SkillAim | None = None
         self.binding: KeyCombination | None = None
@@ -28,7 +29,7 @@ class GamepadRightStick:
         self.binding = binding
         # End the existing Android camera/movement contact before the skill
         # puts down its finger. Keep the real vector for a pre-aimed cast.
-        self.stop_normal()
+        self.event_bus.emit(Event(EventType.GAMEPAD_STICK, self, (self.device, "right", 0.0, 0.0)))
         return True
 
     def update(self, x: float, y: float) -> bool:

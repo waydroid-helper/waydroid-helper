@@ -5,16 +5,12 @@ from math import hypot
 
 from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion
-from waydroid_helper.controller.core.handler.event_handlers import InputEventType
+from waydroid_helper.controller.core.key_mapping import Activation
 from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.widgets.base.touch_control import TouchControl
-from waydroid_helper.controller.widgets.decorators import Editable, Resizable
-from waydroid_helper.controller.widgets.decorators.resize_geometry import ResizeStrategy
 from waydroid_helper.util.numeric import clamp
 
 
-@Editable
-@Resizable(resize_strategy=ResizeStrategy.CENTER)
 class GamepadSkillCasting(TouchControl):
     MIN_WIDTH = MIN_HEIGHT = 25
     SPEC = SPECS["gamepadskillcasting"]
@@ -46,11 +42,10 @@ class GamepadSkillCasting(TouchControl):
     def draw_selection_border(self, cr, width, height):
         art.ring(cr, width / 2, height / 2, self.get_edit_chrome_radius(), self.is_selected)
 
-    def on_key_triggered(self, key_combination=None, event=None):
-        if (not self.mapping_mode or not event or event.event_type != InputEventType.KEY_PRESS
-                or not event.right_stick or not key_combination or event.key not in key_combination):
+    def on_key_triggered(self, event: "Activation"):
+        if not self.mapping_mode or not event.right_stick:
             return False
-        if self.stick or not event.right_stick.claim(self, key_combination):
+        if self.stick or not event.right_stick.claim(self, event.combo):
             return True  # A held skill has exclusive aim until its button goes up.
         self.stick = event.right_stick
         if not self.touch(0, Motion.DOWN, *self.center):
@@ -74,11 +69,9 @@ class GamepadSkillCasting(TouchControl):
         self.touch(0, Motion.MOVE, x, y)
         self.stop_gesture()
 
-    def on_key_released(self, key_combination=None, event=None):
-        if self.stick and self.stick.binding == key_combination:
+    def on_key_released(self, event: "Activation") -> None:
+        if self.stick and self.stick.binding == event.combo:
             self.stop_gesture()
-            return True
-        return False
 
     def stop_gesture(self):
         super().stop_gesture()

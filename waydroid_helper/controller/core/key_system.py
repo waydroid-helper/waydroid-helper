@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Source-neutral key model and registry."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from gettext import pgettext
 from typing import Protocol
 
 
 _ARROW_GLYPHS = {"Up": "↑", "Down": "↓", "Left": "←", "Right": "→"}
+_MOUSE_BUTTONS = {
+    "Mouse_Left": pgettext("Mouse button keycap", "LMB"),
+    "Mouse_Right": pgettext("Mouse button keycap", "RMB"),
+    "Mouse_Middle": pgettext("Mouse button keycap", "MMB"),
+    "Mouse_Back": pgettext("Mouse button keycap", "Back"),
+    "Mouse_Forward": pgettext("Mouse button keycap", "Fwd"),
+}
 
 
 class KeyType(Enum):
@@ -33,6 +40,35 @@ class Key:
 
     def __repr__(self) -> str:
         return f"Key({self.name})"
+
+    @property
+    def logical(self) -> "Key":
+        """New keyboard bindings share the two physical sides of a modifier."""
+        return _MODIFIER_SIDES.get(self.name, self)
+
+    @property
+    def is_wheel(self) -> bool:
+        return self.name.startswith("Wheel_")
+
+    @property
+    def keycap(self) -> str:
+        if self.key_type == KeyType.MODIFIER:
+            return self.name.removesuffix("_L").removesuffix("_R")
+        if self.name.startswith("Pad_"):
+            return self.name.removeprefix("Pad_").replace("_", " ")
+        if self.is_wheel:
+            direction = self.name.removeprefix("Wheel_")
+            return pgettext("Mouse wheel keycap", "Wheel") + _ARROW_GLYPHS.get(direction, direction)
+        return _MOUSE_BUTTONS.get(self.name, self.name)
+
+
+_MODIFIERS = {
+    name: Key(name, code, KeyType.MODIFIER)
+    for name, code in (("Ctrl", 0xFFE3), ("Shift", 0xFFE1), ("Alt", 0xFFE9))
+}
+_MODIFIER_SIDES = {
+    f"{name}_{side}": key for name, key in _MODIFIERS.items() for side in ("L", "R")
+}
 
 
 class KeySymbolResolver(Protocol):
@@ -84,7 +120,7 @@ class KeyRegistry:
 
     def _init_standard_keys(self):
         """初始化标准按键"""
-        # 修饰键
+        self._names.update(_MODIFIERS)
         self.register_symbol_key("Ctrl_L", KeyType.MODIFIER)
         self.register_symbol_key("Ctrl_R", KeyType.MODIFIER)
         self.register_symbol_key("Alt_L", KeyType.MODIFIER)
@@ -168,16 +204,15 @@ class KeyRegistry:
         """通过名称获取按键"""
         return self._names.get(name)
 
-    def create_from_keyval(self, keyval: int, state: int = 0) -> Key | None:
-        """从keyval和state创建按键（支持动态创建）"""
-        return self.create_from_symbol(self._resolve_name_from_code(keyval), keyval)
+    def create_from_keyval(self, keyval: int) -> Key:
+        return self._keys.get(keyval) or self.create_from_symbol(self._resolve_name_from_code(keyval), keyval)
 
     def create_from_symbol(
         self,
         key_name: str | None,
         keyval: int,
         key_type: KeyType | None = None,
-    ) -> Key | None:
+    ) -> Key:
         """Create or reuse a key from a source-specific symbolic name/code."""
         key = self.get_by_keyval(keyval)
         if key:
@@ -198,67 +233,26 @@ class KeyRegistry:
         return self.register_key(key_name, keyval, key_type or KeyType.SPECIAL)
 
     def create_mouse_key(self, button: int) -> Key:
-        """创建鼠标按键"""
-        mouse_names = {
-            1: "Mouse_Left",
-            2: "Mouse_Middle",
-            3: "Mouse_Right",
-            8: "Mouse_Back",
-            9: "Mouse_Forward",
-        }
+        return self._keys.get(-button) or self.register_key(
+            f"Mouse_Button{button}", -button, KeyType.MOUSE
+        )
 
-        name = mouse_names.get(button, f"Mouse_Button{button}")
-        keyval = -button  # 使用负数避免与键盘按键冲突
-
-        # 先检查是否已注册
-        existing_key = self.get_by_name(name)
-        if existing_key:
-            return existing_key
-
-        # 动态创建并注册
-        key = Key(name, keyval, KeyType.MOUSE)
-        self._keys[keyval] = key
-        self._names[name] = key
-        return key
-
-    def deserialize_key(self, key_name: str) -> Key | None:
-        # 首先尝试从注册表获取
-        key = self.get_by_name(key_name)
-        if key:
+    def deserialize_key(self, key_name: str) -> Key:
+        if key := self.get_by_name(key_name):
             return key
-        # 如果注册表中没有，尝试重新创建
-        key_created = None
-
-        # 对于单字符按键，直接从字符创建
         if len(key_name) == 1 and 32 <= ord(key_name) <= 126:
-            char = key_name.upper()
-            keyval = ord(char)
-            key_created = Key(char, keyval, KeyType.CHARACTER)
+            return self.create_from_keyval(ord(key_name))
+        if key_name.startswith("Mouse_Button"):
+            button = key_name.removeprefix("Mouse_Button")
+            if button.isdecimal():
+                return self.create_mouse_key(int(button))
+        keyval = self._resolve_code_from_name(key_name)
+        if keyval is not None:
+            return self.create_from_symbol(key_name, keyval)
 
-        # 对于鼠标按键
-        elif key_name.startswith("Mouse_Button"):
-            try:
-                button_num = int(key_name.removeprefix("Mouse_Button"))
-                key_created = Key(key_name, -button_num, KeyType.MOUSE)
-            except ValueError:
-                pass
-
-        # 对于其他按键，尝试通过 source-specific resolver 获取 code
-        else:
-            keyval = self._resolve_code_from_name(key_name)
-            if keyval is not None:
-                key_created = self.create_from_symbol(key_name, keyval)
-
-        # 如果还是无法创建，创建一个临时按键（用于向后兼容）
-        if not key_created:
-            key_created = Key(key_name, 0, KeyType.SPECIAL)
-
-        if key_created:
-            # 将动态创建的按键添加到注册表中，避免重复创建
-            self.register_key(
-                key_created.name, key_created.keyval, key_created.key_type
-            )
-        return key_created
+        # A file can be read before gamepad or desktop key symbols are
+        # available. Preserve the name without giving it a physical code.
+        return Key(key_name, 0, KeyType.SPECIAL)
 
     def _resolve_code_from_name(self, name: str) -> int | None:
         if self._symbol_resolver is None:
@@ -270,31 +264,37 @@ class KeyRegistry:
             return None
         return self._symbol_resolver.name_from_code(code)
 
+
 @dataclass(frozen=True)
 class KeyCombination:
-    """按键组合 - 不可变、可哈希、可排序"""
+    """A trigger after an optional held key. Old arrays have no trigger order."""
 
-    keys: tuple[Key, ...]  # 按键元组，保持有序
-    _key_set: frozenset[Key] = field(init=False, compare=False, repr=False)
+    keys: tuple[Key, ...]
+    legacy: bool
 
-    def __init__(self, keys: list[Key]):
-        # 按键类型优先级排序：修饰键 > 功能键 > 特殊键 > 字符键 > 鼠标键
-        type_priority = {
-            KeyType.MODIFIER: 0,
-            KeyType.FUNCTION: 1,
-            KeyType.SPECIAL: 2,
-            KeyType.CHARACTER: 3,
-            KeyType.MOUSE: 4,
-        }
+    def __init__(self, keys: list[Key], *, legacy: bool = False):
+        if keys and keys[0].name.startswith("Pad_"):
+            keys = sorted(keys, key=lambda k: k.name)
+            legacy = True
+        if not legacy:
+            keys = [key.logical for key in keys]
+        object.__setattr__(self, "keys", tuple(keys))
+        object.__setattr__(self, "legacy", legacy)
 
-        sorted_keys = sorted(keys, key=lambda k: (type_priority[k.key_type], k.name))
-        object.__setattr__(self, "keys", tuple(sorted_keys))
-        # Precompute membership once. Matching then compares two sets using
-        # their existing hashes, while labels still use the ordered tuple.
-        object.__setattr__(self, "_key_set", frozenset(sorted_keys))
+    @property
+    def unordered(self) -> bool:
+        return self.legacy and len(self.keys) > 1
 
-    def __str__(self):
-        return "+".join(sorted(key.name for key in self.keys))
+    @property
+    def trigger(self) -> Key:
+        return self.keys[-1]
+
+    @property
+    def held(self) -> Key | None:
+        return self.keys[0] if len(self.keys) > 1 and not self.unordered else None
+
+    def __str__(self) -> str:
+        return "+".join(key.name for key in self.keys)
 
     def __repr__(self):
         return f"<KeyCombination({self})>"
@@ -308,67 +308,26 @@ class KeyCombination:
     def __contains__(self, key: Key):
         return key in self.keys
 
-    def _keycap_names(self, labels=None):
-        wheel = pgettext("Mouse wheel keycap", "Wheel")
-        names = {
-            "Wheel_Up": wheel + "↑", "Wheel_Down": wheel + "↓",
-            "Wheel_Left": wheel + "←", "Wheel_Right": wheel + "→",
-        }
-        for key in self.keys:
-            if labels and key.name in labels:
-                yield labels[key.name]
-            elif key.key_type == KeyType.MODIFIER:
-                yield key.name.removesuffix("_L").removesuffix("_R")
-            elif key.name.startswith("Pad_"):
-                yield key.name.removeprefix("Pad_").replace("_", " ")
-            else:
-                yield names.get(key.name, key.name)
-
     @property
     def display_text(self) -> str:
         return self.format_keycap()
 
     def format_keycap(self, labels: dict[str, str] | None = None) -> str:
-        return "+".join(_ARROW_GLYPHS.get(name, name) for name in self._keycap_names(labels))
+        names = (labels[key.name] if labels and key.name in labels else key.keycap for key in self)
+        return "+".join(_ARROW_GLYPHS.get(name, name) for name in names)
 
     def matches_saved_label(self, text: str) -> bool:
         # Older layouts saved either raw key names (Ctrl_L+Up) or the
         # generated caption (Ctrl+Up). Only refresh those exact captions.
-        return text == str(self) or text == "+".join(self._keycap_names())
-
-    @property
-    def has_modifiers(self) -> bool:
-        """是否包含修饰键"""
-        return any(key.key_type == KeyType.MODIFIER for key in self.keys)
+        return (
+            text == str(self)
+            or text == "+".join(key.keycap for key in self)
+            or (self.unordered and text == "+".join(sorted(k.name for k in self.keys)))
+        )
 
     @classmethod
     def from_names(cls, names: list[str], registry: KeyRegistry) -> "KeyCombination":
-        """从名称列表创建按键组合"""
-        keys: list[Key] = []
-        for name in names:
-            key = registry.get_by_name(name)
-            if key:
-                keys.append(key)
-        return cls(keys)
-
-    @classmethod
-    def from_keyvals(
-        cls, keyvals: list[int], registry: KeyRegistry
-    ) -> "KeyCombination":
-        """从keyval列表创建按键组合"""
-        keys: list[Key] = []
-        for keyval in keyvals:
-            key = registry.create_from_keyval(keyval)
-            if key:
-                keys.append(key)
-        return cls(keys)
-
-    def get_frozen_keys(self) -> frozenset[Key]:
-        return self._key_set
-
-    def is_subset_of(self, other: "KeyCombination") -> bool:
-        """检查此组合是否是另一个组合的子集"""
-        return self.get_frozen_keys().issubset(other.get_frozen_keys())
+        return cls([registry.deserialize_key(name) for name in names])
 
 
 def bound_trigger(keys: set[KeyCombination]) -> str | None:

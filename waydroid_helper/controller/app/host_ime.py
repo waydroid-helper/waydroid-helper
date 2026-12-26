@@ -5,11 +5,15 @@ import json
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from gettext import gettext as _
+from typing import TYPE_CHECKING
 
 from gi.repository import Gdk, Graphene, Gtk
 
 from waydroid_helper.util.adb_helper import open_device_process
 from waydroid_helper.util.log import logger
+
+if TYPE_CHECKING:
+    from waydroid_helper.controller.app.emulator_window import EmulatorWindow
 
 
 # The ADB shell owns the temporary IME choice. EOF on its command pipe also
@@ -68,8 +72,7 @@ async def _content_pipe(serial, user, package, command, uri):
 
 
 class HostIme:
-    def __init__(self, window, on_ime_changed):
-        self._on_ime_changed = on_ime_changed
+    def __init__(self, window: "EmulatorWindow"):
         self.window = window
         self.editor = None
         self.writer = None
@@ -178,7 +181,7 @@ class HostIme:
             private = editor["private"] or purpose in (Gtk.InputPurpose.PASSWORD, Gtk.InputPurpose.PIN)
             self.context.props.input_purpose = purpose
             self.context.props.input_hints = Gtk.InputHints.PRIVATE if private else Gtk.InputHints(0)
-        self._on_ime_changed(editor is not None)
+        self.window.ime_changed(editor is not None)
         self.sync_focus()
 
     def sync_focus(self, *_):

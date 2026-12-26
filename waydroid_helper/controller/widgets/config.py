@@ -357,7 +357,7 @@ class TextAreaConfig(ConfigItem):
 class ConfigWidgetRegistry:
     """Own UI widget references and their event-bus cleanup lifecycle."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.bindings: dict[str, ConfigBinding] = {}
 
     def bind(self, key: str, binding: ConfigBinding) -> None:

@@ -10,19 +10,10 @@ from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.widgets.base import control_art as art
 
 from waydroid_helper.controller.android.input import AMotionEventAction
-from waydroid_helper.controller.core import (
-    ControllerRuntimeContext,
-    Event,
-    EventType,
-    KeyCombination,
-)
+from waydroid_helper.controller.bindings import BindingRows
+from waydroid_helper.controller.core import ControllerRuntimeContext
 from waydroid_helper.controller.widgets.base.touch_control import PositionedTouchControl
-from waydroid_helper.controller.core.handler.event_handlers import (
-    InputEvent,
-    InputEventType,
-)
-from waydroid_helper.controller.widgets.decorators import (Resizable,
-                                                           ResizableDecorator)
+from waydroid_helper.controller.core.key_mapping import Activation
 
 class JoystickState(Enum):
     """摇杆状态枚举"""
@@ -31,7 +22,6 @@ class JoystickState(Enum):
     HOLDING = "holding"        # 在边界保持中
 
 
-@Resizable(resize_strategy=ResizableDecorator.RESIZE_CENTER)
 class RightClickToWalk(PositionedTouchControl):
     """Right click widget for work or context menu actions"""
 
@@ -56,7 +46,7 @@ class RightClickToWalk(PositionedTouchControl):
         width: int = 150,
         height: int = 150,
         text: str = "",
-        default_keys: set[KeyCombination] | None = None,
+        binding_rows: BindingRows | None = None,
         *,
         runtime_context: ControllerRuntimeContext,
     ):
@@ -67,23 +57,16 @@ class RightClickToWalk(PositionedTouchControl):
             min(width, height),
             pgettext("Controller Widgets", "Right Click to Walk"),
             text,
+            binding_rows,
             min_width=25,
             min_height=25,
             runtime_context=runtime_context,
         )
-        if default_keys is None:
-            mouse_right_key = self.key_registry.get_by_name("Mouse_Right")
-            default_keys = {KeyCombination([mouse_right_key])} if mouse_right_key else set()
-
-        self.set_default_keys(default_keys)
- 
-        self.event_bus.subscribe(EventType.MOUSE_MOTION, self._on_mouse_motion, subscriber=self)
 
         # 摇杆状态管理
         self._joystick_state: JoystickState = JoystickState.INACTIVE
         self._current_position: tuple[float, float] = (x + width / 2, y + height / 2)
         self._target_position: tuple[float, float] = (x + width / 2, y + height / 2)
-        self.is_reentrant: bool = True
 
         # 平滑移动系统
         self._timer_interval: int = 20  # ms
@@ -195,23 +178,17 @@ class RightClickToWalk(PositionedTouchControl):
         scale = self.width / (2 * distance) if distance else 0
         self._target_position = (self.center_x + dx * scale, self.center_y + dy * scale)
 
-    def _on_mouse_motion(self, event: Event[InputEvent]) -> None:
-        if self._joystick_state == JoystickState.INACTIVE or event.data.position is None:
+    def on_pointer_motion(self, position: tuple[int, int]) -> None:
+        if self._joystick_state == JoystickState.INACTIVE:
             return
-        self._update_target(event.data.position)
+        self._update_target(position)
         # During the initial stroke the timer interpolates toward this target.
         # Once at the rim we can steer directly without restarting the hold.
         if self._joystick_state == JoystickState.HOLDING:
             self._current_position = self._target_position
             self._emit_touch_event(AMotionEventAction.MOVE, replaceable=True)
 
-    def on_key_triggered(
-        self,
-        key_combination: KeyCombination | None = None,
-        event: InputEvent | None = None,
-    ) -> bool:
-        if event is None or event.event_type != InputEventType.MOUSE_PRESS or event.position is None:
-            return False
+    def on_key_triggered(self, event: "Activation") -> bool:
         if self._joystick_state == JoystickState.INACTIVE and self.pointer_id_manager.allocate(self) is None:
             return False
 
@@ -230,16 +207,11 @@ class RightClickToWalk(PositionedTouchControl):
             self._emit_touch_event(AMotionEventAction.MOVE)
         return True
 
-    def on_key_released(
-        self,
-        key_combination: KeyCombination | None = None,
-        event: InputEvent | None = None,
-    ) -> bool:
+    def on_key_released(self, event: "Activation") -> None:
         if self._joystick_state == JoystickState.INACTIVE:
-            return True
+            return
         self._key_is_currently_pressed = False
         if time.monotonic() - self._key_press_start_time >= self._long_press_threshold:
             self.stop_gesture()
         elif self._joystick_state == JoystickState.HOLDING:
             self._start_hold_timer()
-        return True

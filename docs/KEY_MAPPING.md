@@ -20,7 +20,23 @@ The key mapping interface operates in two distinct modes:
 - **Edit Mode** (Default): Used for placing, configuring, and editing control widgets
 - **Mapping Mode**: Used for actual gameplay with active key mappings
 
-**Switch between modes**: Press `F1` to toggle between Edit Mode and Mapping Mode.
+By default, press `F1` to switch between Edit Mode and Mapping Mode.
+
+### Change window shortcuts
+
+In the embedded window, open **More → Device settings → Input → Window shortcuts**. Click a key next to an action and press a new shortcut. Changes take effect immediately. Press `Esc` to cancel or choose **Reset to defaults** to restore all window shortcuts.
+
+| Action | Default shortcut |
+| --- | --- |
+| Edit controls or finish editing | `F1` |
+| Show or hide control hints | `F12` |
+| Take a screenshot or toggle fullscreen | `F9`, `F11` |
+| Previous or next profile | `Ctrl+[`, `Ctrl+]` |
+| Open the volume panel or toggle mini mode | `Ctrl+0`, `Alt+G` |
+
+The transparent overlay shares the **Edit controls** and **Show control hints** settings. With XtMapper active, the embedded window handles only **Edit controls** and **Fullscreen**.
+
+While the caret blinks on a keycap, pressing a window shortcut shows which action uses it and keeps the previous binding. Try another key, or press `Esc` or click a blank area before using the shortcut to finish editing. To use `F1` for a control, first change the **Edit controls** shortcut.
 
 ## Setting Up Key Mappings
 
@@ -36,15 +52,33 @@ The key mapping interface operates in two distinct modes:
 
 ### Configuring Key Bindings
 
-1. **Double-click** on any widget to enter key capture mode
-2. **Press the desired key(s)** you want to map to this widget
-3. The widget will display the assigned key combination
+1. Double-click a binding in the transparent overlay, or click its keycap in the embedded window.
+2. Press one key, or hold a prefix key and press a trigger. For example, bind a regular attack to `J` and a stronger attack to `K+J`.
+3. Release all keys to accept the preview. A wheel notch commits immediately.
 
-#### Supported Key Types
+**In Edit Mode**, a two-key binding keeps the last two distinct presses. Hold `Ctrl`, `Shift` and `J` in that order to record `Shift+J`. A single-key field keeps only `J`. Releasing keys leaves the preview unchanged.
 
-- **Keyboard keys**: Letters, numbers, function keys, modifiers (Ctrl, Alt, Shift)
-- **Mouse buttons**: Left, Right, Middle
-- **Key combinations**: Multiple keys pressed together (e.g., Ctrl+A, Alt+Tab)
+**In Mapping Mode**, pressing the trigger selects one action. Hold `K` and press `J` to start only the stronger attack. Releasing `K` first leaves the action active until you release `J`. Pressing `J` first starts the regular attack immediately. Pressing `K` later cannot change it. When several prefixes match, the most recently pressed key that has not triggered its own action wins. Releases and key repeats never select a new action.
+
+#### Supported bindings
+
+| Control | Binding |
+| --- | --- |
+| Single click, repeated click, swipe, macro, recorded action | One or two keys. The trigger can be a keyboard key, right, middle or side mouse button, or wheel direction |
+| Aim, skill casting, cancel casting | One or two keys, including a keyboard prefix plus a mouse button such as `Ctrl+RMB` |
+| Directional pad | One key per direction. Hold `W` and `D` together to move diagonally |
+| Scroll, pinch | Each direction takes a single key, a wheel direction, or a keyboard prefix plus a wheel direction. For example, use the wheel to scroll and `Ctrl+wheel` to zoom |
+| Fire, right click to walk | Choose the left or right button in Fire settings. Walking always uses the right button |
+
+Prefixes are keyboard keys. New bindings treat the left and right versions of each of `Ctrl`, `Shift` and `Alt` as one key. Each modifier can stand alone or act as a prefix or trigger. You can bind `Ctrl+Shift` and `Shift+Ctrl` separately.
+
+Helper keeps prefix keys from reaching Android. If you bind `K+J`, you cannot also give `K` a standalone action. You can temporarily reuse a key while swapping two bindings. Before saving, resolve the conflicts marked in red, including any overlap between an existing profile and a new window shortcut.
+
+Combinations from older layouts still work in either order. If the first key has no action of its own, Android may also receive it. Recording a binding again sets its trigger order without changing the other bindings.
+
+#### Unmapped input passthrough
+
+With passthrough enabled in the embedded window, an empty profile sends keyboard, mouse and wheel input to Android through Wayland. Profiles with bindings use scrcpy for left clicks so the mouse and mapped controls can share a touch gesture. You can start dragging before or after pressing `W` and release either input independently. Mouse motion and scrolling stay on the same route until the last finger lifts. Recording temporarily uses scrcpy.
 
 ### Advanced Widget Configuration
 
@@ -58,7 +92,7 @@ Many widgets offer additional configurations through their setting panel:
 
 ### Activating Mappings for Gameplay
 
-1. **Switch to Mapping Mode** by pressing `F1`
+1. **Switch to Mapping Mode** with the Edit controls shortcut (`F1` by default)
 2. **Position your game window** behind the transparent overlay
 3. **Use your configured keys** to control the game
 4. The overlay will show minimal visual indicators during gameplay
@@ -67,7 +101,7 @@ Many widgets offer additional configurations through their setting panel:
 
 - Position widgets precisely over the corresponding game controls
 - Use the resize handles to match widget sizes with in-game elements
-- Switch back to Edit Mode (`F1`) anytime you need to make adjustments
+- Switch back to Edit Mode anytime you need to make adjustments
 
 ## Available Control Widgets
 
@@ -107,13 +141,9 @@ It is commonly used in FPS games. Adding it to the game can drag the position of
 
 ![image-20250802224603813](../assets/img/KEY_MAPPING/image-20250802224603813.png)
 
-Commonly used in FPS games, add a button to the position of the attack/fire button, and use the left button of the mouse to click, and it needs to be used with the aim button.
+Place Fire over the game's shoot button. Activate Aim and click the left mouse button to shoot. To use the right button, change **Mouse Button** in Fire settings.
 
-- **Use Case**: FPS games
-- **Default Key**: Left Mouse Button
-- **Special Feature**: 
-  - Automatically activates when Aim widget is triggered
-  - The key binding cannot be modified
+With **Enable Drag Shot** turned on, hold the fire button and move the mouse to drag the firing contact. Release it to resume aiming.
 
 ### 5. Directional Pad (D-Pad)
 

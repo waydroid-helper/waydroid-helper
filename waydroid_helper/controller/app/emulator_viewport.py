@@ -151,8 +151,7 @@ class EmulatorViewport(Gtk.Widget):
         self.snapshot_child(self.compositor, snapshot)
         if self.editor:
             self.snapshot_child(self.editor, snapshot)
-        # In XtMapper mode the Helper controls are hidden and this layer is
-        # input-transparent. Its shared notifications remain above the editor.
+        # In XtMapper mode the Helper controls are hidden and input-transparent.
         self.snapshot_child(self.canvas, snapshot)
 
     def detach(self):

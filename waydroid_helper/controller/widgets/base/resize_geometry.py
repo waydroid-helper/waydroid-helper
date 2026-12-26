@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
-"""Pure geometry helpers for resizable widget decorators."""
+"""Pure geometry helpers for resizable controls."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import IntEnum
 
-
-class ResizeStrategy(IntEnum):
-    """Resize strategies supported by the edit-mode resize decorator."""
-
-    NORMAL = 0
-    CENTER = 1
-    SYMMETRIC = 2
+from waydroid_helper.controller.core.types import ResizeStrategy
 
 
 @dataclass(frozen=True, slots=True)

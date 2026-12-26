@@ -6,6 +6,7 @@ import time
 from gi.repository import Gdk, Gtk
 
 from waydroid_helper.controller.app.emulator_editor import EditorSession
+from waydroid_helper.controller.shortcuts import Shortcut as WindowShortcut
 from waydroid_helper.controller.widgets.base.edit_controls import EditControlAction
 
 from ..controls import Camera, DPad, Macro, MouseAim, Tap
@@ -140,7 +141,7 @@ class XtMapperEditor(EditorSession):
             if self.session.binding:
                 self._assign(code)
 
-    def key(self, val, code, state):
+    def key(self, val, code, state, action):
         # After capture, repeats of the same press must not become commands.
         if code in self._captured_keys:
             return True
@@ -148,7 +149,14 @@ class XtMapperEditor(EditorSession):
             return False
         if self.session.dragging and val != Gdk.KEY_Escape:
             return True
-        if super().key(val, code, state):
+        if self.session.binding and action:
+            self._pending_modifier = None
+            self.sync(self.window.shortcuts.message(action))
+            return True
+        if super().key(val, code, state, action):
+            return True
+        if action == WindowShortcut.FULLSCREEN:
+            self.window.toggle_fullscreen()
             return True
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
@@ -157,6 +165,10 @@ class XtMapperEditor(EditorSession):
             Gdk.KEY_Control_R,
             Gdk.KEY_Shift_L,
             Gdk.KEY_Shift_R,
+            Gdk.KEY_Alt_L,
+            Gdk.KEY_Alt_R,
+            Gdk.KEY_Super_L,
+            Gdk.KEY_Super_R,
         ):
             # Defer bare modifiers so Ctrl+S, Ctrl+Shift+Z and Shift+F10 work
             # during key capture.
@@ -168,8 +180,6 @@ class XtMapperEditor(EditorSession):
         elif ctrl and val in (Gdk.KEY_z, Gdk.KEY_Z):
             self.session.history(redo=shift)
             self.sync()
-        elif val == Gdk.KEY_F11:
-            self.window.toggle_fullscreen()
         elif self.session.binding:
             self._captured_keys.add(code)
             self._assign(code)

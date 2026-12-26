@@ -30,7 +30,7 @@ class EditableWidget(Gtk.Widget):
     width: float
     height: float
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self._edit_controls = EditControls()
         self.is_hovered = False

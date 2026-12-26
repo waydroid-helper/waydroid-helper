@@ -5,7 +5,6 @@ Wayland 平台实现
 
 import ctypes
 import time
-from typing import Callable
 
 from gi.repository import GObject
 from pywayland import ffi
@@ -214,12 +213,10 @@ class PointerConstraint(GObject.Object):
 class WaylandPlatform(PlatformBase):
     """Wayland 平台功能实现"""
 
-    def __init__(self, widget):
-        super().__init__(widget)
+    def __init__(self, widget, pointer):
+        super().__init__(widget, pointer)
         logger.debug(f"Initializing WaylandPlatform: {widget}")
         self.pointer_constraint = None
-        self._relative_pointer_callback = None
-        self._pointer_unlocked_callback = None
 
     def cleanup(self):
         """清理 Wayland 资源"""
@@ -228,13 +225,8 @@ class WaylandPlatform(PlatformBase):
             self.pointer_constraint = None
         logger.debug("Cleaning up Wayland platform resources")
 
-    def relative_pointer_callback(self, obj, dx, dy, dx_unaccel, dy_unaccel):
-        if self._relative_pointer_callback:
-            self._relative_pointer_callback(dx, dy, dx_unaccel, dy_unaccel)
-
-    def _pointer_unlocked_signal_callback(self, _obj):
-        if self._pointer_unlocked_callback:
-            self._pointer_unlocked_callback()
+    def _motion(self, _constraint, _dx, _dy, dx_unaccel, dy_unaccel):
+        self.pointer.motion(dx_unaccel, dy_unaccel)
 
     def prepare(self) -> None:
         if self.pointer_constraint is None:
@@ -244,8 +236,8 @@ class WaylandPlatform(PlatformBase):
             except RuntimeError:
                 constraint.close()
                 return
-            constraint.connect("relative-motion", self.relative_pointer_callback)
-            constraint.connect("unlocked", self._pointer_unlocked_signal_callback)
+            constraint.connect("relative-motion", self._motion)
+            constraint.connect("unlocked", lambda _: self.pointer.unlocked())
             self.pointer_constraint = constraint
 
     def lock_pointer(self) -> bool:
@@ -264,17 +256,3 @@ class WaylandPlatform(PlatformBase):
             return True
 
         return self.pointer_constraint.unlock_pointer()
-
-    def is_pointer_locked(self) -> bool:
-        """检查鼠标是否被锁定"""
-        return self.pointer_constraint is not None and self.pointer_constraint.is_locked
-
-    def set_relative_pointer_callback(
-        self, callback: Callable[[float, float, float, float], None] | None
-    ):
-        self._relative_pointer_callback = callback
-
-    def set_pointer_unlocked_callback(
-        self, callback: Callable[[], None] | None
-    ) -> None:
-        self._pointer_unlocked_callback = callback

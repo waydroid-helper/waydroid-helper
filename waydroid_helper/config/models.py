@@ -25,7 +25,7 @@ class CageConfig(GObject.Object):
     confine_pointer = GObject.Property(type=bool, default=False)
 
 
-class DefaultHandlerConfig(GObject.Object):
+class MapperInputConfig(GObject.Object):
 
     keyboard_inject_mode = GObject.Property(type=str, default="mixed")
     mouse_natural_scroll = GObject.Property(type=bool, default=True)
@@ -58,7 +58,7 @@ class RootConfig(GObject.Object):
         SettingsBinding("hide_titlebar", "cage-hide-titlebar", "b"),
         SettingsBinding("confine_pointer", "cage-confine-pointer", "b"),
     )
-    DEFAULT_HANDLER_SETTINGS = (
+    MAPPER_INPUT_SETTINGS = (
         SettingsBinding(
             "keyboard_inject_mode",
             "default-handler-keyboard-inject-mode",
@@ -76,10 +76,10 @@ class RootConfig(GObject.Object):
         # The names are keys in the legacy JSON format, independent of the
         # Python attributes that own the current GObject settings.
         yield "cage", self.cage, self.CAGE_SETTINGS
-        yield "default_handler", self.default_handler, self.DEFAULT_HANDLER_SETTINGS
+        yield "default_handler", self.mapper_input, self.MAPPER_INPUT_SETTINGS
 
     cage = GObject.Property(type=object)
-    default_handler = GObject.Property(type=object)
+    mapper_input = GObject.Property(type=object)
     
     def __init__(
         self,
@@ -91,21 +91,21 @@ class RootConfig(GObject.Object):
         self._settings = settings or Gio.Settings(schema_id=self.SETTINGS_SCHEMA_ID)
         self._legacy_file_manager = legacy_file_manager
         self.cage = CageConfig()
-        self.default_handler = DefaultHandlerConfig()
+        self.mapper_input = MapperInputConfig()
         self.load_from_settings()
 
         if migrate_legacy:
             self.migrate_legacy_file_config()
     
-    def bind_default_handler(self) -> None:
+    def bind_mapper_input(self) -> None:
         """Enable live input settings only for a running mapper.
 
         The management window also owns a RootConfig, but its preferences
         dialog must be able to discard edits until the user confirms.
         """
-        for binding in self.DEFAULT_HANDLER_SETTINGS:
+        for binding in self.MAPPER_INPUT_SETTINGS:
             self._settings.bind(
-                binding.settings_key, self.default_handler,
+                binding.settings_key, self.mapper_input,
                 binding.property_name, Gio.SettingsBindFlags.DEFAULT,
             )
 

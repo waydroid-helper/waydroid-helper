@@ -689,36 +689,33 @@ msgstr ""
 msgid "Select Folder"
 msgstr ""
 
-#. Initial hint
-#. Enter edit mode: restore edit functions
-#: waydroid_helper/controller/app/window.py:200
-#: waydroid_helper/controller/app/window.py:1153
-msgid "Edit Mode (F1: Switch Mode)"
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Edit mode · %s to finish"
 msgstr ""
 
 #: waydroid_helper/controller/app/window.py:346
 msgid "This widget has no settings."
 msgstr ""
 
-#: waydroid_helper/controller/app/window.py:1143
-msgid "Mapping Mode (F1: Switch Mode)"
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Mapping mode · %s to edit"
 msgstr ""
 
-#: waydroid_helper/controller/app/window.py:333
-msgid "Widgets Transparent (F12: Toggle Widgets)"
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Control hints hidden · %s to show"
 msgstr ""
 
-#: waydroid_helper/controller/app/window.py:335
-msgid "Widgets Normal (F12: Toggle Widgets)"
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Control hints shown · %s to hide"
 msgstr ""
 
 #. 如果没有发现任何可创建的组件，显示提示
 #: waydroid_helper/controller/ui/menus.py:156
 msgid "No widgets found"
-msgstr ""
-
-#: waydroid_helper/controller/ui/menus.py:184
-msgid "Refresh widgets"
 msgstr ""
 
 #. (_("Show widget info"), lambda: self._show_widget_info(widget_factory)),
@@ -826,13 +823,9 @@ msgctxt "Controller Widgets"
 msgid "Fire"
 msgstr ""
 
-#: waydroid_helper/controller/widgets/components/fire.py:25
+#: waydroid_helper/controller/widgets/components/fire.py
 msgctxt "Controller Widgets"
-msgid ""
-"Commonly used in FPS games, add a button to the attack/fire button position, "
-"use the left mouse button to click, and must be used with the aim button. "
-"Note: Only supports left mouse button, cannot be modified, and won't work "
-"alone."
+msgid "Activate Aim to fire with the left or right mouse button. Choose the button in Fire settings."
 msgstr ""
 
 #: waydroid_helper/controller/widgets/components/fire.py:77
@@ -1478,9 +1471,8 @@ msgstr ""
 msgid "More"
 msgstr ""
 
-#: waydroid_helper/controller/app/emulator_toolbar.py:72
-#: waydroid_helper/controller/app/emulator_toolbar.py:201
-msgid "Fullscreen (F11)"
+#: waydroid_helper/controller/shortcuts.py
+msgid "Fullscreen"
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_toolbar.py:78
@@ -1688,8 +1680,8 @@ msgstr ""
 msgid "Waydroid Emulator"
 msgstr ""
 
-#: waydroid_helper/controller/app/emulator_window.py:128
-msgid "Exit fullscreen (F11)"
+#: waydroid_helper/controller/app/emulator_window.py
+msgid "Exit fullscreen"
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_window.py:344
@@ -1838,8 +1830,8 @@ msgstr ""
 msgid "Edit controls"
 msgstr ""
 
-#: waydroid_helper/controller/app/mapping_panel.py:80
-msgid "Show control hints (F12)"
+#: waydroid_helper/controller/shortcuts.py
+msgid "Show control hints"
 msgstr ""
 
 #: waydroid_helper/controller/app/mapping_panel.py:84
@@ -1898,15 +1890,7 @@ msgstr ""
 msgid "Save applies this profile. Cancel restores your previous controls."
 msgstr ""
 
-#: waydroid_helper/controller/app/mapping_profiles.py:59
-#: waydroid_helper/controller/app/mapping_profiles.py:65
-#: waydroid_helper/controller/app/mapping_profiles.py:67
-#: waydroid_helper/controller/app/mapping_profiles.py:70
-#: waydroid_helper/controller/app/mapping_profiles.py:74
-#: waydroid_helper/controller/app/mapping_profiles.py:79
-#: waydroid_helper/controller/app/mapping_profiles.py:83
-#: waydroid_helper/controller/app/mapping_profiles.py:85
-#: waydroid_helper/controller/app/mapping_profiles.py:89
+#: waydroid_helper/controller/bindings.py
 msgid "Invalid mapping layout"
 msgstr ""
 
@@ -2045,11 +2029,11 @@ msgstr ""
 msgid "Delete mapping profile?"
 msgstr ""
 
-#: waydroid_helper/controller/app/mapping_profiles_dialog.py:343
+#: waydroid_helper/controller/bindings.py
 msgid "Unknown control in layout"
 msgstr ""
 
-#: waydroid_helper/controller/core/key_system.py:308
+#: waydroid_helper/controller/core/key_system.py
 msgctxt "Mouse wheel keycap"
 msgid "Wheel"
 msgstr ""
@@ -2399,9 +2383,9 @@ msgstr ""
 
 #: waydroid_helper/controller/app/emulator_device_settings.py:19
 msgid ""
-"Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
-"Wayland. Mappings and shortcuts still take priority. Input recording "
-"temporarily uses scrcpy."
+"Send unbound input through Wayland. Profiles with bindings use scrcpy for "
+"left clicks so dragging and mapped touches work together. Recording also "
+"uses scrcpy."
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
@@ -2414,7 +2398,8 @@ msgid "Open XtMapper"
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "To edit controls here, open a game and press F1."
+#, python-format
+msgid "To edit controls here, open a game and press %s."
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
@@ -2505,7 +2490,7 @@ msgid "Profile saved. Reopen XtMapper to start mapping."
 msgstr ""
 
 #: waydroid_helper/controller/app/emulator_toolbar.py
-msgid "Edit XtMapper controls (F1)"
+msgid "Edit XtMapper controls"
 msgstr ""
 
 #: waydroid_helper/controller/xtmapper/ui/settings.py
@@ -2765,4 +2750,81 @@ msgstr ""
 
 #: waydroid_helper/controller/xtmapper/controls.py
 msgid "Invalid XtMapper control."
+msgstr ""
+
+#: waydroid_helper/controller/bindings.py
+msgid "This control does not support that binding"
+msgstr ""
+
+#: waydroid_helper/controller/shortcuts.py
+#, python-format
+msgid "%(keys)s is already used by “%(action)s”"
+msgstr ""
+
+#: waydroid_helper/controller/bindings.py
+#, python-format
+msgid "%s is bound more than once"
+msgstr ""
+
+#: waydroid_helper/controller/bindings.py
+#, python-format
+msgid "%s cannot be both a standalone key and a prefix"
+msgstr ""
+
+#: waydroid_helper/controller/widgets/base/base_widget.py
+#, python-format
+msgid "Hold %s, then press %s. Only Helper receives the first key."
+msgstr ""
+
+#: waydroid_helper/controller/widgets/base/base_widget.py
+msgid "Legacy combination. Record it again to set the key order."
+msgstr ""
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "LMB"
+msgstr ""
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "RMB"
+msgstr ""
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "MMB"
+msgstr ""
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "Back"
+msgstr ""
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "Fwd"
+msgstr ""
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Previous profile"
+msgstr ""
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Next profile"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Window shortcuts"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Reset to defaults"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Press a shortcut…"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Press Esc to cancel."
 msgstr ""

@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="waydroid-helper">
   <schema id="com.jaoushingan.WaydroidHelper" path="/com/jaoushingan/WaydroidHelper/">
+    <key name="mapper-window-shortcuts" type="a{sas}">
+      <default>{}</default>
+      <summary>Custom keyboard shortcuts for the mapping windows</summary>
+    </key>
     <key name="emulator-display-mode" type="(iii)"><default>(1920, 1080, 280)</default></key>
     <key name="emulator-location-enabled" type="b"><default>false</default></key>
     <key name="emulator-location-history" type="a(sddddd)"><default>[]</default></key>

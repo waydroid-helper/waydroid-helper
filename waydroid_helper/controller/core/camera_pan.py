@@ -12,7 +12,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable
+from typing import Protocol
+
 from waydroid_helper.util.numeric import clamp
 
 
@@ -195,39 +196,28 @@ class FlushResult:
     followup_delay_s: float | None = None
 
 
+class PanTarget(Protocol):
+    """Camera contacts use device pixels, including across boundary resets."""
+
+    def pan_down(self, px: int, py: int, dev_w: int, dev_h: int) -> bool: ...
+    def pan_move(self, px: int, py: int, dev_w: int, dev_h: int) -> bool: ...
+    def pan_up(self, px: int, py: int, dev_w: int, dev_h: int) -> None: ...
+    def release_pan_pointer(self) -> None: ...
+    def schedule_pan_reset(self, generation: int) -> bool: ...
+
+
 class CameraPanSession:
-    """Pure state machine coordinating virtual camera touch contacts.
-
-    The host adapter supplies callbacks:
-      - ``emit_down(px, py, dev_w, dev_h) -> bool``
-      - ``emit_move(px, py, dev_w, dev_h) -> bool``
-      - ``emit_up(px, py, dev_w, dev_h) -> None``
-      - ``release_local_pointer() -> None`` (optional; releases local pointer slot
-        without sending an Android UP when the control socket is already gone)
-      - ``on_reset_up_sent(generation) -> bool`` (optional; registers a transport
-        flush hook that later calls ``notify_up_flushed(generation, now)``).
-
-    All timestamps are monotonic seconds supplied by the caller so the state
-    machine is deterministic and easy to unit test.
-    """
+    """Track one camera drag using monotonic timestamps supplied by its target."""
 
     def __init__(
         self,
+        target: PanTarget,
         *,
-        emit_down: Callable[[int, int, int, int], bool],
-        emit_move: Callable[[int, int, int, int], bool],
-        emit_up: Callable[[int, int, int, int], None],
-        release_local_pointer: Callable[[], None] | None = None,
-        on_reset_up_sent: Callable[[int], bool] | None = None,
         batch_interval_s: float = DEFAULT_BATCH_INTERVAL_S,
         reset_delay_ms: float = 0.0,
         recenter: bool = True,
     ) -> None:
-        self._emit_down = emit_down
-        self._emit_move = emit_move
-        self._emit_up = emit_up
-        self._release_local_pointer = release_local_pointer
-        self._on_reset_up_sent = on_reset_up_sent
+        self._target = target
         self.batch_interval_s = max(0.001, float(batch_interval_s))
         self.reset_delay_ms = max(0.0, float(reset_delay_ms))
         self.recenter = bool(recenter)
@@ -517,7 +507,7 @@ class CameraPanSession:
         self._reset_up_flushed = False
         self._reset_ready_at = None
 
-        if self._on_reset_up_sent is not None and self._on_reset_up_sent(generation):
+        if self._target.schedule_pan_reset(generation):
             return FlushResult()
 
         # No transport flush hook (or disconnected / unit test): anchor now.
@@ -526,7 +516,7 @@ class CameraPanSession:
 
     def _press_down_at_anchor(self, bounds: PanBounds) -> bool:
         px, py = bounds.quantize(bounds.anchor_x, bounds.anchor_y)
-        if not self._emit_down(px, py, bounds.device_width, bounds.device_height):
+        if not self._target.pan_down(px, py, bounds.device_width, bounds.device_height):
             self._current_pos = None
             self._last_sent_px = None
             return False
@@ -540,7 +530,7 @@ class CameraPanSession:
         px, py = bounds.quantize(x, y)
         if self._last_sent_px == (px, py):
             return False
-        if self._emit_move(px, py, bounds.device_width, bounds.device_height):
+        if self._target.pan_move(px, py, bounds.device_width, bounds.device_height):
             self._last_sent_px = (px, py)
             return True
         return False
@@ -549,11 +539,11 @@ class CameraPanSession:
         if self._state == CameraPanState.CONTACT and self._last_sent_px is not None:
             if send_up and self._bounds is not None:
                 px, py = self._last_sent_px
-                self._emit_up(
+                self._target.pan_up(
                     px, py, self._bounds.device_width, self._bounds.device_height
                 )
-            elif self._release_local_pointer is not None:
-                self._release_local_pointer()
+            else:
+                self._target.release_pan_pointer()
         self._current_pos = None
         self._last_sent_px = None
 

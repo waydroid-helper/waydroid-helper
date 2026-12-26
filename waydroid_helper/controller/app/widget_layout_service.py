@@ -5,38 +5,47 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 
-from waydroid_helper.controller.app.widget_layout_key_codec import (
-    WidgetLayoutKeyCodec,
+from waydroid_helper.controller.bindings import (
+    binding_conflicts,
+    decode_rows,
+    encode_rows,
+    layout_bindings,
 )
 from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
-from waydroid_helper.controller.widgets.base import BaseWidget
+from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
 from waydroid_helper.util.log import logger
 
 if TYPE_CHECKING:
+    from waydroid_helper.controller.app.window import MappingWindow
     from waydroid_helper.controller.widgets.factory import WidgetFactory
 
 
 class WidgetLayoutService:
     """Owns layout file shape so menu code stays UI-only."""
 
-    def __init__(self, runtime_context: ControllerRuntimeContext) -> None:
+    def __init__(self, runtime_context: ControllerRuntimeContext, shortcuts=None) -> None:
         self.runtime_context = runtime_context
-        self._key_codec = WidgetLayoutKeyCodec(runtime_context.key_registry)
+        self.shortcuts = shortcuts
 
     def save_layout(self, file_path: str, widgets: Iterable[BaseWidget]) -> None:
         try:
             layout_data = self.serialize_layout(widgets)
+            self._validate_file(layout_data)
             with open(file_path, "w", encoding="utf-8") as f:
                 json.dump(layout_data, f, indent=2, ensure_ascii=False)
-        except Exception:
+        except OSError:
             logger.exception("Failed to save layout to %s", file_path)
+            raise
+
+    def _validate_file(self, data):
+        issues = binding_conflicts(layout_bindings(data), self.shortcuts)
+        if issues:
+            raise ValueError(next(iter(issues.values())))
 
     def serialize_layout(self, widgets: Iterable[BaseWidget]) -> dict[str, Any]:
-        screen_width, screen_height = (
-            self.runtime_context.screen_geometry.get_host_resolution()
-        )
+        screen_width, screen_height = self.runtime_context.screen_geometry.get_host_resolution()
         return {
             "version": BaseWidget.WIDGET_VERSION,
             "screen_resolution": {"width": screen_width, "height": screen_height},
@@ -57,7 +66,7 @@ class WidgetLayoutService:
         if widget.text:
             widget_data["text"] = str(widget.text)
 
-        widget_data.update(self._key_codec.serialize_widget_keys(widget))
+        widget_data.update(encode_rows(widget.SPEC, widget.binding_rows))
 
         config_manager = widget.get_config_manager()
         if config_manager.configs:
@@ -65,91 +74,31 @@ class WidgetLayoutService:
 
         return widget_data
 
-    def load_layout(
-        self,
-        file_path: str,
-        widget_factory: "WidgetFactory",
-        clear_widgets: Callable[[], None],
-        create_widget_at_position: Callable[[BaseWidget, float, float], None],
-    ) -> int:
-        try:
-            layout_data = self._read_layout(file_path)
-            if layout_data is None:
-                return 0
-
-            return self.restore_layout(
-                layout_data, widget_factory, clear_widgets, create_widget_at_position
-            )
-        except Exception:
-            logger.exception("Failed to load layout from %s", file_path)
-            return 0
-
-    def restore_layout(
-        self,
-        layout_data: dict[str, Any],
-        widget_factory: "WidgetFactory",
-        clear_widgets: Callable[[], None],
-        create_widget_at_position: Callable[[BaseWidget, float, float], None],
-    ) -> int:
-        """Restore a decoded layout using the same scaling as a JSON file."""
-        if (
-            "version" in layout_data
-            and layout_data["version"] != BaseWidget.WIDGET_VERSION
-        ):
-            logger.warning(
-                "Layout file version mismatch: %s != %s",
-                layout_data.get("version"),
-                BaseWidget.WIDGET_VERSION,
-            )
-
-        scale_x, scale_y = self._calculate_scale(layout_data)
-        clear_widgets()
-        return self._create_widgets(
-            layout_data,
-            widget_factory,
-            create_widget_at_position,
-            scale_x,
-            scale_y,
-        )
-
-    def _read_layout(self, file_path: str) -> dict[str, Any] | None:
-        path = Path(file_path)
-        if not path.exists():
-            logger.error("Layout file does not exist: %s", file_path)
-            return None
-
-        with open(path, "r", encoding="utf-8") as f:
-            layout_data = json.load(f)
-
-        if "widgets" not in layout_data:
-            logger.error("Invalid layout file format: missing widgets")
-            return None
-
-        return layout_data
+    def load_layout(self, file_path: str) -> dict[str, Any]:
+        with open(file_path, encoding="utf-8") as file:
+            data = json.load(file)
+        self._validate_file(data)
+        return data
 
     def _calculate_scale(self, layout_data: dict[str, Any]) -> tuple[float, float]:
-        current_width, current_height = (
-            self.runtime_context.screen_geometry.get_host_resolution()
-        )
+        current_width, current_height = self.runtime_context.screen_geometry.get_host_resolution()
         saved_resolution = layout_data.get("screen_resolution") or {}
         saved_width = saved_resolution.get("width") or current_width or 1
         saved_height = saved_resolution.get("height") or current_height or 1
         return current_width / saved_width, current_height / saved_height
 
-    def _create_widgets(
-        self,
-        layout_data: dict[str, Any],
-        widget_factory: "WidgetFactory",
-        create_widget_at_position: Callable[[BaseWidget, float, float], None],
-        scale_x: float,
-        scale_y: float,
-    ) -> int:
+    def populate(self, layout_data: dict[str, Any], canvas: MappingWindow) -> int:
+        """Rebuild controls on a cleared canvas after validating the layout."""
+        version = layout_data.get("version")
+        if version and version not in ("1.3", BaseWidget.WIDGET_VERSION):
+            logger.warning("Unrecognized mapping layout version %s", version)
+        scale_x, scale_y = self._calculate_scale(layout_data)
         widgets_created = 0
         for widget_data in layout_data["widgets"]:
             try:
                 widget = self._create_widget(
                     widget_data,
-                    widget_factory,
+                    canvas.widget_factory,
                     scale_x,
                     scale_y,
                 )
@@ -165,7 +114,7 @@ class WidgetLayoutService:
                     x += (widget_data["width"] * scale_x - widget.width) / 2
                 if "height" in widget_data:
                     y += (widget_data["height"] * scale_y - widget.height) / 2
-                create_widget_at_position(widget, x, y)
+                canvas.attach_widget_at_position(widget, x, y)
 
                 if "config" in widget_data:
                     widget.restore_config(widget_data["config"], scale_x, scale_y)
@@ -186,15 +135,10 @@ class WidgetLayoutService:
         widget_type = widget_data.get("type", "")
         width = int(widget_data.get("width", 100) * scale_x)
         height = int(widget_data.get("height", 100) * scale_y)
-        create_kwargs: dict[str, Any] = {
-            "width": width,
-            "height": height,
-            "text": widget_data.get("text", ""),
-        }
-
-        self._key_codec.apply_widget_keys_to_create_kwargs(
-            widget_factory.spec(widget_type).bindings,
-            widget_data,
-            create_kwargs,
+        return widget_factory.create_widget(
+            widget_type,
+            width=width,
+            height=height,
+            text=widget_data.get("text", ""),
+            binding_rows=decode_rows(widget_data, self.runtime_context.key_registry),
         )
-        return widget_factory.create_widget(widget_type, **create_kwargs)

@@ -246,7 +246,7 @@ class MappingProfilesDialog(EmulatorPreferences):
         lib = self.workspace.library()
 
         def save(name):
-            ident = lib.save(name, self.workspace.capture())
+            ident = lib.save(name, self.parent_window.capture_layout())
             lib.select(ident)
             self.refresh()
 
@@ -322,7 +322,7 @@ class MappingProfilesDialog(EmulatorPreferences):
                         self.workspace.package,
                         self.workspace.kind,
                     ):
-                        self.workspace.restore({"widgets": []})
+                        self.parent_window.restore_layout({"widgets": []})
                     self.refresh()
 
                 self.run(remove)
@@ -338,9 +338,6 @@ class MappingProfilesDialog(EmulatorPreferences):
                 lambda: json.loads(path.read_text(encoding="utf-8"))
             )
             data = layout_for_input(data, lib.kind)
-            known = self.parent_window.widget_factory.get_available_types()
-            if any(item["type"] not in known for item in data["widgets"]):
-                raise ValueError(_("Unknown control in layout"))
             lib.save(path.stem, data)
             self.refresh()
 

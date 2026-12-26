@@ -10,7 +10,6 @@ from waydroid_helper.controller.widgets.base import control_art as art
 from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.widgets.base.touch_control import TouchControl
 from waydroid_helper.controller.widgets.config import ConfigBinding, ConfigItem
-from waydroid_helper.controller.widgets.decorators import Editable
 
 
 class RecordingConfig(ConfigItem):
@@ -43,7 +42,6 @@ class RecordingConfig(ConfigItem):
         return ConfigBinding(button, lambda: self.value, write, ((button, handler),))
 
 
-@Editable
 class RecordedAction(TouchControl):
     SPEC = SPECS["recordedaction"]
     SETTINGS_SYMBOL = "record"
@@ -84,11 +82,8 @@ class RecordedAction(TouchControl):
         cr.fill()
         art.caption(cr, x, y, "REC", 7)
 
-    def on_key_triggered(self, key_combination=None, event=None):
+    def on_key_triggered(self, event):
         self.event_bus.emit(
             Event(EventType.PLAY_RECORDING, self, self.get_config_value("recording"))
         )
-        return True
-
-    def on_key_released(self, key_combination=None, event=None):
         return True

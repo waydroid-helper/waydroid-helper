@@ -3,12 +3,11 @@
 import asyncio
 from gettext import gettext as _
 
-from gi.repository import Gdk, Gio, GLib, Graphene, Gtk
+from gi.repository import Gdk, GLib, Graphene, Gtk
 
 from waydroid_helper.controller.widgets.spec import EditingContext
 from waydroid_helper.util.task import Task
-from waydroid_helper.controller.android.input import AKeyEventAction, AMotionEventAction
-from waydroid_helper.controller.android.keycodes import AKeyCode
+from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.app.embedded_session import (
     EmbeddedSession,
     compositor_type,
@@ -38,15 +37,12 @@ from waydroid_helper.controller.app.emulator_viewport import EmulatorViewport
 from waydroid_helper.controller.app.emulator_xtmapper import EmulatorMapperHost
 from waydroid_helper.controller.xtmapper.controller import XtMapperController
 from waydroid_helper.controller.app.window import MappingWindow
-from waydroid_helper.compat_widget import MessageDialog, ToolbarView
-from waydroid_helper.controller.core.control_msg import InjectKeycodeMsg
-from waydroid_helper.controller.core.event_bus import Event, EventType
-from waydroid_helper.controller.core.handler.mapping.key_mapping_event_handler import (
-    TextInputMappingHandler,
-)
+from waydroid_helper.controller.shortcuts import Shortcut, XTMAPPER_SHORTCUTS
+from waydroid_helper.compat_widget import ADW_VERSION, MessageDialog, ToolbarView
+from waydroid_helper.controller.core.event_bus import EventType
 from waydroid_helper.extensions.repository import ExtensionRepository
 from waydroid_helper.models import SessionState
-from waydroid_helper.util.host import APP_ID, app_config_dir
+from waydroid_helper.util.host import app_config_dir
 from waydroid_helper.util.state_waiter import wait_for_state
 from waydroid_helper.util.subprocess_manager import launch_helper
 from waydroid_helper.util.log import logger
@@ -73,11 +69,6 @@ class WindowResizeGrip(Gtk.Box):
 class EmulatorWindow(MappingWindow):
     embedded = True
 
-    def create_key_mapping_handler(self):
-        return TextInputMappingHandler(
-            self.key_mapping_manager, lambda: self.send_key(AKeyCode.AKEYCODE_BACK)
-        )
-
     def build_canvas(self, overlay):
         self.session = EmbeddedSession()
         self.edit_shade = Gtk.Box(can_target=False, visible=False)
@@ -102,11 +93,10 @@ class EmulatorWindow(MappingWindow):
         self.extension_repository = ExtensionRepository()
         prepare_embedded_display(self.get_display(), self.extension_repository)
         self.viewport = EmulatorViewport(compositor_type()(socket=self.session.socket), self.canvas)
-        self.viewport.connect("notify::canvas-scale", self._redraw_controls)
+        self.viewport.connect("notify::canvas-scale", self.redraw_controls)
         self.viewport.set_mapping_input(False)
         self.screen_geometry.set_host_resolution(*self.viewport.mapping_size)
         self.notification_box.set_margin_top(12)
-        self.preferences = Gio.Settings.new(APP_ID)
         self.restarting = False
         self.restart_dialog = None
         self.close_dialog = None
@@ -117,26 +107,15 @@ class EmulatorWindow(MappingWindow):
             self.preferences, "emulator-last-display-mode"
         )
         self.tools = EmulatorTools(self, self.adb)
-        self.recorder = InputRecording(
-            self,
-            read_input_windows=self.adb.read_input_windows,
-            on_recording_changed=self._sync_input_route,
-        )
+        self.recorder = InputRecording(self)
         self.editors = EditorHost()
         self.xtmapper = XtMapperController(EmulatorMapperHost(self))
         self.gamepad = None
         if GAMEPAD:
             from waydroid_helper.controller.app.emulator_gamepad import GamepadInput
-            self.gamepad = GamepadInput(self, self._redraw_controls)
+            self.gamepad = GamepadInput(self)
         profiles = app_config_dir() / "profiles"
-        self.profiles = ProfileWorkspace(
-            profiles,
-            capture=lambda: self.layout_service.serialize_layout(self.workspace_manager.iter_widgets()),
-            restore=lambda data: self.layout_service.restore_layout(
-                data, self.widget_factory, lambda: self.on_clear_widgets(None), self.attach_widget_at_position
-            ),
-            release_input=self._release_mapping_input,
-        )
+        self.profiles = ProfileWorkspace(profiles, self)
         self.foreground_package = "home"
         self.foreground_task = 0
         self.profile_dialog = None
@@ -148,7 +127,7 @@ class EmulatorWindow(MappingWindow):
         self.mini_width = None
         self._pending_resize = 0
         self.android_tasks = None
-        self.host_ime = HostIme(self, self._ime_changed)
+        self.host_ime = HostIme(self)
         self.ime_setup = DesktopImeSetup(self, self.host_ime)
         self.toolbar = EmulatorToolbar(self, self.adb)
         self.status_box = Gtk.Box(
@@ -169,13 +148,17 @@ class EmulatorWindow(MappingWindow):
         self.event_bus.subscribe(
             EventType.CONTROL_CONNECTED, self._on_control_connected, subscriber=self
         )
+        self.event_bus.subscribe(
+            EventType.CONTROL_TOUCH_IDLE, self._sync_pointer_target, subscriber=self
+        )
         frame = Gtk.Overlay()
         frame.set_child(self.viewport)
         frame.add_overlay(self.status_box)
+        # Notices use desktop font sizes, independent of the Android resolution.
+        frame.add_overlay(self.notification_box)
 
         self.exit_fullscreen = Gtk.Button(
             icon_name="view-restore-symbolic",
-            tooltip_text=_("Exit fullscreen (F11)"),
             halign=Gtk.Align.END,
             valign=Gtk.Align.START,
             margin_top=6,
@@ -183,6 +166,7 @@ class EmulatorWindow(MappingWindow):
             visible=False,
         )
         self.exit_fullscreen.connect("clicked", lambda *_: self.toggle_fullscreen())
+        self._sync_shortcut_labels()
         frame.add_overlay(self.exit_fullscreen)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._reveal_fullscreen_control)
@@ -195,7 +179,7 @@ class EmulatorWindow(MappingWindow):
         decoration.set_child(box)
         self.resize_handles = self._add_resize_handles(decoration)
         self.set_content(decoration)
-        self.viewport.set_name("emulator-display")
+        frame.set_name("emulator-display")
         # A rounded clip over the guest prevents GTK from offloading its
         # buffer. Only square the two corners touching the Android display.
         if self.viewport.can_offload:
@@ -231,12 +215,6 @@ class EmulatorWindow(MappingWindow):
         )
         self.connect("notify::maximized", self._update_resize_handles)
         self.connect("notify::fullscreened", self._fullscreen_changed)
-        keys = Gtk.EventControllerKey()
-        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self._f1_pressed = False
-        keys.connect("key-pressed", self._on_shortcut)
-        keys.connect("key-released", self._on_shortcut_release)
-        self.add_controller(keys)
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         click.connect("pressed", lambda _gesture, _count, x, y: self._on_canvas_press(x, y))
@@ -246,33 +224,26 @@ class EmulatorWindow(MappingWindow):
         self.canvas.add_controller(capture)
         # In passthrough mode the guest is the pointer target. Check bindings
         # in capture, before Casilda's click and scroll controllers run.
-        self._guest_buttons = set()
-        self._guest_events = Gtk.EventControllerLegacy()
-        self._guest_events.connect("event", self._on_guest_event)
-        self._guest_scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
-        self._guest_scroll.connect("scroll", self._on_guest_scroll)
-        for controller in (self._guest_events, self._guest_scroll):
-            controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
+        events = Gtk.EventControllerLegacy()
+        events.connect("event", self._on_guest_event)
+        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll.connect("scroll", self._on_guest_scroll)
+        for controller in (events, scroll):
+            controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             self.viewport.guest.add_controller(controller)
-        self.preferences.connect("changed::emulator-input-passthrough", self._sync_input_route)
-        self.connect("notify::cursor", self._sync_pointer_target)
-        self._placed_controls = self.fixed.observe_children()
-        self._placed_controls.connect(
-            "items-changed", lambda *_: self.queue_editor_refresh()
-        )
+        self.preferences.connect("changed::emulator-input-passthrough", self.sync_input_route)
         self.startup = None
         return self.viewport.guest
 
     def start_window(self):
-        if self.find_property("visible-dialog"):
+        if ADW_VERSION >= (1, 5, 0):
             self.connect("notify::visible-dialog", self._on_input_focus_changed)
         self.connect("map", self._on_map)
         self.switch_mode(self.MAPPING_MODE)
 
     def _sync_hint_opacity(self, settings, key):
-        controller = self.widget_transparency_controller
-        controller.hint_opacity = settings.get_double(key)
-        controller.apply_to_all()
+        self.hint_opacity = settings.get_double(key)
+        self._apply_hint_opacity()
 
     def _on_map(self, _window):
         self.disconnect_by_func(self._on_map)
@@ -285,18 +256,19 @@ class EmulatorWindow(MappingWindow):
         # The guest can announce its logical dimensions after the home profile
         # has already loaded. Reproject from stored layout coordinates once.
         # Ordinary host-window resizes only change the viewport transform.
-        self._release_mapping_input()
         edit = self.profiles.edit
-        working = self.profiles.capture() if edit else None
-        self.screen_geometry.set_host_resolution(*size)
-        if edit:
-            # Both snapshots must use the same coordinate space for the Save
-            # button's dirty check. Cancel already restores a versioned layout.
-            self.profiles.restore(edit.initial)
-            edit.initial = self.profiles.capture()
-            self.profiles.restore(working)
-        else:
+        if edit is None:
+            self.screen_geometry.set_host_resolution(*size)
             self.profiles.load_initial()
+            return
+
+        # Both snapshots must use the same coordinate space for the Save
+        # button's dirty check. Cancel already restores a versioned layout.
+        working = self.capture_layout()
+        self.screen_geometry.set_host_resolution(*size)
+        self.restore_layout(edit.initial)
+        edit.initial = self.capture_layout()
+        self.restore_layout(working)
 
     def _use_waydroid_geometry(self, native_size):
         # Waydroid opts out of maximized xdg configure events when either
@@ -326,13 +298,15 @@ class EmulatorWindow(MappingWindow):
         if self.startup and not self.startup.done():
             self.scrcpy_lifecycle.start()
             return
-        self._sync_input_route(connected=False)
+        self.sync_input_route(connected=False)
         self.startup = asyncio.create_task(self._start())
 
     async def _start_with_display_mode(self, mode):
         # Advertise the configured Wayland output before Android's HWC
         # connects. The allocation then stays stable during host-window resizes.
-        logical_size = mode.logical_size(self.get_surface().get_scale())
+        surface = self.get_surface()
+        assert surface is not None  # Startup begins on the window's map signal.
+        logical_size = mode.logical_size(surface.get_scale())
         self._configure_output(logical_size)
         # GTK applies queue_allocate() on the next layout pass. Wait for the
         # output actually advertised to Android before starting its compositor.
@@ -393,6 +367,8 @@ class EmulatorWindow(MappingWindow):
                     return
             mode = self.selected_display_mode()
             address = await self._start_with_display_mode(mode)
+            launcher = self.session.launcher
+            assert launcher is not None
             service = self.scrcpy_lifecycle
             self.adb.serial = f"{address}:5555"
             await self._wait_for_adb_authorization(self.adb)
@@ -413,7 +389,7 @@ class EmulatorWindow(MappingWindow):
             except Exception as error:
                 logger.exception("Could not restore virtual GPS on %s", self.session.socket)
                 self.show_notification(str(error))
-            await asyncio.shield(self.session.launcher.task())
+            await asyncio.shield(launcher.task())
             raise ConnectionError(_("Waydroid session ended."))
         except Exception as error:
             logger.exception("Embedded display on %s: %s", self.session.socket, error)
@@ -423,8 +399,7 @@ class EmulatorWindow(MappingWindow):
             self.fixed.set_visible(False)
             self._set_active_display_mode(None, connected=False)
             self._release_mapping_input()
-            self._sync_input_route(connected=False)
-            self.key_mapping_handler.forget_presses()
+            self.sync_input_route(connected=False)
             await self.xtmapper.detach()
             await self.cleanup_scrcpy()
             await self.tools.location.detach()
@@ -444,13 +419,12 @@ class EmulatorWindow(MappingWindow):
     def _sync_control_input(self):
         available = self.server.input_available()
         self.fixed.set_visible(available and not self.xtmapper.active)
-        self._sync_input_route(connected=available)
+        self.sync_input_route(connected=available)
         self._sync_display_settings()
 
     def mapper_changed(self):
         self._release_mapping_input()
-        self.key_mapping_handler.forget_presses()
-        self._guest_buttons.clear()
+        self.input_router.forget_buttons()
         self._sync_control_input()
         if not self.xtmapper.active:
             self.select_input()
@@ -468,7 +442,7 @@ class EmulatorWindow(MappingWindow):
         target = self.canvas if self.canvas.get_focusable() else self.viewport.guest
         target.grab_focus()
 
-    def _sync_input_route(self, *_, connected=None):
+    def sync_input_route(self, *_, connected=None):
         if self._is_closing:
             return
         if connected is None:
@@ -477,8 +451,8 @@ class EmulatorWindow(MappingWindow):
         # A connected scrcpy control channel still serves the navigation bar.
         connected = connected and not self.xtmapper.active
         if not connected:
-            self._guest_buttons.clear()
-        elif self._guest_buttons:
+            self.input_router.forget_buttons()
+        elif self.input_router.native_drag:
             # Changing the GTK target cancels Casilda's click gesture.
             # Let it deliver the matching release before switching routes.
             return
@@ -488,30 +462,33 @@ class EmulatorWindow(MappingWindow):
             and self.recorder.started is None
             and self.preferences.get_boolean("emulator-input-passthrough")
         )
-        if self.default_handler.native_passthrough != native:
+        if self.native_passthrough != native:
             # End the old route before moving the pointer target. Do not
             # cancel a recording which is just switching to scrcpy.
-            self.key_mapping_handler.forget_presses()
             super()._release_mapping_input()
-            self.default_handler.native_passthrough = native
-            phase = Gtk.PropagationPhase.CAPTURE if native else Gtk.PropagationPhase.NONE
-            self._guest_events.set_propagation_phase(phase)
-            self._guest_scroll.set_propagation_phase(phase)
+            self.native_passthrough = native
+            self.server.confirm_touch_end = native
         self.viewport.set_mapping_input(connected, passthrough=native)
         self._sync_pointer_target()
 
-    def _sync_pointer_target(self, *_):
-        if self._is_closing or not self.default_handler.native_passthrough or self._guest_buttons:
+    def pointer_capture_changed(self, captured: bool) -> None:
+        super().pointer_capture_changed(captured)
+        self._sync_pointer_target()
+
+    def _sync_pointer_target(self, _event=None):
+        if self._is_closing or not self.native_passthrough or self.input_router.native_drag:
             return
-        # Aim and Fire own relative motion and hide the window cursor. Keep
-        # guest cursor requests and native motion out of that interaction.
-        cursor = self.get_cursor()
-        self.viewport.set_pointer_target(cursor is not None and cursor.get_name() == "none")
+        # Returning the cursor to the guest generates an immediate pointer
+        # enter. Wait for all fingers, including any movement key held in Aim.
+        if self.pointer.captured or not self.server.has_touches:
+            self.viewport.set_pointer_target(self.pointer.captured)
 
     def _on_guest_scroll(self, controller, dx, dy):
-        return self.input_router.on_window_mouse_scroll(controller, dx, dy)
+        return self.native_passthrough and self.input_router.on_window_mouse_scroll(controller, dx, dy)
 
     def _on_guest_event(self, controller, _event):
+        if not self.native_passthrough:
+            return False
         event = controller.get_current_event()
         if event is None or self._is_closing or not self.server.input_available():
             return False
@@ -528,36 +505,28 @@ class EmulatorWindow(MappingWindow):
             self.input_router.on_window_mouse_zoom(controller, event.get_pinch_scale(), phase)
             return True
         if kind == Gdk.EventType.MOTION_NOTIFY:
-            pos = self.input_event_factory.event_position(event)
+            pos = self.gtk_input.event_position(event)
             if pos is not None:
-                # Some backends omit the cursor position on Ctrl+wheel.
-                self.default_handler.mouse_handler.remember_position(*pos)
-                self.input_router.on_window_mouse_motion(controller, *pos)
-            return self.pointer_input_ownership.blocks_default_mouse_input()
+                return self.input_router.on_window_mouse_motion(controller, *pos)
+            return self.pointer.captured
         if kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
             button = event.get_button()
             if kind == Gdk.EventType.BUTTON_PRESS and button == Gdk.BUTTON_PRIMARY:
-                pos = self.input_event_factory.event_position(event)
+                pos = self.gtk_input.event_position(event)
                 if pos is not None:
                     self._on_canvas_press(*pos)
             handled = self.input_router.on_window_mouse_event(controller, event)
-            if kind == Gdk.EventType.BUTTON_PRESS and not handled:
-                self._guest_buttons.add(button)
-            elif kind == Gdk.EventType.BUTTON_RELEASE and button in self._guest_buttons:
-                self._guest_buttons.remove(button)
-                GLib.idle_add(self._sync_input_route)
-                return False
+            if kind == Gdk.EventType.BUTTON_RELEASE and not handled:
+                GLib.idle_add(self.sync_input_route)
             return handled
         return False
 
     def _on_control_display_changed(self, event):
         super()._on_control_display_changed(event)
-        self.key_mapping_handler.forget_presses()
         self._sync_control_input()
 
     def _on_control_disconnected(self, event):
         super()._on_control_disconnected(event)
-        self.key_mapping_handler.forget_presses()
         self._sync_control_input()
 
     def _on_control_unavailable(self, message):
@@ -566,37 +535,33 @@ class EmulatorWindow(MappingWindow):
         self.status_box.set_visible(True)
 
     def dialog_visible(self):
-        # Adw.Window versions predating Adw.Dialog have no visible-dialog.
-        return bool(self.find_property("visible-dialog") and self.get_property("visible-dialog"))
+        return ADW_VERSION >= (1, 5, 0) and self.get_visible_dialog() is not None
 
     def _on_input_focus_changed(self, *_):
         if not self.is_active() or self.dialog_visible():
-            self.key_mapping_handler.forget_presses()
             if not self.is_active():
-                self._f1_pressed = False
                 if editor := self.editors.current:
                     editor.forget_keys()
+                was_dragging = self.input_router.native_drag
                 self.input_router.forget_input()
-                if self._guest_buttons:
-                    # The release may be delivered to a different window.
-                    self._guest_buttons.clear()
-                    self._sync_input_route()
+                if was_dragging:
+                    self.sync_input_route()
             self._release_mapping_input()
 
-    def _ime_changed(self, visible):
-        if visible == self.key_mapping_handler.ime_visible:
+    def ime_changed(self, visible: bool) -> None:
+        if visible == self.ime_visible:
             return
-        self.key_mapping_handler.set_ime_visible(visible)
+        self.ime_visible = visible
         logger.debug("Embedded Android IME visible=%s", visible)
         if visible and self.current_mode == self.MAPPING_MODE:
             self._release_mapping_input(reset_device=False)
 
     def _release_mapping_input(self, *, reset_device=True):
-        if self.gamepad:
-            self.gamepad.reset()
         if self.recorder.player or (reset_device and self.recorder.started is not None):
             self.recorder.stop()
         super()._release_mapping_input(reset_device=reset_device)
+        if self.gamepad:
+            self.gamepad.reset()
 
     def _tasks_changed(self, apps, active):
         self.toolbar.tabs.update_tasks(apps, active)
@@ -618,7 +583,6 @@ class EmulatorWindow(MappingWindow):
         if self.foreground_package != self.profiles.package or (
             kind and kind != self.profiles.kind
         ):
-            self._release_mapping_input()
             try:
                 self.profiles.switch(self.foreground_package, kind)
             except (ValueError, OSError) as error:
@@ -636,7 +600,7 @@ class EmulatorWindow(MappingWindow):
         self.profile_dialog.present()
 
     def editing_context(self):
-        return EditingContext(self.profiles.kind, lambda: self.gamepad.available_triggers if self.gamepad else set())
+        return EditingContext(self.profiles.kind, self.gamepad)
 
     def place_at_point(self, widget, x, y):
         width, height = self.screen_geometry.get_host_resolution()
@@ -650,16 +614,13 @@ class EmulatorWindow(MappingWindow):
     def attach_widget_at_position(self, widget, x, y):
         widget.enable_hint_settings()
         super().attach_widget_at_position(widget, x, y)
-        widget.get_config_manager().connect(
-            "config-changed", lambda *_: self.queue_editor_refresh()
-        )
-        self.queue_editor_refresh()
+        widget.get_config_manager().connect("config-changed", self.queue_editor_refresh)
 
-    def _redraw_controls(self, *_args):
+    def redraw_controls(self, *_args):
         for widget in self.workspace_manager.iter_widgets():
             widget.queue_draw()
 
-    def queue_editor_refresh(self):
+    def queue_editor_refresh(self, *_):
         if self.profiles.edit:
             self.editors.queue_sync()
 
@@ -679,10 +640,8 @@ class EmulatorWindow(MappingWindow):
         if self.settings_popover_presenter.modal_active:
             return False
         try:
-            if save:
-                # Keyboard shortcuts can save with a keycap still focused.
-                # Commit its pending chord before serializing the layout.
-                self.clear_all_selections()
+            if save and not self.commit_bindings():
+                return False
             self.profiles.finish(save)
         except (OSError, ValueError) as error:
             logger.exception("Failed to finish mapping profile")
@@ -716,9 +675,7 @@ class EmulatorWindow(MappingWindow):
         if not self.server.input_available():
             self.show_notification(_("Android input is not connected."))
             return
-        for action in (AKeyEventAction.DOWN, AKeyEventAction.UP):
-            message = InjectKeycodeMsg(action, keycode, 0, 0)
-            self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
+        self.keyboard.tap(keycode)
 
     def switch_mode(self, new_mode):
         # The shared canvas router can also request a mode switch.
@@ -734,15 +691,6 @@ class EmulatorWindow(MappingWindow):
         event = controller.get_current_event()
         if event is None:
             return False
-        if self.profiles.edit is not None:
-            # Refresh after GTK finishes the edit, including a touch drag.
-            if event.get_event_type() in (
-                Gdk.EventType.BUTTON_RELEASE,
-                Gdk.EventType.KEY_RELEASE,
-                Gdk.EventType.TOUCH_END,
-            ):
-                self.queue_editor_refresh()
-            return False
         if not isinstance(event, Gdk.TouchEvent):
             return False
         if (
@@ -754,14 +702,14 @@ class EmulatorWindow(MappingWindow):
 
         # Take raw contacts before click/zoom recognizers can synthesize
         # another gesture. Touchpad gestures still reach the normal router.
-        sequence, action, position = self.input_event_factory.create_touch_event(event)
+        sequence, action, position = self.gtk_input.create_touch_event(event)
         if (
             action == AMotionEventAction.DOWN
             and position is not None
             and event.get_pointer_emulated()
         ):
             self._on_canvas_press(*position)
-        self.default_handler.touch_handler.process(sequence, action, position)
+        self.touch.process(sequence, action, position)
         return True
 
     def _on_canvas_press(self, x, y):
@@ -770,63 +718,59 @@ class EmulatorWindow(MappingWindow):
             self.host_ime.clicked(x, y)
 
     def _on_mode_changed(self, widget, pspec):
-        self.key_mapping_handler.forget_presses()
         if self.current_mode == self.EDIT_MODE:
             self.recorder.stop()
             self.editors.present(HelperEditor(self))
         else:
             self.editors.dismiss()
         super()._on_mode_changed(widget, pspec)
-        self._sync_input_route()
-        self.widget_transparency_controller.apply_to_all()
+        self.sync_input_route()
         self.set_title(_("Waydroid Emulator"))
         self.toolbar.sync_mode()
 
-    def _on_shortcut_release(self, controller, keyval, keycode, state):
+    def shortcut_released(self, keycode):
         if editor := self.editors.current:
             editor.key_released(keycode)
-        if keyval == Gdk.KEY_F1:
-            self._f1_pressed = False
 
-    def _on_shortcut(self, controller, keyval, keycode, state):
+    def _sync_shortcut_labels(self):
+        self.exit_fullscreen.set_tooltip_text(
+            self.shortcuts.caption(Shortcut.FULLSCREEN, _("Exit fullscreen"))
+        )
+        self.toolbar.sync_shortcuts()
+
+    def _on_shortcuts_changed(self, *_args):
+        super()._on_shortcuts_changed()
+        self._sync_shortcut_labels()
+
+    def _dispatch_key(self, action, keyval, keycode, state):
         if self.dialog_visible():
             return False
-        if keyval == Gdk.KEY_F1:
-            if self._f1_pressed:
-                return True
-            self._f1_pressed = True
+        if self.xtmapper.active and action not in XTMAPPER_SHORTCUTS:
+            action = None
         if editor := self.editors.current:
-            return editor.key(keyval, keycode, state)
-        if keyval == Gdk.KEY_F1:
+            return editor.key(keyval, keycode, state, action)
+        if action == Shortcut.EDIT:
             if self.xtmapper.active:
                 self.xtmapper.edit()
             elif self.canvas.get_focusable():
                 self.edit_profile()
             else:
                 return False
-            return True
-        if self.xtmapper.active and keyval != Gdk.KEY_F11:
-            return False
-        if (
-            not self.key_mapping_handler.ime_visible
-            and state & Gdk.ModifierType.CONTROL_MASK
-            and keyval in (Gdk.KEY_bracketleft, Gdk.KEY_bracketright)
-        ):
-            self.cycle_profile(1 if keyval == Gdk.KEY_bracketright else -1)
-            return True
-        if keyval == Gdk.KEY_F9:
+        elif action in (Shortcut.PREVIOUS, Shortcut.NEXT):
+            if self.ime_visible:
+                return False
+            self.cycle_profile(1 if action == Shortcut.NEXT else -1)
+        elif action == Shortcut.SCREENSHOT:
             self.tools.screenshot()
-            return True
-        if keyval == Gdk.KEY_0 and state & Gdk.ModifierType.CONTROL_MASK:
+        elif action == Shortcut.VOLUME:
             self.toolbar.volume.popup()
-            return True
-        if keyval in (Gdk.KEY_g, Gdk.KEY_G) and state == Gdk.ModifierType.ALT_MASK:
+        elif action == Shortcut.MINI:
             self.toggle_mini()
-            return True
-        if keyval == Gdk.KEY_F11:
+        elif action == Shortcut.FULLSCREEN:
             self.toggle_fullscreen()
-            return True
-        return False
+        else:
+            return super()._dispatch_key(action, keyval, keycode, state)
+        return True
 
     def _reveal_fullscreen_control(self, frame_motion, x, y):
         self.exit_fullscreen.set_visible(self.is_fullscreen() and y < 54)
@@ -845,7 +789,7 @@ class EmulatorWindow(MappingWindow):
 
     def _fullscreen_changed(self, *_):
         fullscreen = self.is_fullscreen()
-        self.toolbar.widget.set_visible(not fullscreen or self.editors.current is not None)
+        self.toolbar.sync_visibility()
         self.exit_fullscreen.set_visible(fullscreen)
         if not fullscreen:
             self.set_resizable(False)
@@ -897,7 +841,11 @@ class EmulatorWindow(MappingWindow):
         self._drag_width = self.viewport.get_width()
         self._drag_height = self.viewport.get_height()
         self._drag_origin = gesture.get_current_event().get_position()[1:]
-        self._resize_frame = None
+        # Frame numbers are local to the clock of the active drag.
+        clock = self.get_frame_clock()
+        assert clock is not None
+        self._drag_clock = clock
+        self._resize_frame: int | None = None
         if hasattr(self, "set_gravity"):
             self.set_gravity(getattr(Gtk.WindowGravity, anchor))
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -931,23 +879,22 @@ class EmulatorWindow(MappingWindow):
 
             self._cancel_pending_resize()
             width = width_at((self.viewport.get_width(), self.viewport.get_height()))
-            clock = self.get_frame_clock()
             if self._resize_frame is not None:
-                timings = clock.get_timings(self._resize_frame)
+                timings = self._drag_clock.get_timings(self._resize_frame)
                 if timings is None or not timings.get_complete():
                     # The last motion before a pause may precede presentation
                     # of the new origin. Keep both projections and select the
                     # matching frame once the compositor reports its time.
                     previous = width_at(self._previous_drag_size)
                     self._pending_resize = GLib.timeout_add(
-                        30, self._finish_drag_sample, event.get_time(), previous, width
+                        30, self._finish_drag_sample, self._resize_frame, event.get_time(), previous, width
                     )
                     return
             self._apply_drag_width(width)
 
-    def _finish_drag_sample(self, timestamp, previous, current):
+    def _finish_drag_sample(self, frame: int, timestamp, previous, current):
         self._pending_resize = 0
-        timings = self.get_frame_clock().get_timings(self._resize_frame)
+        timings = self._drag_clock.get_timings(frame)
         presented = timings.get_presentation_time() if timings else 0
         # GDK event times are unsigned 32-bit milliseconds. Frame times
         # use the same monotonic clock in microseconds with a wider counter.
@@ -962,7 +909,7 @@ class EmulatorWindow(MappingWindow):
                 self.viewport.get_height(),
             )
             self._set_width(width, dragging=True)
-            self._resize_frame = self.get_frame_clock().get_frame_counter() + 1
+            self._resize_frame = self._drag_clock.get_frame_counter() + 1
 
     def _cancel_pending_resize(self):
         if self._pending_resize:
@@ -1085,11 +1032,8 @@ class EmulatorWindow(MappingWindow):
             self._cancel_pending_resize()
             if hasattr(self, "set_gravity"):
                 self.set_gravity(Gtk.WindowGravity.TOP_LEFT)
-        monitor = (
-            self.get_display().get_monitor_at_surface(self.get_surface())
-            if self.get_surface()
-            else None
-        )
+        surface = self.get_surface()
+        monitor = self.get_display().get_monitor_at_surface(surface) if surface else None
         map_w, map_h = self.viewport.mapping_size
         max_width = self.viewport.DEFAULT_WINDOW_SIZE[0] * 4
         if monitor:
@@ -1156,7 +1100,7 @@ class EmulatorWindow(MappingWindow):
             self.startup.cancel()
             await asyncio.gather(self.startup, return_exceptions=True)
         self.editors.dismiss()
-        self.on_clear_widgets(None)
+        self.clear_widgets()
         try:
             self.recorder.stop()
             await self.tools.finish()

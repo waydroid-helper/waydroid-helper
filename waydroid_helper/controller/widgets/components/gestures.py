@@ -5,7 +5,6 @@ from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.widgets.base.placed_path import PlacedPath
 from waydroid_helper.controller.widgets.base.timed_gesture import TimedGesture
 from waydroid_helper.controller.widgets.base.paired_gesture import PairedGesture
-from waydroid_helper.controller.widgets.decorators import Editable
 from waydroid_helper.controller.widgets.config import (
     create_dropdown_config,
     create_slider_config,
@@ -14,7 +13,6 @@ from waydroid_helper.controller.widgets.config import (
 from waydroid_helper.util.numeric import clamp
 
 
-@Editable
 class Swipe(PlacedPath, TimedGesture):
     SPEC = SPECS["swipe"]
     WIDGET_NAME = _("Swipe path")
@@ -53,7 +51,6 @@ class Swipe(PlacedPath, TimedGesture):
 class Scroll(PairedGesture):
     DEFAULT_DURATION = 200
     DEFAULT_DISTANCE = 50
-    DEFAULT_BINDINGS = ("Up", "Down")
     ROW_ICONS = ("⌃", "⌄")
     SPEC = SPECS["scroll"]
     WIDGET_NAME = _("Scroll gesture")

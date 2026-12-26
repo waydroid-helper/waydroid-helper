@@ -7,10 +7,12 @@ import time
 from dataclasses import asdict, replace
 from gettext import gettext as _
 from itertools import groupby
+from typing import TYPE_CHECKING
 
 from gi.repository import Gio
 
 from waydroid_helper.controller.core.control_msg import (
+    ControlMsg,
     PointerId,
     InjectKeycodeMsg,
     InjectScrollEventMsg,
@@ -24,6 +26,10 @@ from waydroid_helper.util.log import logger
 from waydroid_helper.controller.core.event_bus import Event, EventType
 
 
+if TYPE_CHECKING:
+    from waydroid_helper.controller.app.emulator_window import EmulatorWindow
+
+
 class InputRecording:
     TYPES = {
         "key": InjectKeycodeMsg,
@@ -33,11 +39,9 @@ class InputRecording:
         "text": InjectTextMsg,
     }
 
-    def __init__(self, window, *, read_input_windows, on_recording_changed=None):
-        self._read_input_windows = read_input_windows
+    def __init__(self, window: "EmulatorWindow"):
         self.window = window
-        self.on_recording_changed = on_recording_changed
-        self.events = []
+        self.events: list[tuple[float, ControlMsg | RecordedPinch]] = []
         self.started = None
         self.player = None
         window.event_bus.subscribe(
@@ -72,8 +76,7 @@ class InputRecording:
         elif self.player is None and self.window.server.input_available():
             self.events = []
             self.started = time.monotonic()
-            if self.on_recording_changed:
-                self.on_recording_changed()
+            self.window.sync_input_route()
             self.window.event_bus.subscribe(
                 EventType.CONTROL_MSG, self._capture, subscriber=self
             )
@@ -91,8 +94,7 @@ class InputRecording:
         self.window.event_bus.unsubscribe(EventType.CONTROL_MSG, self._capture)
         if self.started is not None:
             self.started = None
-            if self.on_recording_changed:
-                self.on_recording_changed()
+            self.window.sync_input_route()
         if self.player:
             self.player.cancel()
 
@@ -288,7 +290,7 @@ class InputRecording:
                         async with asyncio.timeout(PINCH_LOOKUP_TIMEOUT):
                             contacts = await PinchContacts.at(
                                 msg.position, self.window.screen_geometry.get_resolution(),
-                                self._read_input_windows,
+                                self.window.adb.read_input_windows,
                             )
                     except (OSError, RuntimeError, TimeoutError) as error:
                         logger.warning("Cannot locate recorded pinch target: %s", error)

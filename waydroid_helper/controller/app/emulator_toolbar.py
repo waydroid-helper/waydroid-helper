@@ -11,6 +11,7 @@ from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.app.emulator_tabs import EmulatorTabs
 from waydroid_helper.controller.app.mapping_panel import MappingPanel
+from waydroid_helper.controller.shortcuts import Shortcut
 
 
 def icon_button(icon, label, action):
@@ -73,7 +74,7 @@ class EmulatorToolbar:
         self._menu_boxes: dict[Gtk.MenuButton, Gtk.Box] = {}
         self.more = self._menu("view-more-horizontal-symbolic", _("More"))
         self.fullscreen_button = icon_button(
-            "view-fullscreen-symbolic", _("Fullscreen (F11)"), window.toggle_fullscreen
+            "view-fullscreen-symbolic", _("Fullscreen"), window.toggle_fullscreen
         )
         self.header.pack_end(self.fullscreen_button)
         self.header.pack_end(self.more)
@@ -100,6 +101,7 @@ class EmulatorToolbar:
         self.volume.get_popover().connect(
             "show", lambda *_: window.run_device_action(self._read_volume)
         )
+        self.volume.get_popover().connect("notify::visible", self.sync_visibility)
         for icon, label, code in (
             ("audio-volume-high-symbolic", _("Volume up"), AKeyCode.AKEYCODE_VOLUME_UP),
             (
@@ -114,7 +116,7 @@ class EmulatorToolbar:
         self.mapping = self._menu("mapping-keyboard-symbolic", _("Key mapping"))
         self.header.pack_end(self.mapping)
         self.xtmapper = icon_button(
-            "mapping-keyboard-symbolic", _("Edit XtMapper controls (F1)"), window.xtmapper.edit
+            "mapping-keyboard-symbolic", _("Edit XtMapper controls"), window.xtmapper.edit
         )
         self.xt_progress = Spinner()
         self.xt_progress.set_size_request(16, 16)
@@ -192,8 +194,9 @@ class EmulatorToolbar:
         self._helper_actions: list[Gio.SimpleAction] = []
         self._xtmapper_actions: list[Gio.SimpleAction] = []
         window.insert_action_group("emulator", actions)
+        self._shortcut_items: list[tuple[Gio.Menu, int, str, str, Shortcut]] = []
 
-        def action(menu, name, title, callback):
+        def action(menu, name, title, callback, shortcut=None):
             entry = Gio.SimpleAction.new(name, None)
             entry.connect("activate", lambda *_: callback())
             actions.add_action(entry)
@@ -201,6 +204,8 @@ class EmulatorToolbar:
                 self._helper_actions.append(entry)
             elif menu is external:
                 self._xtmapper_actions.append(entry)
+            if shortcut:
+                self._shortcut_items.append((menu, menu.get_n_items(), title, name, shortcut))
             menu.append(title, "emulator." + name)
 
         navigation = Gio.Menu()
@@ -213,7 +218,7 @@ class EmulatorToolbar:
 
         management = Gio.Menu()
         action(
-            management, "fullscreen", _("Fullscreen (F11)"), window.toggle_fullscreen
+            management, "fullscreen", _("Fullscreen"), window.toggle_fullscreen, Shortcut.FULLSCREEN
         )
         action(
             management,
@@ -230,7 +235,7 @@ class EmulatorToolbar:
         )
         action(management, "restore", _("Restore window size"), window.restore_size)
 
-        action(external, "xtmapper-edit", _("Edit XtMapper controls (F1)"), window.xtmapper.edit)
+        action(external, "xtmapper-edit", _("Edit XtMapper controls"), window.xtmapper.edit, Shortcut.EDIT)
         action(external, "xtmapper", _("Open XtMapper"), window.xtmapper.open)
         action(helper, "mapping", _("Key mapping"), self.mapping.popup)
         ime_index = helper.get_n_items()
@@ -346,6 +351,23 @@ class EmulatorToolbar:
             )
         self.menu_event = None
 
+    def sync_shortcuts(self):
+        shortcuts = self.window.shortcuts
+        self.fullscreen_button.set_tooltip_text(shortcuts.caption(Shortcut.FULLSCREEN))
+        self.xtmapper.set_tooltip_text(shortcuts.caption(Shortcut.EDIT, _("Edit XtMapper controls")))
+        self.mapping_panel.hint_row.set_title(shortcuts.caption(Shortcut.HINTS))
+        for menu, index, title, name, action in self._shortcut_items:
+            menu.remove(index)
+            menu.insert(index, shortcuts.caption(action, title), "emulator." + name)
+
+    def sync_visibility(self, *_args):
+        # The volume shortcut needs a mapped anchor even in fullscreen.
+        self.widget.set_visible(
+            not self.window.is_fullscreen()
+            or self.window.editors.current is not None
+            or self.volume.get_popover().get_visible()
+        )
+
     def sync_mode(self):
         external = self.window.xtmapper.active
         editing = self.window.editors.current is not None
@@ -372,7 +394,7 @@ class EmulatorToolbar:
         icon = f"mapping-{self.window.profiles.kind}-symbolic"
         if self.mapping.get_icon_name() != icon:
             self.mapping.set_icon_name(icon)
-        self.widget.set_visible(editing or not self.window.is_fullscreen())
+        self.sync_visibility()
         if not editing and self.mapping.get_popover().get_visible():
             self.mapping_panel.refresh()
 

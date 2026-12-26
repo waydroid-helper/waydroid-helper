@@ -8,17 +8,15 @@ from gettext import pgettext
 
 from waydroid_helper.controller.widgets.spec import SPECS
 from waydroid_helper.controller.android.input import AMotionEventAction
+from waydroid_helper.controller.bindings import BindingRows
 from waydroid_helper.controller.core import (
     ControllerRuntimeContext,
-    KeyCombination,
 )
 from waydroid_helper.controller.widgets.base.touch_control import emit_primary_touch
-from waydroid_helper.controller.core.handler.event_handlers import InputEvent
+from waydroid_helper.controller.core.key_mapping import Activation
 from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
-from waydroid_helper.controller.widgets.decorators import Editable
 
 
-@Editable
 class SingleClick(BaseWidget):
     """单击按钮组件 - 圆形半透明按钮"""
 
@@ -50,7 +48,7 @@ class SingleClick(BaseWidget):
         width: int = 50,
         height: int = 50,
         text: str = "",
-        default_keys: set[KeyCombination] | None = None,
+        binding_rows: BindingRows | None = None,
         *,
         runtime_context: ControllerRuntimeContext,
     ):
@@ -62,30 +60,25 @@ class SingleClick(BaseWidget):
             50,
             pgettext("Controller Widgets", "Single Click"),
             text,
-            default_keys,
+            binding_rows,
             min_width=25,
             min_height=25,
             runtime_context=runtime_context,
         )
 
-    def on_key_triggered(
-        self,
-        key_combination: KeyCombination | None = None,
-        event: "InputEvent | None" = None,
-    ):
+    def on_key_triggered(self, event: "Activation") -> bool:
         return emit_primary_touch(
             self, AMotionEventAction.DOWN, self.pointer_id_manager.allocate(self), self.center
         )
 
-    def on_key_released(
-        self,
-        key_combination: KeyCombination | None = None,
-        event: "InputEvent | None" = None,
-    ):
+    def on_key_released(self, event: "Activation") -> None:
+        self.stop_gesture()
+
+    def stop_gesture(self) -> None:
         pointer_id = self.pointer_id_manager.get_allocated_id(self)
         if pointer_id is None:
-            return False
+            return
         try:
-            return emit_primary_touch(self, AMotionEventAction.UP, pointer_id, self.center)
+            emit_primary_touch(self, AMotionEventAction.UP, pointer_id, self.center)
         finally:
             self.pointer_id_manager.release(self)

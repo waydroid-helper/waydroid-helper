@@ -1,6 +1,8 @@
+"""Inject mouse buttons, movement, scrolling and two-finger zoom."""
+
 import asyncio
 import math
-from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core.control_msg import (
@@ -10,90 +12,48 @@ from waydroid_helper.controller.core.control_msg import (
     TouchDownGroup,
     TouchMoveFrame,
 )
-from waydroid_helper.controller.core.event_bus import Event, EventType, EventBus
-from waydroid_helper.controller.core.handler.event_handlers import (
-    InputEvent,
-    InputEventType,
-    InputModifierState,
-)
-from waydroid_helper.controller.core.runtime import ScreenGeometry
+from waydroid_helper.controller.core.event_bus import Event, EventType
 from waydroid_helper.controller.core.pinch import PINCH_LOOKUP_TIMEOUT, PinchContacts
+from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.numeric import clamp
 
-
-class MouseBase(ABC):
-    @abstractmethod
-    def click_processor(self, event: InputEvent) -> bool:
-        pass
-
-    @abstractmethod
-    def scroll_processor(self, event: InputEvent) -> bool:
-        pass
-
-    @abstractmethod
-    def motion_processor(self, event: InputEvent) -> bool:
-        pass
-
-    @abstractmethod
-    def zoom_processor(self, event: InputEvent) -> bool:
-        pass
+if TYPE_CHECKING:
+    from waydroid_helper.util.adb_helper import AdbHelper
 
 
-class MouseDefault(MouseBase):
-    def __init__(
-        self,
-        event_bus: EventBus,
-        screen_geometry: ScreenGeometry,
-        natural_scroll: bool = True,
-        mouse_hover: bool = False,
-        *, read_input_windows=None,
-    ) -> None:
-        self.event_bus = event_bus
-        self.natural_scroll = natural_scroll
-        self.mouse_hover = mouse_hover
+class MouseInjector:
+    def __init__(self, context: ControllerRuntimeContext, adb: "AdbHelper") -> None:
+        self.event_bus = context.event_bus
+        self.screen_geometry = context.screen_geometry
+        self.adb = adb
+        self.natural_scroll = True
+        self.mouse_hover = False
         self._current_x: float = 0
         self._current_y: float = 0
         self._buttons = 0
         self._have_pointer_position = False
         self._pinch_begin_position: tuple[int, int] | None = None
-        self.screen_geometry = screen_geometry
         self._zoom_source: str | None = None
-        self._read_windows = read_input_windows
         self._contacts: PinchContacts | None = None
         self._lookup: asyncio.Task | None = None
         self._pending_scales: list[float] = []
         self._zoom_scale = 1.0
-
-    def convert_click_action(self, event: InputEvent) -> AMotionEventAction:
-        if event.event_type == InputEventType.MOUSE_PRESS:
-            action = AMotionEventAction.DOWN
-        else:
-            action = AMotionEventAction.UP
-        return action
 
     def remember_position(self, x, y):
         self._current_x = max(0, x)
         self._current_y = max(0, y)
         self._have_pointer_position = True
 
-    def motion_processor(self, event: InputEvent) -> bool:
-        if event.position is None:
-            return False
-
-        self.remember_position(*event.position)
+    def motion(self, buttons: int) -> bool:
         x, y = self._current_x, self._current_y
         buttons_state = self._buttons
-        if buttons_state == 0 and (self._zoom_source is not None or event.buttons):
+        if buttons_state == 0 and (self._zoom_source is not None or buttons):
             return True
 
         if not self.mouse_hover and buttons_state == 0:
             return False
-        action = (
-            AMotionEventAction.MOVE
-            if buttons_state != 0
-            else AMotionEventAction.HOVER_MOVE
-        )
+        action = AMotionEventAction.MOVE if buttons_state != 0 else AMotionEventAction.HOVER_MOVE
         w, h = self.screen_geometry.get_host_resolution()
         msg = InjectTouchEventMsg(
             action=action,
@@ -107,61 +67,59 @@ class MouseDefault(MouseBase):
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg, replaceable=True))
         return True
 
-    def click_processor(self, event: InputEvent) -> bool:
-        if event.position is None or not event.action_button:
+    def button(self, action_button: int, pressed: bool, position: tuple[int, int] | None) -> bool:
+        if not action_button:
             return False
-
-        action = self.convert_click_action(event)
+        if position is not None:
+            self.remember_position(*position)
+        action = AMotionEventAction.DOWN if pressed else AMotionEventAction.UP
         if action == AMotionEventAction.DOWN:
-            self._buttons |= event.action_button
-        elif self._buttons & event.action_button:
-            self._buttons &= ~event.action_button
+            self._buttons |= action_button
+        elif self._buttons & action_button:
+            self._buttons &= ~action_button
         else:
             return False
 
-        x, y = event.position
+        x, y = self._current_x, self._current_y
         self.finish_zoom(cancel=True)
 
         w, h = self.screen_geometry.get_host_resolution()
         device_resolution = self.screen_geometry.get_device_resolution_for_client(w, h)
 
-        position = (int(x), int(y), w, h)
         pressure = 1.0 if action == AMotionEventAction.DOWN else 0.0
         msg = InjectTouchEventMsg(
             action=action,
             pointer_id=PointerId.MOUSE,
-            position=position,
+            position=(int(x), int(y), w, h),
             device_resolution=device_resolution,
             pressure=pressure,
-            action_button=event.action_button,
+            action_button=action_button,
             buttons=self._buttons,
         )
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
         return True
 
-    def scroll_processor(self, event: InputEvent) -> bool:
-        if event.scroll_delta is None:
-            return False
-
-        dx, dy = event.scroll_delta
+    def scroll(
+        self, dx: float, dy: float, position: tuple[int, int] | None, *, ctrl: bool, surface: bool
+    ) -> bool:
         # GTK also reports the boundaries of a scroll sequence. These carry
         # no movement and must not start a second pair of zoom contacts.
         if dx == 0 and dy == 0:
             return False
 
-        if event.modifier_state & InputModifierState.CTRL:
+        if ctrl:
             if dy:
                 # Wheel notches and surface scroll pixels use different units.
                 # Compose in log space so equal opposite deltas undo each other.
-                sensitivity = 0.01 if event.scroll_is_surface else 0.1
+                sensitivity = 0.01 if surface else 0.1
                 previous = self._zoom_scale if self._zoom_source == "wheel" else 1.0
                 log_scale = math.log(previous) - dy * sensitivity
-                self._update_zoom("wheel", math.exp(clamp(log_scale, -8, 8)), event.position)
+                self._update_zoom("wheel", math.exp(clamp(log_scale, -8, 8)), position)
             return True
 
-        x, y = event.position or (self._current_x, self._current_y)
+        x, y = position or (self._current_x, self._current_y)
         w, h = self.screen_geometry.get_host_resolution()
-        factor = 0.005 if event.scroll_is_surface else 1 / 16
+        factor = 0.005 if surface else 1 / 16
         if self.natural_scroll:
             factor = -factor
 
@@ -176,22 +134,16 @@ class MouseDefault(MouseBase):
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg))
         return True
 
-    def _send_contacts(self, messages):
-        for message in messages:
-            self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
-
-    def _move_contacts(self, scale):
-        messages = self._contacts.move(scale)
+    def _move_contacts(self, contacts: PinchContacts, scale: float) -> None:
+        messages = contacts.move(scale)
         if messages:
-            self.event_bus.emit(Event(
-                EventType.CONTROL_MSG, self, TouchMoveFrame(tuple(messages))
-            ))
+            self.event_bus.emit(Event(EventType.CONTROL_MSG, self, TouchMoveFrame(tuple(messages))))
 
     async def _start_zoom(self, position, resolution, epoch, deadline):
         loop = asyncio.get_running_loop()
         try:
             async with asyncio.timeout_at(deadline):
-                contacts = await PinchContacts.at(position, resolution, self._read_windows)
+                contacts = await PinchContacts.at(position, resolution, self.adb.read_input_windows)
         except TimeoutError:
             logger.debug("Pinch hit test exceeded %.0f ms", PINCH_LOOKUP_TIMEOUT * 1000)
             contacts = None
@@ -202,7 +154,8 @@ class MouseDefault(MouseBase):
             return
         self._lookup = None
         if (
-            contacts is None or loop.time() >= deadline
+            contacts is None
+            or loop.time() >= deadline
             or epoch != self.screen_geometry.epoch
             or position[2:] != self.screen_geometry.get_host_resolution()
         ):
@@ -210,11 +163,13 @@ class MouseDefault(MouseBase):
             self._pending_scales.clear()
             return
         self._contacts = contacts
-        logger.debug("Pinch target ready after %.1f ms", (loop.time() - deadline + PINCH_LOOKUP_TIMEOUT) * 1000)
+        logger.debug(
+            "Pinch target ready after %.1f ms", (loop.time() - deadline + PINCH_LOOKUP_TIMEOUT) * 1000
+        )
         first, second = contacts.down()
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, TouchDownGroup((first, second))))
         for scale in self._pending_scales:
-            self._move_contacts(scale)
+            self._move_contacts(contacts, scale)
         self._pending_scales.clear()
         if self._zoom_source is None:
             self.finish_zoom()
@@ -224,7 +179,7 @@ class MouseDefault(MouseBase):
             return
         if self._zoom_source != source:
             self.finish_zoom(cancel=True)
-            if scale == 1.0 or self._read_windows is None:
+            if scale == 1.0:
                 return
             w, h = self.screen_geometry.get_host_resolution()
             if position is None and not self._have_pointer_position:
@@ -243,7 +198,7 @@ class MouseDefault(MouseBase):
         if scale != self._zoom_scale:
             self._zoom_scale = scale
             if self._contacts is not None:
-                self._move_contacts(scale)
+                self._move_contacts(self._contacts, scale)
             elif self._lookup is not None:
                 self._pending_scales.append(scale)
 
@@ -259,7 +214,8 @@ class MouseDefault(MouseBase):
             self._lookup = None
             self._pending_scales.clear()
         if self._contacts is not None:
-            self._send_contacts(self._contacts.up())
+            for message in self._contacts.up():
+                self.event_bus.emit(Event(EventType.CONTROL_MSG, self, message))
             self._contacts = None
 
     def finish_wheel_zoom(self) -> None:
@@ -271,16 +227,15 @@ class MouseDefault(MouseBase):
         self._buttons = 0
         self._have_pointer_position = False
 
-    def zoom_processor(self, event: InputEvent) -> bool:
+    def zoom(self, status: str, scale: float, position: tuple[int, int] | None) -> None:
         # GtkGestureZoom reports scale relative to the gesture start. Preserve
         # it as an absolute value, including reversals, instead of integrating
         # rounded pointer distances or restarting contacts at a window edge.
-        if event.zoom_status == "begin":
-            self._pinch_begin_position = event.position
-        elif event.zoom_status == "scale-changed" and event.zoom is not None:
-            self._update_zoom("pinch", event.zoom, self._pinch_begin_position or event.position)
-        elif event.zoom_status in ("end", "cancel"):
+        if status == "begin":
+            self._pinch_begin_position = position
+        elif status == "scale-changed" and scale is not None:
+            self._update_zoom("pinch", scale, self._pinch_begin_position or position)
+        elif status in ("end", "cancel"):
             self._pinch_begin_position = None
             if self._zoom_source == "pinch":
-                self.finish_zoom(cancel=event.zoom_status == "cancel")
-        return True
+                self.finish_zoom(cancel=status == "cancel")

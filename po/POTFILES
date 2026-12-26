@@ -103,19 +103,12 @@ waydroid_helper/controller/xtmapper/service.py
 waydroid_helper/controller/xtmapper/ui/editor.py
 waydroid_helper/controller/xtmapper/ui/settings.py
 waydroid_helper/controller/app/workspace_manager.py
+waydroid_helper/controller/bindings.py
+waydroid_helper/controller/shortcuts.py
 waydroid_helper/controller/core/__init__.py
 waydroid_helper/controller/core/constants.py
 waydroid_helper/controller/core/control_msg.py
 waydroid_helper/controller/core/event_bus.py
-waydroid_helper/controller/core/handler/__init__.py
-waydroid_helper/controller/core/handler/default/__init__.py
-waydroid_helper/controller/core/handler/default/default_event_handler.py
-waydroid_helper/controller/core/handler/default/default_key_handler.py
-waydroid_helper/controller/core/handler/default/default_mouse_handler.py
-waydroid_helper/controller/core/handler/event_handlers.py
-waydroid_helper/controller/core/handler/mapping/__init__.py
-waydroid_helper/controller/core/handler/mapping/key_mapping_event_handler.py
-waydroid_helper/controller/core/handler/mapping/key_mapping_manager.py
 waydroid_helper/controller/core/key_system.py
 waydroid_helper/controller/core/server.py
 waydroid_helper/controller/core/types.py
@@ -152,10 +145,6 @@ waydroid_helper/controller/widgets/components/right_click_to_walk.py
 waydroid_helper/controller/widgets/components/single_click.py
 waydroid_helper/controller/widgets/components/skill_casting.py
 waydroid_helper/controller/widgets/components/gamepad_skill_casting.py
-waydroid_helper/controller/widgets/decorators/__init__.py
-waydroid_helper/controller/widgets/decorators/base_decorator.py
-waydroid_helper/controller/widgets/decorators/editable.py
-waydroid_helper/controller/widgets/decorators/resizable.py
 waydroid_helper/controller/widgets/factory.py
 waydroid_helper/controller/widgets/config.py
 

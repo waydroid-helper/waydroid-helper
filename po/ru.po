@@ -676,37 +676,34 @@ msgstr "Сохранить"
 msgid "Select Folder"
 msgstr "Выбрать папку"
 
-#. Initial hint
-#. Enter edit mode: restore edit functions
-#: waydroid_helper/controller/app/window.py:200
-#: waydroid_helper/controller/app/window.py:1153
-msgid "Edit Mode (F1: Switch Mode)"
-msgstr "Режим редактирования (F1: Сменить режим)"
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Edit mode · %s to finish"
+msgstr "Режим редактирования · %s для завершения"
 
 #: waydroid_helper/controller/app/window.py:346
 msgid "This widget has no settings."
 msgstr "Этот виджет не имеет настроек."
 
-#: waydroid_helper/controller/app/window.py:1143
-msgid "Mapping Mode (F1: Switch Mode)"
-msgstr "Режим отображения (F1: Сменить режим)"
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Mapping mode · %s to edit"
+msgstr "Режим раскладки · %s для редактирования"
 
-#: waydroid_helper/controller/app/window.py:333
-msgid "Widgets Transparent (F12: Toggle Widgets)"
-msgstr ""
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Control hints hidden · %s to show"
+msgstr "Подсказки скрыты · %s для показа"
 
-#: waydroid_helper/controller/app/window.py:335
-msgid "Widgets Normal (F12: Toggle Widgets)"
-msgstr ""
+#: waydroid_helper/controller/app/window.py
+#, python-format
+msgid "Control hints shown · %s to hide"
+msgstr "Подсказки показаны · %s для скрытия"
 
 #. 如果没有发现任何可创建的组件，显示提示
 #: waydroid_helper/controller/ui/menus.py:156
 msgid "No widgets found"
 msgstr "Виджеты не найдены"
-
-#: waydroid_helper/controller/ui/menus.py:184
-msgid "Refresh widgets"
-msgstr "Обновить виджеты"
 
 #. (_("Show widget info"), lambda: self._show_widget_info(widget_factory)),
 #: waydroid_helper/controller/ui/menus.py:186
@@ -823,18 +820,10 @@ msgctxt "Controller Widgets"
 msgid "Fire"
 msgstr "Атака"
 
-#: waydroid_helper/controller/widgets/components/fire.py:25
+#: waydroid_helper/controller/widgets/components/fire.py
 msgctxt "Controller Widgets"
-msgid ""
-"Commonly used in FPS games, add a button to the attack/fire button position, "
-"use the left mouse button to click, and must be used with the aim button. "
-"Note: Only supports left mouse button, cannot be modified, and won't work "
-"alone."
-msgstr ""
-"Обычно используется в шутерах от первого лица, добавляет кнопку \"Атака\" / "
-"\"Огонь\", для нажатия используется левая кнопка мыши и использоваться "
-"вместе с кнопкой \"Прицелиться\". Примечание: Поддерживается только левая "
-"кнопка мыши, ее нельзя изменить, и она не будет работать сама по себе."
+msgid "Activate Aim to fire with the left or right mouse button. Choose the button in Fire settings."
+msgstr "Включите прицел, чтобы стрелять левой или правой кнопкой мыши. Выберите кнопку в настройках стрельбы."
 
 #: waydroid_helper/controller/widgets/components/fire.py:77
 msgctxt "Controller Widgets"
@@ -1638,10 +1627,10 @@ msgstr "Прямая передача неназначенных клавиш и
 
 #: waydroid_helper/controller/app/emulator_device_settings.py:19
 msgid ""
-"Send unbound keys, mouse clicks and scrolling directly to Waydroid through "
-"Wayland. Mappings and shortcuts still take priority. Input recording "
-"temporarily uses scrcpy."
-msgstr "Передавать нажатия неназначенных клавиш, щелчки мыши и прокрутку напрямую в Waydroid через Wayland. Привязки и сочетания клавиш имеют приоритет. Во время записи ввода временно используется scrcpy."
+"Send unbound input through Wayland. Profiles with bindings use scrcpy for "
+"left clicks so dragging and mapped touches work together. Recording also "
+"uses scrcpy."
+msgstr "Передавать неназначенные события ввода через Wayland. В профилях с назначениями левая кнопка мыши использует scrcpy, чтобы перетаскивание и касания по клавишам работали одновременно. Для записи также используется scrcpy."
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
 msgid "Key mapper"
@@ -1653,8 +1642,9 @@ msgid "Open XtMapper"
 msgstr "Открыть XtMapper"
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
-msgid "To edit controls here, open a game and press F1."
-msgstr "Откройте игру и нажмите F1, чтобы настроить управление в эмуляторе."
+#, python-format
+msgid "To edit controls here, open a game and press %s."
+msgstr "Откройте игру и нажмите %s, чтобы настроить управление в эмуляторе."
 
 #: waydroid_helper/controller/app/emulator_device_settings.py
 msgid "Runs on the desktop and maps keyboard, mouse and gamepad input to touch gestures."
@@ -1744,8 +1734,8 @@ msgid "Profile saved. Reopen XtMapper to start mapping."
 msgstr "Профиль сохранён. Снова откройте XtMapper для активации."
 
 #: waydroid_helper/controller/app/emulator_toolbar.py
-msgid "Edit XtMapper controls (F1)"
-msgstr "Изменить назначения XtMapper (F1)"
+msgid "Edit XtMapper controls"
+msgstr "Изменить назначения XtMapper"
 
 #: waydroid_helper/controller/xtmapper/ui/settings.py
 msgid "XtMapper settings"
@@ -2052,3 +2042,121 @@ msgstr "Влево"
 #: waydroid_helper/controller/xtmapper/ui/settings.py
 msgid "Right"
 msgstr "Вправо"
+
+#: waydroid_helper/controller/bindings.py
+msgid "Invalid mapping layout"
+msgstr "Недопустимая схема управления"
+
+#: waydroid_helper/controller/bindings.py
+msgid "Unknown control in layout"
+msgstr "Неизвестный элемент управления в схеме"
+
+#: waydroid_helper/controller/bindings.py
+msgid "This control does not support that binding"
+msgstr "Этот элемент управления не поддерживает такое назначение"
+
+#: waydroid_helper/controller/shortcuts.py
+#, python-format
+msgid "%(keys)s is already used by “%(action)s”"
+msgstr "Сочетание %(keys)s уже используется для действия «%(action)s»"
+
+#: waydroid_helper/controller/bindings.py
+#, python-format
+msgid "%s is bound more than once"
+msgstr "Клавиша %s назначена несколько раз"
+
+#: waydroid_helper/controller/bindings.py
+#, python-format
+msgid "%s cannot be both a standalone key and a prefix"
+msgstr "Нельзя использовать %s отдельно и как первую клавишу сочетания"
+
+#: waydroid_helper/controller/widgets/base/base_widget.py
+#, python-format
+msgid "Hold %s, then press %s. Only Helper receives the first key."
+msgstr "Удерживайте %s и нажмите %s. Первую клавишу получает только Helper."
+
+#: waydroid_helper/controller/widgets/base/base_widget.py
+msgid "Legacy combination. Record it again to set the key order."
+msgstr "Сочетание старого формата. Введите его заново, чтобы задать порядок клавиш."
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse wheel keycap"
+msgid "Wheel"
+msgstr "Кол."
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "LMB"
+msgstr "ЛКМ"
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "RMB"
+msgstr "ПКМ"
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "MMB"
+msgstr "СКМ"
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "Back"
+msgstr "Назад"
+
+#: waydroid_helper/controller/core/key_system.py
+msgctxt "Mouse button keycap"
+msgid "Fwd"
+msgstr "Вперёд"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Fullscreen"
+msgstr "Полноэкранный режим"
+
+#: waydroid_helper/controller/app/emulator_window.py
+msgid "Exit fullscreen"
+msgstr "Выйти из полноэкранного режима"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Show control hints"
+msgstr "Показывать подсказки клавиш"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Edit controls"
+msgstr "Настроить управление"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Screenshot"
+msgstr "Снимок экрана"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Previous profile"
+msgstr "Предыдущий профиль"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Next profile"
+msgstr "Следующий профиль"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Volume"
+msgstr "Громкость"
+
+#: waydroid_helper/controller/shortcuts.py
+msgid "Mini mode"
+msgstr "Мини-режим"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Window shortcuts"
+msgstr "Сочетания клавиш окна"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Reset to defaults"
+msgstr "Сбросить"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Press a shortcut…"
+msgstr "Нажмите сочетание…"
+
+#: waydroid_helper/controller/app/emulator_device_settings.py
+msgid "Press Esc to cancel."
+msgstr "Нажмите Esc для отмены."

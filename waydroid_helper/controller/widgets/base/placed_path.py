@@ -12,7 +12,7 @@ class PlacedPath:
     KEYCAP_HALF_WIDTH = 18
     KEYCAP_HALF_HEIGHT = 14
     PLACEMENT_HINT = _("Drag on the Android screen to record a swipe")
-    PLACED_HINT = _(
+    PLACED_HINT: str | None = _(
         "Press the key or button that should replay this swipe"
     )
 
@@ -62,8 +62,7 @@ class PlacedPath:
 
     def get_editable_regions(self):
         x, y = self.keycap_center
-        return [dict(id="default", name=self.WIDGET_NAME, bounds=(x - 24, y - 11, 48, 22),
-                     get_keys=lambda: self.final_keys.copy(), set_keys=self.set_default_keys)]
+        return [dict(id="default", name=self.WIDGET_NAME, bounds=(x - 24, y - 11, 48, 22))]
 
     def capture_key_at_endpoint(self):
         self.editor.capture_at(*self.keycap_center)

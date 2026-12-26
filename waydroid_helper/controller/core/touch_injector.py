@@ -1,6 +1,6 @@
 """Forward independent touchscreen contacts to Android."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Hashable
 
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion
 from waydroid_helper.controller.core.control_msg import InjectTouchEventMsg
@@ -9,14 +9,12 @@ from waydroid_helper.controller.core.runtime import ControllerRuntimeContext
 from waydroid_helper.util.numeric import clamp
 
 
-class TouchDefault:
-    def __init__(
-        self, context: ControllerRuntimeContext, is_only_touch: Callable[[int], bool] | None
-    ):
+class TouchInjector:
+    def __init__(self, context: ControllerRuntimeContext):
         self._bus = context.event_bus
         self._geometry = context.screen_geometry
         self._pool = context.pointer_id_manager
-        self._is_only_touch = is_only_touch
+        self._server = context.server
         self._contacts: dict[Hashable, InjectTouchEventMsg] = {}
 
     def reset(self) -> None:
@@ -26,9 +24,7 @@ class TouchDefault:
             self._pool.release((self, sequence))
         self._contacts.clear()
 
-    def process(
-        self, sequence: Hashable, action: Motion, position: tuple[int, int] | None
-    ) -> None:
+    def process(self, sequence: Hashable, action: Motion, position: tuple[int, int] | None) -> None:
         previous = self._contacts.get(sequence)
         if action == Motion.DOWN:
             if previous is not None or position is None:
@@ -58,9 +54,7 @@ class TouchDefault:
                 return
             # GTK cancels one sequence at a time. Android CANCEL would also
             # abort every other finger, including held keys and mouse drags.
-            if action == Motion.CANCEL and (
-                self._is_only_touch is None or not self._is_only_touch(pointer)
-            ):
+            if action == Motion.CANCEL and not self._server.is_only_touch(pointer):
                 action = Motion.UP
 
         ending = action in (Motion.UP, Motion.CANCEL)
@@ -72,6 +66,4 @@ class TouchDefault:
             self._pool.release((self, sequence))
         else:
             self._contacts[sequence] = message
-        self._bus.emit(
-            Event(EventType.CONTROL_MSG, self, message, replaceable=action == Motion.MOVE)
-        )
+        self._bus.emit(Event(EventType.CONTROL_MSG, self, message, replaceable=action == Motion.MOVE))

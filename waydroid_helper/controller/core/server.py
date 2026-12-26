@@ -79,6 +79,8 @@ class Server:
         self._display_epoch = b""
         self._mapping_available = False
         self._touch_ids: set[int] = set()
+        self.confirm_touch_end = False
+        self._pending_touch_ends = 0
         self._sequence = 0
         self._replies: dict[int, tuple[int, asyncio.TimerHandle, Callable[[bool], None]]] = {}
         self._last_reset: asyncio.Future[bool] | None = None
@@ -96,6 +98,10 @@ class Server:
 
     def input_available(self) -> bool:
         return self._connected and self._mapping_available
+
+    @property
+    def has_touches(self) -> bool:
+        return bool(self._touch_ids or self._pending_touch_ends)
 
     def is_only_touch(self, pointer_id: int) -> bool:
         return len(self._touch_ids) == 1 and pointer_id in self._touch_ids
@@ -139,6 +145,7 @@ class Server:
             self._connected = False
             self._mapping_available = False
             self._touch_ids.clear()
+            self._cancel_barriers()
             for sequence in tuple(self._replies):
                 self._complete_reply(sequence, False)
             self._clear_queue()
@@ -177,7 +184,7 @@ class Server:
 
             now = loop.time()
             self.peak_age = max(self.peak_age, now - self.queue[0].queued_at)
-            batch = []
+            batch: list[bytes] = []
             size = 0
             while self.queue and len(batch) < BATCH_ITEMS:
                 item = self.queue[0]
@@ -273,6 +280,7 @@ class Server:
         return True
 
     def _cancel_barriers(self):
+        self._pending_touch_ends = 0
         for sequence, (kind, timer, _) in tuple(self._replies.items()):
             if kind == BARRIER:
                 timer.cancel()
@@ -289,8 +297,12 @@ class Server:
 
         def completed(ok: bool):
             result.set_result(ok)
-            if not ok and self._last_reset is result and self._connected:
+            if self._last_reset is not result or not self._connected:
+                return
+            if not ok:
                 self._abort("Android input reset failed")
+            elif self.confirm_touch_end and not self.has_touches:
+                self.event_bus.emit(Event(EventType.CONTROL_TOUCH_IDLE, self, None))
 
         if not self._request(RESET_INPUT, completed):
             completed(False)
@@ -364,18 +376,26 @@ class Server:
 
         return self._request(BARRIER, completed)
 
+    def _touch_end_confirmed(self):
+        self._pending_touch_ends -= 1
+        if not self.has_touches:
+            self.event_bus.emit(Event(EventType.CONTROL_TOUCH_IDLE, self, None))
+
     def send_msg(self, event: Event[ControlMsg]):
         if not self.input_available():
             return
         msg = event.data
         epoch = self._display_epoch
         now = asyncio.get_running_loop().time()
+        last_up = False
         if isinstance(msg, InjectTouchEventMsg):
+            touching = bool(self._touch_ids)
             if not self._admit_touch(msg):
                 return
             if event.replaceable and msg.action in (Motion.MOVE, Motion.HOVER_MOVE):
                 self._enqueue_sample(msg, now)
                 return
+            last_up = touching and not self._touch_ids
             data = msg.pack() + epoch
         elif isinstance(msg, TouchDownGroup):
             ids = {touch.pointer_id for touch in msg.touches}
@@ -391,7 +411,11 @@ class Server:
             data = msg.pack() + epoch
         else:
             data = msg.pack()
-        self._enqueue(PendingControl(data, len(data), now))
+        if self._enqueue(PendingControl(data, len(data), now)) and last_up and self.confirm_touch_end:
+            # Wayland can deliver hover before the queued UP reaches Android.
+            # Only the return to native input waits for this acknowledgement.
+            if self.schedule_after_barrier(self._touch_end_confirmed):
+                self._pending_touch_ends += 1
 
     def _admit_touch(self, msg: InjectTouchEventMsg) -> bool:
         id = msg.pointer_id

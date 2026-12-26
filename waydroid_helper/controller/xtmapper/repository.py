@@ -156,7 +156,7 @@ async def profile_request(serial: str, data: bytes) -> dict:
 
 
 class ProfileRepository:
-    """Share one speculative read with F1, scoped to one device and foreground app."""
+    """Reuse a prefetched profile when opening the editor for the foreground app."""
 
     def __init__(self, serial: str, request=profile_request):
         self._serial = serial
@@ -196,7 +196,7 @@ class ProfileRepository:
 
     def _read_finished(self, task):
         # An unused background read should neither log an unhandled exception
-        # nor leave a transient failure cached for the next F1.
+        # nor leave a transient failure cached for the next edit.
         self._pending.discard(task)
         if (task.cancelled() or task.exception() is not None) and task is self._reading:
             self.invalidate()

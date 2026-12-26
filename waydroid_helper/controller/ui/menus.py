@@ -3,78 +3,40 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from functools import partial
 from gettext import gettext as _
-from typing import Any, Protocol
+from typing import TYPE_CHECKING
 
 import gi
 from gi.repository import Gdk, Gtk
 
 from waydroid_helper.controller.ui.editor_controls import control_button, control_menu_grid
 from waydroid_helper.controller.ui.layout_file_actions import LayoutFileActions
-from waydroid_helper.controller.widgets.factory import WidgetFactory
-from waydroid_helper.controller.widgets.spec import EditingContext
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 
 
-class WidgetSource(Protocol):
-    def iter_widgets(self) -> Iterable[Any]: ...
-
-
-class ContextMenuHost(Protocol):
-    workspace_manager: WidgetSource
-
-    embedded: bool
-
-    def editing_context(self) -> EditingContext: ...
-
-    def place_control(self, widget_type: str, x: float, y: float) -> None: ...
-
-    def attach_widget_at_position(self, widget: Any, x: float, y: float) -> None: ...
-
-    def on_clear_widgets(self, button: Gtk.Button | None) -> None: ...
-
-
-class WidgetLayoutOperations(Protocol):
-    def save_layout(self, file_path: str, widgets: Iterable[Any]) -> None: ...
-
-    def load_layout(
-        self,
-        file_path: str,
-        widget_factory: WidgetFactory,
-        clear_widgets: Callable[[], None],
-        create_widget_at_position: Callable[[Any, int, int], None],
-    ) -> int: ...
+if TYPE_CHECKING:
+    from waydroid_helper.controller.app.window import MappingWindow
 
 
 class ContextMenuManager:
     """Builds the context popover and delegates non-UI work to services."""
 
-    def __init__(
-        self,
-        parent_window: ContextMenuHost,
-        layout_service: WidgetLayoutOperations,
-        file_actions: LayoutFileActions,
-        anchor: Gtk.Widget,
-    ):
+    def __init__(self, parent_window: MappingWindow):
         self.parent_window = parent_window
-        self.layout_service = layout_service
-        self.file_actions = file_actions
-        self.anchor = anchor
+        self.file_actions = LayoutFileActions(parent_window)
         self._popover: "Gtk.Popover | None" = None
         self._flow_box: "Gtk.FlowBox | None" = None
         self._tool_flow: "Gtk.FlowBox | None" = None
 
-    def show_widget_creation_menu(
-        self, x: int, y: int, widget_factory: WidgetFactory
-    ):
+    def show_widget_creation_menu(self, x: float, y: float):
         if self._popover is None:
             self._popover = self._create_popover()
 
-        self._update_menu_content(x, y, widget_factory)
+        self._update_menu_content(x, y)
 
         rect = Gdk.Rectangle()
         rect.x = int(x)
@@ -86,7 +48,7 @@ class ContextMenuManager:
 
     def _create_popover(self) -> Gtk.Popover:
         popover = Gtk.Popover(has_arrow=False, autohide=True)
-        popover.set_parent(self.anchor)
+        popover.set_parent(self.parent_window.canvas)
         main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         popover.set_child(main_box)
         scrolled, self._flow_box = control_menu_grid()
@@ -126,23 +88,19 @@ class ContextMenuManager:
             flow_box.remove(child)
             child = next_child
 
-    def _update_menu_content(
-        self, x: int, y: int, widget_factory: WidgetFactory
-    ) -> None:
+    def _update_menu_content(self, x: float, y: float) -> None:
         self._clear_flow_box(self._flow_box)
         self._clear_flow_box(self._tool_flow)
 
         if self._flow_box is None or self._popover is None:
             return
 
-        self._populate_widget_buttons(x, y, widget_factory)
+        self._populate_widget_buttons(x, y)
         if not self.parent_window.embedded:
-            self._populate_tool_buttons(widget_factory)
+            self._populate_tool_buttons()
 
-    def _populate_widget_buttons(
-        self, x: int, y: int, widget_factory: WidgetFactory
-    ) -> None:
-        entries = widget_factory.menu_entries(self.parent_window.editing_context())
+    def _populate_widget_buttons(self, x: float, y: float) -> None:
+        entries = self.parent_window.widget_factory.menu_entries(self.parent_window.editing_context())
         if self._flow_box is None:
             return
 
@@ -161,20 +119,17 @@ class ContextMenuManager:
             else:
                 button = Gtk.Button(label=entry.name)
                 button.set_size_request(100, 40)
-            self._connect_action(
-                button, partial(self.parent_window.place_control, entry.spec.id, x, y)
-            )
+            self._connect_action(button, partial(self.parent_window.place_control, entry.spec.id, x, y))
             self._flow_box.append(button)
 
-    def _populate_tool_buttons(self, widget_factory: WidgetFactory) -> None:
+    def _populate_tool_buttons(self) -> None:
         if self._tool_flow is None:
             return
 
         tool_items = [
-            (_("Refresh widgets"), widget_factory.reload_widgets),
-            (_("Clear all"), self._clear_all_widgets),
+            (_("Clear all"), self.parent_window.clear_widgets),
             (_("Save layout"), self.save_layout),
-            (_("Load layout"), lambda: self.load_layout(widget_factory)),
+            (_("Load layout"), self.load_layout),
         ]
 
         for label, callback in tool_items:
@@ -191,26 +146,26 @@ class ContextMenuManager:
 
         button.connect("clicked", activate)
 
-    def _clear_all_widgets(self) -> None:
-        self.parent_window.on_clear_widgets(None)
-
     def save_layout(self) -> None:
-        self.file_actions.save_layout(
-            lambda path: self.layout_service.save_layout(
-                path,
-                self.parent_window.workspace_manager.iter_widgets(),
-            )
-        )
+        if not self.parent_window.commit_bindings():
+            return
 
-    def load_layout(self, widget_factory: WidgetFactory) -> None:
-        self.file_actions.load_layout(
-            lambda path: self.open_layout(path, widget_factory)
-        )
+        def save(path: str) -> None:
+            try:
+                self.parent_window.layout_service.save_layout(
+                    path, self.parent_window.workspace_manager.iter_widgets()
+                )
+            except (ValueError, OSError) as error:
+                self.parent_window.show_notification(str(error))
 
-    def open_layout(self, path: str, widget_factory: WidgetFactory) -> int:
-        return self.layout_service.load_layout(
-            path,
-            widget_factory,
-            lambda: self.parent_window.on_clear_widgets(None),
-            self.parent_window.attach_widget_at_position,
-        )
+        self.file_actions.save_layout(save)
+
+    def load_layout(self) -> None:
+        self.file_actions.load_layout(self.open_layout)
+
+    def open_layout(self, path: str) -> None:
+        try:
+            data = self.parent_window.layout_service.load_layout(path)
+            self.parent_window.restore_layout(data)
+        except (ValueError, OSError) as error:
+            self.parent_window.show_notification(str(error))
