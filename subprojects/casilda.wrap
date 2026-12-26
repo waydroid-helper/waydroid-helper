@@ -1,7 +1,7 @@
 [wrap-file]
 # Upstream: https://gitlab.gnome.org/jpu/casilda.git
 # Meson reuses an existing source directory, so keep it specific to the commit.
-directory = casilda-abb43362fc6ffcb24ffd5c0def2bc4a853ab9c33
-source_url = https://codeload.github.com/waydroid-helper/casilda/tar.gz/abb43362fc6ffcb24ffd5c0def2bc4a853ab9c33
-source_filename = casilda-abb43362fc6ffcb24ffd5c0def2bc4a853ab9c33.tar.gz
-source_hash = c819cf8c308eb9e9f9574b6a1b30c802f67a09980e9aab1e29ee3f0e0563378f
+directory = casilda-a1b4de68907073c92b66ce1f810f94ade698f546
+source_url = https://codeload.github.com/waydroid-helper/casilda/tar.gz/a1b4de68907073c92b66ce1f810f94ade698f546
+source_filename = casilda-a1b4de68907073c92b66ce1f810f94ade698f546.tar.gz
+source_hash = af3b9482f6d9864374bb05a73720ec238315046f41df808fa67f8f9b02faa892
