@@ -123,22 +123,28 @@ index b2591d6..30bec33 100644
  
      private ControlMessage parseBackOrScreenOnEvent() throws IOException {
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-index 55d6e11..3f25396 100644
+index 55d6e11..eb02278 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-@@ -19,18 +19,18 @@ import com.genymobile.scrcpy.video.SurfaceCapture;
+@@ -6,6 +6,8 @@ import com.genymobile.scrcpy.CleanUp;
+ import com.genymobile.scrcpy.Options;
+ import com.genymobile.scrcpy.device.Device;
+ import com.genymobile.scrcpy.display.DisplayInfo;
++import com.genymobile.scrcpy.display.DisplayMonitor;
++import com.genymobile.scrcpy.display.DisplayProperties;
+ import com.genymobile.scrcpy.model.DeviceApp;
+ import com.genymobile.scrcpy.model.Point;
+ import com.genymobile.scrcpy.model.Position;
+@@ -19,7 +21,6 @@ import com.genymobile.scrcpy.video.SurfaceCapture;
  import com.genymobile.scrcpy.video.VideoSource;
  import com.genymobile.scrcpy.video.VirtualDisplayListener;
  import com.genymobile.scrcpy.wrappers.ClipboardManager;
 -import com.genymobile.scrcpy.wrappers.InputManager;
-+import com.genymobile.scrcpy.wrappers.DisplayManager;
  import com.genymobile.scrcpy.wrappers.ServiceManager;
  
  import android.content.Intent;
- import android.net.Uri;
+@@ -27,10 +28,8 @@ import android.net.Uri;
  import android.os.Build;
-+import android.os.Handler;
-+import android.os.HandlerThread;
  import android.os.SystemClock;
  import android.util.Pair;
 -import android.view.InputDevice;
@@ -148,7 +154,7 @@ index 55d6e11..3f25396 100644
  
  import java.io.File;
  import java.io.IOException;
-@@ -69,11 +69,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -69,11 +68,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          }
      }
  
@@ -160,7 +166,7 @@ index 55d6e11..3f25396 100644
      // Interval between simulated user activity events
      private static final long KEEP_ACTIVE_INTERVAL_MS = 4000;
  
-@@ -102,10 +97,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -102,10 +96,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
      private final AtomicReference<DisplayData> displayData = new AtomicReference<>();
      private final Object displayDataAvailable = new Object(); // condition variable
  
@@ -171,7 +177,7 @@ index 55d6e11..3f25396 100644
 +    private final MappingInput input = new MappingInput();
 +    private final Object inputLock = new Object();
 +    private final int scid;
-+    private DisplayInfo geometry;
++    private boolean displayAvailable;
 +    private int epoch;
 +    private boolean ready;
 +    private boolean displayClosed;
@@ -179,7 +185,7 @@ index 55d6e11..3f25396 100644
  
      private boolean keepDisplayPowerOff;
  
-@@ -116,6 +115,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -116,6 +114,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          this.camera = options.getVideoSource() == VideoSource.CAMERA;
          this.controlChannel = controlChannel;
          this.cleanUp = cleanUp;
@@ -187,7 +193,7 @@ index 55d6e11..3f25396 100644
 
          if (this.camera) {
              // Unused for camera
-@@ -133,7 +133,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -133,7 +132,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          this.clipboardAutosync = options.getClipboardAutosync();
          this.powerOn = options.getPowerOn();
          this.keepActive = options.getKeepActive();
@@ -195,7 +201,7 @@ index 55d6e11..3f25396 100644
          sender = new DeviceMessageSender(controlChannel);
  
          supportsInputEvents = Device.supportsInputEvents(displayId);
-@@ -212,23 +211,41 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -212,23 +210,36 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          return uhidManager;
      }
  
@@ -210,14 +216,9 @@ index 55d6e11..3f25396 100644
 -
 -            pointerProperties[i] = props;
 -            pointerCoords[i] = coords;
-+    private void refreshDisplay(DisplayManager displays) {
++    private void refreshDisplay(DisplayProperties props) {
 +        synchronized (inputLock) {
-+            if (displayClosed) {
-+                return;
-+            }
-+            DisplayInfo next = displays.getDisplayInfo(displayId);
-+            if (geometry == null ? next == null : next != null
-+                    && geometry.getSize().equals(next.getSize()) && geometry.getRotation() == next.getRotation()) {
++            if (displayClosed || (props == null && !displayAvailable)) {
 +                return;
 +            }
 +            if (ready) {
@@ -227,14 +228,14 @@ index 55d6e11..3f25396 100644
 +                input.discard();
 +                injectionFailed = false;
 +            }
-+            geometry = next;
-+            sender.send(DeviceMessage.createDisplayState(!ready, scid, ++epoch, displayId, geometry));
++            displayAvailable = props != null;
++            sender.send(DeviceMessage.createDisplayState(!ready, scid, ++epoch, displayId, props));
 +            ready = true;
          }
      }
  
 +    private boolean hasGeometry(ControlMessage msg) {
-+        return geometry != null && msg.getEpoch() == epoch;
++        return displayAvailable && msg.getEpoch() == epoch;
 +    }
 +
      private void control() throws IOException {
@@ -249,29 +250,19 @@ index 55d6e11..3f25396 100644
              Device.pressReleaseKeycode(KeyEvent.KEYCODE_POWER, displayId, Device.INJECT_MODE_ASYNC);
 
              // dirty hack
-@@ -241,6 +258,34 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -241,6 +252,24 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              SystemClock.sleep(500);
          }
  
-+        DisplayManager displays = ServiceManager.getDisplayManager();
-+        HandlerThread displayThread = new HandlerThread("mapping-display");
-+        displayThread.start();
-+        DisplayManager.DisplayListenerHandle monitor = displays.registerDisplayListener(id -> {
-+            if (id == displayId) {
-+                refreshDisplay(displays);
-+            }
-+        }, new Handler(displayThread.getLooper()));
++        DisplayMonitor monitor = new DisplayMonitor();
 +        try {
-+            if (monitor == null) {
++            if (!monitor.start(displayId, this::refreshDisplay)) {
 +                throw new IOException("Could not observe mapping display");
 +            }
-+            refreshDisplay(displays);
++            monitor.checkDisplayPropertiesChanged();
 +            receiveEvents();
 +        } finally {
-+            if (monitor != null) {
-+                displays.unregisterDisplayListener(monitor);
-+            }
-+            displayThread.quitSafely();
++            monitor.stopAndRelease();
 +            synchronized (inputLock) {
 +                displayClosed = true;
 +                input.reset(displayId);
@@ -284,7 +275,7 @@ index 55d6e11..3f25396 100644
          boolean alive = true;
          while (!Thread.currentThread().isInterrupted() && alive) {
              alive = handleEvent();
-@@ -330,6 +375,12 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -330,6 +359,12 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              return false;
          }
  
@@ -297,7 +288,7 @@ index 55d6e11..3f25396 100644
          int type = msg.getType();
  
          // Events for all sources (display or camera)
-@@ -345,7 +396,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -345,7 +380,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              switch (type) {
                  case ControlMessage.TYPE_INJECT_KEYCODE:
                      if (supportsInputEvents) {
@@ -306,7 +297,7 @@ index 55d6e11..3f25396 100644
                      }
                      return true;
                  case ControlMessage.TYPE_INJECT_TEXT:
-@@ -354,16 +405,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -354,16 +389,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                      }
                      return true;
                  case ControlMessage.TYPE_INJECT_TOUCH_EVENT:
@@ -347,7 +338,7 @@ index 55d6e11..3f25396 100644
                  case ControlMessage.TYPE_BACK_OR_SCREEN_ON:
                      if (supportsInputEvents) {
                          pressBackOrTurnScreenOn(msg.getAction());
-@@ -445,7 +515,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -445,7 +499,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              assert displayId != Device.DISPLAY_ID_NONE;
              scheduleDisplayPowerOff(displayId);
          }
@@ -356,7 +347,7 @@ index 55d6e11..3f25396 100644
      }
  
      private boolean injectChar(char c) {
-@@ -459,7 +529,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -459,7 +513,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          int actionDisplayId = getActionDisplayId();
          if (actionDisplayId != Device.DISPLAY_ID_NONE) {
              for (KeyEvent event : events) {
@@ -365,7 +356,7 @@ index 55d6e11..3f25396 100644
                      return false;
                  }
              }
-@@ -509,142 +579,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -509,142 +563,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          return Pair.create(point, targetDisplayId);
      }
  
@@ -509,13 +500,13 @@ index 55d6e11..3f25396 100644
       * Schedule a call to set display power to off after a small delay.
       */
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
-index 079a7a0..cf83849 100644
+index 079a7a0..3f3709a 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
 @@ -1,10 +1,18 @@
  package com.genymobile.scrcpy.control;
  
-+import com.genymobile.scrcpy.display.DisplayInfo;
++import com.genymobile.scrcpy.display.DisplayProperties;
 +
 +import java.nio.ByteBuffer;
 +
@@ -535,7 +526,7 @@ index 079a7a0..cf83849 100644
          return event;
      }
  
-+    static DeviceMessage createDisplayState(boolean first, int scid, int epoch, int id, DisplayInfo info) {
++    static DeviceMessage createDisplayState(boolean first, int scid, int epoch, int id, DisplayProperties info) {
 +        DeviceMessage msg = new DeviceMessage();
 +        msg.type = first ? TYPE_READY : TYPE_DISPLAY_STATE;
 +        ByteBuffer payload = ByteBuffer.allocate(first ? 23 : 17);
@@ -1024,6 +1015,61 @@ index efe16f0..a732714 100644
 +        pointers.clear();
      }
  }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/display/DisplayMonitor.java b/server/src/main/java/com/genymobile/scrcpy/display/DisplayMonitor.java
+index f6d871c..c3775ea 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/display/DisplayMonitor.java
++++ b/server/src/main/java/com/genymobile/scrcpy/display/DisplayMonitor.java
+@@ -36,7 +36,7 @@ public class DisplayMonitor {
+
+     private Listener listener;
+
+-    public void start(int displayId, Listener listener) {
++    public boolean start(int displayId, Listener listener) {
+         // Once started, the listener and the displayId must never change
+         assert listener != null;
+         this.listener = listener;
+@@ -62,8 +62,23 @@ public class DisplayMonitor {
+                     }
+                 }
+             }, handler);
++            return displayListenerHandle != null;
+         } else {
+             displayWindowListener = new DisplayWindowListener() {
++                @Override
++                public void onDisplayAdded(int eventDisplayId) {
++                    if (eventDisplayId == displayId) {
++                        checkDisplayPropertiesChanged();
++                    }
++                }
++
++                @Override
++                public void onDisplayRemoved(int eventDisplayId) {
++                    if (eventDisplayId == displayId) {
++                        checkDisplayPropertiesChanged();
++                    }
++                }
++
+                 @Override
+                 public void onDisplayConfigurationChanged(int eventDisplayId, Configuration newConfig) {
+                     if (Ln.isEnabled(Ln.Level.VERBOSE)) {
+@@ -80,7 +95,7 @@ public class DisplayMonitor {
+                     }
+                 }
+             };
+-            ServiceManager.getWindowManager().registerDisplayWindowListener(displayWindowListener);
++            return ServiceManager.getWindowManager().registerDisplayWindowListener(displayWindowListener) != null;
+         }
+     }
+
+@@ -116,7 +131,7 @@ public class DisplayMonitor {
+         this.props = props;
+     }
+
+-    private void checkDisplayPropertiesChanged() {
++    public synchronized void checkDisplayPropertiesChanged() {
+         DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(displayId);
+         if (di == null) {
+             Ln.w("DisplayInfo for " + displayId + " cannot be retrieved");
 diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
 index c62089c..12d432d 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
