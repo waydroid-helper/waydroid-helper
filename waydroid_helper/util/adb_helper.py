@@ -7,7 +7,7 @@ from waydroid_helper.util.host import package_data_dir
 from waydroid_helper.util.log import logger
 from waydroid_helper.util.subprocess_manager import SubprocessError, SubprocessJob, SubprocessManager
 
-SCRCPY_VERSION = "3.3.1"
+SCRCPY_VERSION = "5.2"
 ADB_TIMEOUT = 5
 
 # The launcher supplies PKGDATADIR in packaged builds. Source-tree callers

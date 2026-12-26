@@ -1,18 +1,18 @@
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
-index 0eb96ad..e82cae9 100644
+index 777873b..35362dc 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
 @@ -1,5 +1,6 @@
  package com.genymobile.scrcpy.control;
  
-+import com.genymobile.scrcpy.device.Point;
- import com.genymobile.scrcpy.device.Position;
++import com.genymobile.scrcpy.model.Point;
+ import com.genymobile.scrcpy.model.Position;
  
  /**
-@@ -25,6 +26,21 @@ public final class ControlMessage {
-     public static final int TYPE_OPEN_HARD_KEYBOARD_SETTINGS = 15;
-     public static final int TYPE_START_APP = 16;
-     public static final int TYPE_RESET_VIDEO = 17;
+@@ -30,6 +31,21 @@ public final class ControlMessage {
+     public static final int TYPE_CAMERA_ZOOM_OUT = 20;
+     public static final int TYPE_RESIZE_DISPLAY = 21;
+     public static final int TYPE_SCAN_FILE = 22;
 +    public static final int TYPE_RESET_INPUT = 0x80;
 +    public static final int TYPE_BARRIER = 0x81;
 +    public static final int TYPE_TOUCH_MOVE_FRAME = 0x82;
@@ -31,10 +31,10 @@ index 0eb96ad..e82cae9 100644
  
      public static final long SEQUENCE_INVALID = 0;
  
-@@ -53,6 +69,33 @@ public final class ControlMessage {
-     private boolean on;
-     private int vendorId;
+@@ -60,6 +76,33 @@ public final class ControlMessage {
      private int productId;
+     private int width;
+     private int height;
 +    private int epoch;
 +    private TouchSample[] samples;
 +
@@ -66,14 +66,14 @@ index 0eb96ad..e82cae9 100644
      private ControlMessage() {
      }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
-index 830a7ec..08ef0e6 100644
+index b2591d6..30bec33 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
 @@ -1,5 +1,6 @@
  package com.genymobile.scrcpy.control;
  
-+import com.genymobile.scrcpy.device.Point;
- import com.genymobile.scrcpy.device.Position;
++import com.genymobile.scrcpy.model.Point;
+ import com.genymobile.scrcpy.model.Position;
  import com.genymobile.scrcpy.util.Binary;
  
 @@ -33,6 +34,11 @@ public class ControlMessageReader {
@@ -88,7 +88,7 @@ index 830a7ec..08ef0e6 100644
              case ControlMessage.TYPE_BACK_OR_SCREEN_ON:
                  return parseBackOrScreenOnEvent();
              case ControlMessage.TYPE_GET_CLIPBOARD:
-@@ -107,7 +113,7 @@ public class ControlMessageReader {
+@@ -115,7 +121,7 @@ public class ControlMessageReader {
          float pressure = Binary.u16FixedPointToFloat(dis.readShort());
          int actionButton = dis.readInt();
          int buttons = dis.readInt();
@@ -97,7 +97,7 @@ index 830a7ec..08ef0e6 100644
      }
  
      private ControlMessage parseInjectScrollEvent() throws IOException {
-@@ -116,7 +122,23 @@ public class ControlMessageReader {
+@@ -124,7 +130,23 @@ public class ControlMessageReader {
          float hScroll = Binary.i16FixedPointToFloat(dis.readShort()) * 16;
          float vScroll = Binary.i16FixedPointToFloat(dis.readShort()) * 16;
          int buttons = dis.readInt();
@@ -123,11 +123,11 @@ index 830a7ec..08ef0e6 100644
  
      private ControlMessage parseBackOrScreenOnEvent() throws IOException {
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-index b4a8e3c..b2ef1d0 100644
+index 55d6e11..3f25396 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-@@ -15,17 +15,17 @@ import com.genymobile.scrcpy.util.LogUtils;
- import com.genymobile.scrcpy.video.SurfaceCapture;
+@@ -19,18 +19,18 @@ import com.genymobile.scrcpy.video.SurfaceCapture;
+ import com.genymobile.scrcpy.video.VideoSource;
  import com.genymobile.scrcpy.video.VirtualDisplayListener;
  import com.genymobile.scrcpy.wrappers.ClipboardManager;
 -import com.genymobile.scrcpy.wrappers.InputManager;
@@ -135,19 +135,20 @@ index b4a8e3c..b2ef1d0 100644
  import com.genymobile.scrcpy.wrappers.ServiceManager;
  
  import android.content.Intent;
+ import android.net.Uri;
  import android.os.Build;
- import android.os.SystemClock;
 +import android.os.Handler;
 +import android.os.HandlerThread;
+ import android.os.SystemClock;
  import android.util.Pair;
 -import android.view.InputDevice;
  import android.view.KeyCharacterMap;
  import android.view.KeyEvent;
 -import android.view.MotionEvent;
  
+ import java.io.File;
  import java.io.IOException;
- import java.util.List;
-@@ -63,11 +63,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -69,11 +69,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          }
      }
  
@@ -156,10 +157,10 @@ index b4a8e3c..b2ef1d0 100644
 -    // control_msg.h values of the pointerId field in inject_touch_event message
 -    private static final int POINTER_ID_MOUSE = -1;
 -
-     private static final ScheduledExecutorService EXECUTOR = Executors.newSingleThreadScheduledExecutor();
-     private ExecutorService startAppExecutor;
+     // Interval between simulated user activity events
+     private static final long KEEP_ACTIVE_INTERVAL_MS = 4000;
  
-@@ -90,10 +85,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -102,10 +97,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
      private final AtomicReference<DisplayData> displayData = new AtomicReference<>();
      private final Object displayDataAvailable = new Object(); // condition variable
  
@@ -178,16 +179,23 @@ index b4a8e3c..b2ef1d0 100644
  
      private boolean keepDisplayPowerOff;
  
-@@ -106,7 +105,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -116,6 +115,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         this.camera = options.getVideoSource() == VideoSource.CAMERA;
+         this.controlChannel = controlChannel;
          this.cleanUp = cleanUp;
++        this.scid = options.getScid();
+
+         if (this.camera) {
+             // Unused for camera
+@@ -133,7 +133,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          this.clipboardAutosync = options.getClipboardAutosync();
          this.powerOn = options.getPowerOn();
+         this.keepActive = options.getKeepActive();
 -        initPointers();
-+        this.scid = options.getScid();
          sender = new DeviceMessageSender(controlChannel);
  
          supportsInputEvents = Device.supportsInputEvents(displayId);
-@@ -185,20 +184,33 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -212,23 +211,41 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          return uhidManager;
      }
  
@@ -230,15 +238,21 @@ index b4a8e3c..b2ef1d0 100644
 +    }
 +
      private void control() throws IOException {
++        if (camera) {
++            receiveEvents();
++            return;
++        }
++
          // on start, power on the device
-         if (powerOn && displayId == 0 && !Device.isScreenOn(displayId)) {
-@@ -214,9 +226,33 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+-        if (!camera && powerOn && displayId == 0 && !Device.isScreenOn(displayId)) {
++        if (powerOn && displayId == 0 && !Device.isScreenOn(displayId)) {
+             Device.pressReleaseKeycode(KeyEvent.KEYCODE_POWER, displayId, Device.INJECT_MODE_ASYNC);
+
+             // dirty hack
+@@ -241,6 +258,34 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              SystemClock.sleep(500);
          }
  
--        boolean alive = true;
--        while (!Thread.currentThread().isInterrupted() && alive) {
--            alive = handleEvent();
 +        DisplayManager displays = ServiceManager.getDisplayManager();
 +        HandlerThread displayThread = new HandlerThread("mapping-display");
 +        displayThread.start();
@@ -252,10 +266,7 @@ index b4a8e3c..b2ef1d0 100644
 +                throw new IOException("Could not observe mapping display");
 +            }
 +            refreshDisplay(displays);
-+            boolean alive = true;
-+            while (!Thread.currentThread().isInterrupted() && alive) {
-+                alive = handleEvent();
-+            }
++            receiveEvents();
 +        } finally {
 +            if (monitor != null) {
 +                displays.unregisterDisplayListener(monitor);
@@ -266,78 +277,77 @@ index b4a8e3c..b2ef1d0 100644
 +                input.reset(displayId);
 +                Ln.i("Mapping input closed, ignored touch samples: " + input.getIgnoredContacts());
 +            }
-         }
-     }
- 
-@@ -264,10 +300,17 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
++        }
++    }
++
++    private void receiveEvents() throws IOException {
+         boolean alive = true;
+         while (!Thread.currentThread().isInterrupted() && alive) {
+             alive = handleEvent();
+@@ -330,6 +375,12 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              return false;
          }
  
 +        synchronized (inputLock) {
-+            dispatch(msg);
++            return dispatch(msg);
 +        }
-+        return true;
 +    }
 +
-+    private void dispatch(ControlMessage msg) throws IOException {
-         switch (msg.getType()) {
-             case ControlMessage.TYPE_INJECT_KEYCODE:
-                 if (supportsInputEvents) {
--                    injectKeycode(msg.getAction(), msg.getKeycode(), msg.getRepeat(), msg.getMetaState());
-+                    injectionFailed |= !injectKeycode(msg.getAction(), msg.getKeycode(), msg.getRepeat(), msg.getMetaState());
-                 }
-                 break;
-             case ControlMessage.TYPE_INJECT_TEXT:
-@@ -276,15 +319,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
-                 }
-                 break;
-             case ControlMessage.TYPE_INJECT_TOUCH_EVENT:
--                if (supportsInputEvents) {
--                    injectTouch(msg.getAction(), msg.getPointerId(), msg.getPosition(), msg.getPressure(), msg.getActionButton(), msg.getButtons());
-+                if (supportsInputEvents && hasGeometry(msg)) {
-+                    Pair<Point, Integer> target = getEventPointAndDisplayId(msg.getPosition());
-+                    if (target != null) {
-+                        injectionFailed |= !input.touch(msg.getAction(), msg.getPointerId(), target.first,
-+                                msg.getPressure(), msg.getActionButton(), msg.getButtons(), target.second);
-+                    }
-                 }
-                 break;
-             case ControlMessage.TYPE_INJECT_SCROLL_EVENT:
--                if (supportsInputEvents) {
--                    injectScroll(msg.getPosition(), msg.getHScroll(), msg.getVScroll(), msg.getButtons());
-+                if (supportsInputEvents && hasGeometry(msg)) {
-+                    Pair<Point, Integer> target = getEventPointAndDisplayId(msg.getPosition());
-+                    if (target != null) {
-+                        injectionFailed |= !input.scroll(target.first, msg.getHScroll(), msg.getVScroll(), msg.getButtons(), target.second);
-+                    }
-+                }
-+                break;
-+            case ControlMessage.TYPE_TOUCH_MOVE_FRAME:
-+                if (supportsInputEvents && hasGeometry(msg)) {
-+                    injectionFailed |= !input.moveFrame(msg.getSamples(), displayId);
-                 }
-                 break;
-+            case ControlMessage.TYPE_RESET_INPUT:
-+                sender.send(DeviceMessage.createControlResult(msg.getSequence(), input.reset(displayId)));
-+                injectionFailed = false;
-+                break;
-+            case ControlMessage.TYPE_BARRIER:
-+                sender.send(DeviceMessage.createControlResult(msg.getSequence(), !injectionFailed));
-+                injectionFailed = false;
-+                break;
-             case ControlMessage.TYPE_BACK_OR_SCREEN_ON:
-                 if (supportsInputEvents) {
-                     pressBackOrTurnScreenOn(msg.getAction());
-@@ -334,8 +397,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
-             default:
-                 // do nothing
-         }
--
--        return true;
-     }
++    private boolean dispatch(ControlMessage msg) throws IOException {
+         int type = msg.getType();
  
-     private boolean injectKeycode(int action, int keycode, int repeat, int metaState) {
-@@ -343,7 +404,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         // Events for all sources (display or camera)
+@@ -345,7 +396,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             switch (type) {
+                 case ControlMessage.TYPE_INJECT_KEYCODE:
+                     if (supportsInputEvents) {
+-                        injectKeycode(msg.getAction(), msg.getKeycode(), msg.getRepeat(), msg.getMetaState());
++                        injectionFailed |= !injectKeycode(msg.getAction(), msg.getKeycode(), msg.getRepeat(), msg.getMetaState());
+                     }
+                     return true;
+                 case ControlMessage.TYPE_INJECT_TEXT:
+@@ -354,16 +405,35 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+                     }
+                     return true;
+                 case ControlMessage.TYPE_INJECT_TOUCH_EVENT:
+-                    if (supportsInputEvents) {
+-                        injectTouch(
+-                                msg.getAction(), msg.getPointerId(), msg.getPosition(), msg.getPressure(), msg.getActionButton(), msg.getButtons());
++                    if (supportsInputEvents && hasGeometry(msg)) {
++                        Pair<Point, Integer> target = getEventPointAndDisplayId(msg.getPosition());
++                        if (target != null) {
++                            injectionFailed |= !input.touch(msg.getAction(), msg.getPointerId(), target.first,
++                                    msg.getPressure(), msg.getActionButton(), msg.getButtons(), target.second);
++                        }
+                     }
+                     return true;
+                 case ControlMessage.TYPE_INJECT_SCROLL_EVENT:
+-                    if (supportsInputEvents) {
+-                        injectScroll(msg.getPosition(), msg.getHScroll(), msg.getVScroll(), msg.getButtons());
++                    if (supportsInputEvents && hasGeometry(msg)) {
++                        Pair<Point, Integer> target = getEventPointAndDisplayId(msg.getPosition());
++                        if (target != null) {
++                            injectionFailed |= !input.scroll(target.first, msg.getHScroll(), msg.getVScroll(), msg.getButtons(), target.second);
++                        }
++                    }
++                    return true;
++                case ControlMessage.TYPE_TOUCH_MOVE_FRAME:
++                    if (supportsInputEvents && hasGeometry(msg)) {
++                        injectionFailed |= !input.moveFrame(msg.getSamples(), displayId);
+                     }
+                     return true;
++                case ControlMessage.TYPE_RESET_INPUT:
++                    sender.send(DeviceMessage.createControlResult(msg.getSequence(), input.reset(displayId)));
++                    injectionFailed = false;
++                    return true;
++                case ControlMessage.TYPE_BARRIER:
++                    sender.send(DeviceMessage.createControlResult(msg.getSequence(), !injectionFailed));
++                    injectionFailed = false;
++                    return true;
+                 case ControlMessage.TYPE_BACK_OR_SCREEN_ON:
+                     if (supportsInputEvents) {
+                         pressBackOrTurnScreenOn(msg.getAction());
+@@ -445,7 +515,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              assert displayId != Device.DISPLAY_ID_NONE;
              scheduleDisplayPowerOff(displayId);
          }
@@ -346,16 +356,16 @@ index b4a8e3c..b2ef1d0 100644
      }
  
      private boolean injectChar(char c) {
-@@ -356,7 +417,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
- 
+@@ -459,7 +529,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          int actionDisplayId = getActionDisplayId();
-         for (KeyEvent event : events) {
--            if (!Device.injectEvent(event, actionDisplayId, Device.INJECT_MODE_ASYNC)) {
-+            if (!input.key(event, actionDisplayId)) {
-                 return false;
+         if (actionDisplayId != Device.DISPLAY_ID_NONE) {
+             for (KeyEvent event : events) {
+-                if (!Device.injectEvent(event, actionDisplayId, Device.INJECT_MODE_ASYNC)) {
++                if (!input.key(event, actionDisplayId)) {
+                     return false;
+                 }
              }
-         }
-@@ -405,142 +466,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -509,142 +579,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
          return Pair.create(point, targetDisplayId);
      }
  
@@ -499,13 +509,13 @@ index b4a8e3c..b2ef1d0 100644
       * Schedule a call to set display power to off after a small delay.
       */
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
-index 079a7a0..4c31c25 100644
+index 079a7a0..cf83849 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
 @@ -1,10 +1,18 @@
  package com.genymobile.scrcpy.control;
  
-+import com.genymobile.scrcpy.device.DisplayInfo;
++import com.genymobile.scrcpy.display.DisplayInfo;
 +
 +import java.nio.ByteBuffer;
 +
@@ -568,14 +578,14 @@ index a18a2e5..2a3ea2f 100644
          }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java b/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java
 new file mode 100644
-index 0000000..f076a9c
+index 0000000..4f14a8d
 --- /dev/null
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java
 @@ -0,0 +1,333 @@
 +package com.genymobile.scrcpy.control;
 +
 +import com.genymobile.scrcpy.device.Device;
-+import com.genymobile.scrcpy.device.Point;
++import com.genymobile.scrcpy.model.Point;
 +import com.genymobile.scrcpy.wrappers.InputManager;
 +
 +import android.os.SystemClock;
@@ -906,7 +916,7 @@ index 0000000..f076a9c
 +    }
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java b/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
-index 02e33e1..8cda7c2 100644
+index 4624a15..85e6785 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/Pointer.java
 @@ -10,13 +10,12 @@ public class Pointer {
@@ -937,7 +947,7 @@ index 02e33e1..8cda7c2 100644
 -    }
  }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java b/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
-index a12da71..f62f773 100644
+index efe16f0..a732714 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/PointersState.java
 @@ -12,8 +12,9 @@ public class PointersState {
@@ -1015,7 +1025,7 @@ index a12da71..f62f773 100644
      }
  }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
-index a12470a..1dc4f38 100644
+index c62089c..12d432d 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
 @@ -27,6 +27,7 @@ public final class DisplayManager {
@@ -1026,7 +1036,7 @@ index a12470a..1dc4f38 100644
  
      public interface DisplayListener {
          /**
-@@ -200,7 +201,8 @@ public final class DisplayManager {
+@@ -208,7 +209,8 @@ public final class DisplayManager {
                      ClassLoader.getSystemClassLoader(),
                      new Class[] {displayListenerClass},
                      (proxy, method, args) -> {
@@ -1036,7 +1046,7 @@ index a12470a..1dc4f38 100644
                              listener.onDisplayChanged((int) args[0]);
                          }
                          if ("toString".equals(method.getName())) {
-@@ -211,12 +213,12 @@ public final class DisplayManager {
+@@ -219,12 +221,12 @@ public final class DisplayManager {
              try {
                  manager.getClass()
                          .getMethod("registerDisplayListener", displayListenerClass, Handler.class, long.class, String.class)
