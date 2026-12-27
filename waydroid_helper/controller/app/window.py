@@ -54,6 +54,7 @@ from waydroid_helper.controller.widgets.base.base_widget import BaseWidget
 from waydroid_helper.controller.widgets.factory import WidgetFactory
 from waydroid_helper.controller.widgets.spec import EditingContext, Placement
 from waydroid_helper.util import AdbHelper, connect_weakly, logger
+from waydroid_helper.util.glib import unix_signal_add
 from waydroid_helper.util.host import APP_ID
 
 
@@ -715,7 +716,7 @@ class KeyMapper(Adw.Application):
             window_type = EmulatorWindow
         self.window = window_type(self, self.display_name)
         self.window.present()
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.on_sigterm)
+        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.on_sigterm)
 
     def on_sigterm(self):
         if self.window:

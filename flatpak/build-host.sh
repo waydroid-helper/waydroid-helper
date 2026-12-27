@@ -23,7 +23,8 @@ install -m644 "$root/waydroid_helper/tools/mount_service.py" "$root/waydroid_hel
 install -d "$stage/$private/waydroid_helper/util"
 : > "$stage/$private/waydroid_helper/__init__.py"
 : > "$stage/$private/waydroid_helper/util/__init__.py"
-install -m644 "$root/waydroid_helper/util/mount.py" "$root/waydroid_helper/util/version.py" "$stage/$private/waydroid_helper/util/"
+install -m644 "$root/waydroid_helper/util/glib.py" "$root/waydroid_helper/util/mount.py" \
+    "$root/waydroid_helper/util/version.py" "$stage/$private/waydroid_helper/util/"
 for mode in mount monitor; do
     case "$mode" in
         mount) scope=system ;;

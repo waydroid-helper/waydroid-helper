@@ -285,6 +285,7 @@ module_files = {
         'adb_helper.py',
         'android_image.py',
         'arch.py',
+        'glib.py',
         'host.py',
         'log.py',
         'mount.py',

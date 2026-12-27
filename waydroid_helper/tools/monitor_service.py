@@ -9,6 +9,7 @@ import dbus
 import dbus.mainloop.glib
 from gi.repository import GLib
 
+from waydroid_helper.util.glib import unix_signal_add
 from waydroid_helper.util.mount import (
     MOUNT_BUS_NAME, extract_android_user_id, mount_interface as get_mount_interface,
 )
@@ -240,7 +241,7 @@ class Monitor:
             "id.waydro.Session", self._session_owner_changed
         )
         for signum in (signal.SIGTERM, signal.SIGINT):
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, loop.quit)
+            unix_signal_add(GLib.PRIORITY_DEFAULT, signum, loop.quit)
         try:
             loop.run()
         finally:
