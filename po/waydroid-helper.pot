@@ -2850,3 +2850,11 @@ msgstr ""
 #, python-format
 msgid "%(keys)s is bound to a control in “%(profile)s”"
 msgstr ""
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Add to title bar"
+msgstr ""
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Remove from title bar"
+msgstr ""

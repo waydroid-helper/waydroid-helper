@@ -3447,3 +3447,11 @@ msgstr "清除快捷键"
 #, python-format
 msgid "%(keys)s is bound to a control in “%(profile)s”"
 msgstr "%(keys)s 已绑定到“%(profile)s”方案中的控件"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Add to title bar"
+msgstr "添加到标题栏"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Remove from title bar"
+msgstr "从标题栏移除"

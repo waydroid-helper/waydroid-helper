@@ -2182,3 +2182,11 @@ msgstr "Удалить сочетание клавиш"
 #, python-format
 msgid "%(keys)s is bound to a control in “%(profile)s”"
 msgstr "Сочетание %(keys)s уже назначено элементу управления в профиле «%(profile)s»"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Add to title bar"
+msgstr "Добавить в заголовок окна"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Remove from title bar"
+msgstr "Убрать из заголовка окна"

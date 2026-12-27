@@ -2348,3 +2348,11 @@ msgstr "清除快速鍵"
 #, python-format
 msgid "%(keys)s is bound to a control in “%(profile)s”"
 msgstr "%(keys)s 已綁定至“%(profile)s”設定檔中的控制項"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Add to title bar"
+msgstr "新增至標題列"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Remove from title bar"
+msgstr "從標題列移除"

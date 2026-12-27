@@ -13,7 +13,6 @@ from waydroid_helper.ui.popovers import choice_factory
 class MappingPanel:
     def __init__(self, window, button) -> None:
         self.window = window
-        self.button = button
         self.popover = button.get_popover()
         root = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL,
@@ -91,7 +90,7 @@ class MappingPanel:
         self.popover.connect("show", lambda *_: self.refresh())
 
     def act(self, callback):
-        self.button.popdown()
+        self.popover.popdown()
         callback()
 
     def select(self, kind):

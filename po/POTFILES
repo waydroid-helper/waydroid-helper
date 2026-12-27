@@ -89,6 +89,7 @@ waydroid_helper/controller/app/mapping_panel.py
 waydroid_helper/controller/app/mapping_profiles_dialog.py
 waydroid_helper/controller/app/input_recording.py
 waydroid_helper/controller/app/emulator_toolbar.py
+waydroid_helper/controller/app/emulator_titlebar.py
 waydroid_helper/controller/app/emulator_tabs.py
 waydroid_helper/controller/app/emulator_tasks.py
 waydroid_helper/controller/app/host_ime.py

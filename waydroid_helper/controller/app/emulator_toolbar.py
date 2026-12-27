@@ -10,6 +10,7 @@ from waydroid_helper.controller.android.keycodes import AKeyCode
 from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.task import Task
 from waydroid_helper.controller.app.emulator_tabs import EmulatorTabs
+from waydroid_helper.controller.app.emulator_titlebar import TitlebarShortcuts
 from waydroid_helper.controller.app.mapping_panel import MappingPanel
 from waydroid_helper.controller.shortcuts import Shortcut
 
@@ -91,6 +92,8 @@ class EmulatorToolbar:
         # width. Give the scrolling tab bar the remaining space directly, and
         # keep native window dragging and decorations on both sides.
         row.append(self.tabs.bar)
+        self.pins = TitlebarShortcuts(window.preferences)
+        row.append(self.pins.widget)
         # With only end controls, HeaderBar reserves a matching empty start
         # group in its natural width. Clamp it to the controls' measured minimum.
         controls = Adw.Clamp(child=self.header, maximum_size=0, tightening_threshold=0)
@@ -140,7 +143,6 @@ class EmulatorToolbar:
             self._row(self.volume, icon, label, lambda key=code: window.send_key(key))
 
         self.mapping = self._menu("mapping-keyboard-symbolic", _("Key mapping"))
-        self.header.pack_end(self.mapping)
         self.xtmapper = icon_button(
             "mapping-keyboard-symbolic", _("Edit XtMapper controls"), window.xtmapper.edit
         )
@@ -148,7 +150,6 @@ class EmulatorToolbar:
         self.xt_progress.set_size_request(16, 16)
         self.xt_progress.set_halign(Gtk.Align.CENTER)
         self.xt_progress.set_valign(Gtk.Align.CENTER)
-        self.header.pack_end(self.xtmapper)
         self.mapping_panel = MappingPanel(window, self.mapping)
         self.widget.set_child(window.editors.stack)
         self._build_more_menu()
@@ -221,8 +222,10 @@ class EmulatorToolbar:
         self._xtmapper_actions: list[Gio.SimpleAction] = []
         window.insert_action_group("emulator", actions)
         self._shortcut_items: list[tuple[Gio.Menu, int, str, Shortcut]] = []
+        self.menu_event = None
+        mapper_mode = {helper: False, external: True}
 
-        def action(menu, name, title, callback, shortcut=None, *, icon=None):
+        def action(menu, name, title, callback, shortcut=None, *, icon=None, button=None):
             entry = Gio.SimpleAction.new(name, None)
             entry.connect("activate", lambda *_: callback())
             actions.add_action(entry)
@@ -235,12 +238,22 @@ class EmulatorToolbar:
             item = Gio.MenuItem.new(title, "emulator." + name)
             if icon:
                 item.set_icon(Gio.ThemedIcon.new(icon))
+                if button is None:
+                    button = Gtk.Button(
+                        icon_name=icon, tooltip_text=title, focus_on_click=False,
+                        action_name="emulator." + name,
+                    )
+                self.pins.register(name, icon, button, external=mapper_mode.get(menu))
             menu.append_item(item)
+            return button
 
-        def submenu(menu, title, model, icon):
+        def submenu(menu, name, title, model, icon):
             item = Gio.MenuItem.new_submenu(title, model)
             item.set_icon(Gio.ThemedIcon.new(icon))
             menu.append_item(item)
+            button = Gtk.MenuButton(icon_name=icon, tooltip_text=title, menu_model=model)
+            self._setup_menu_button(button)
+            self.pins.register(name, icon, button, external=mapper_mode.get(menu))
 
         navigation = Gio.Menu()
         for name, title, key in (
@@ -271,18 +284,18 @@ class EmulatorToolbar:
 
         action(
             external, "xtmapper-edit", _("Edit XtMapper controls"), window.xtmapper.edit,
-            Shortcut.EDIT, icon="emulator-key-mapping-symbolic",
+            Shortcut.EDIT, icon="emulator-key-mapping-symbolic", button=self.xtmapper,
         )
         action(
             external, "xtmapper", _("Open XtMapper"), window.xtmapper.open,
             icon="system-run-symbolic",
         )
         action(
-            helper, "mapping", _("Key mapping"), self.mapping.popup,
-            icon="emulator-key-mapping-symbolic",
+            helper, "mapping", _("Key mapping"), self._open_mapping,
+            icon="emulator-key-mapping-symbolic", button=self.mapping,
         )
         ime_index = helper.get_n_items()
-        action(
+        ime_button = action(
             helper, "desktop-ime", _("Set up desktop input method…"), window.ime_setup.configure,
             icon="emulator-desktop-ime-symbolic",
         )
@@ -305,7 +318,7 @@ class EmulatorToolbar:
         )
         action(recording, "import-input", _("Import recording"), window.recorder.load)
         action(recording, "export-input", _("Export recording"), window.recorder.export)
-        submenu(helper, _("Input recording"), recording, "emulator-input-recording-symbolic")
+        submenu(helper, "recording", _("Input recording"), recording, "emulator-input-recording-symbolic")
 
         model = Gio.Menu()
         action(
@@ -336,7 +349,7 @@ class EmulatorToolbar:
                 lambda side=name: tools.shared_folders(side),
             )
         utilities.append_submenu(_("Shared folders"), sharing)
-        submenu(model, _("More tools"), utilities, "emulator-more-tools-symbolic")
+        submenu(model, "tools", _("More tools"), utilities, "emulator-more-tools-symbolic")
         action(
             model, "settings", _("Device settings"), window.open_device_settings,
             icon="emulator-device-settings-symbolic",
@@ -362,35 +375,54 @@ class EmulatorToolbar:
             _("Report an issue"),
             lambda: Gtk.show_uri(window, base + "/issues", 0),
         )
-        submenu(model, _("Help center"), support, "emulator-help-center-symbolic")
+        submenu(model, "help", _("Help center"), support, "emulator-help-center-symbolic")
         action(
             model, "restart", _("Restart device"), window.request_restart,
             icon="emulator-restart-device-symbolic",
         )
         # A popover keeps its submenu pages when a section is removed.
         # Switch complete models so the recording page is never added twice.
+        common = Gio.Menu()
+        submenu(
+            common, "navigation", _("Android navigation"), navigation,
+            "emulator-android-navigation-symbolic",
+        )
+        submenu(
+            common, "window", _("Window management"), management,
+            "emulator-window-management-symbolic",
+        )
         self.helper_menu = Gio.Menu()
         self.xtmapper_menu = Gio.Menu()
         for menu, section in ((self.helper_menu, helper), (self.xtmapper_menu, external)):
-            submenu(menu, _("Android navigation"), navigation, "emulator-android-navigation-symbolic")
-            submenu(menu, _("Window management"), management, "emulator-window-management-symbolic")
+            menu.append_section(None, common)
             menu.append_section(None, section)
             menu.append_section(None, model)
         popover = Gtk.PopoverMenu.new_from_model(self.helper_menu)
-        popover.add_css_class("emulator-more-menu")
         self.more.set_popover(popover)
+        self._setup_menu_button(self.more)
+        self.pins.watch_menu(popover)
 
-        def prepare_menu(popover):
-            label = (
+        def ime_label():
+            return (
                 _("Turn off desktop input method")
                 if window.ime_setup.enabled else _("Set up desktop input method…")
             )
-            _set_menu_label(helper, ime_index, label)
+
+        def prepare_menu(popover):
+            _set_menu_label(helper, ime_index, ime_label())
             _show_menu_icons(popover)
 
+        def ime_tooltip(_button, _x, _y, _keyboard, tooltip):
+            tooltip.set_text(ime_label())
+            return True
+
         popover.connect("show", prepare_menu)
-        self._restore_input_after_menu(self.more)
-        self.menu_event = None
+        ime_button.connect("query-tooltip", ime_tooltip)
+
+    def _setup_menu_button(self, button):
+        popover = button.get_popover()
+        popover.add_css_class("emulator-more-menu")
+        self._restore_input_after_menu(button)
         click = Gtk.GestureClick()
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         click.connect(
@@ -400,6 +432,23 @@ class EmulatorToolbar:
             ),
         )
         popover.add_controller(click)
+
+    def _open_mapping(self):
+        if self.pins.in_view(self.mapping):
+            self.mapping.popup()
+            return
+        # If the shortcut was removed or scrolled out of view, use More.
+        popover = self.mapping_panel.popover
+        self.mapping.set_popover(None)
+        popover.set_parent(self.more)
+
+        def restore(panel):
+            panel.disconnect(handler)
+            panel.unparent()
+            self.mapping.set_popover(panel)
+
+        handler = popover.connect("closed", restore)
+        popover.popup()
 
     def _system_window_menu(self):
         # xdg-shell lets the compositor decide and persist the stacking policy.
@@ -433,9 +482,8 @@ class EmulatorToolbar:
         external = self.window.xtmapper.active
         editing = self.window.editors.current is not None
         available = not self.window.xtmapper.busy and not editing
-        self.mapping.set_visible(not external)
+        self.pins.set_external(external)
         self.mapping.set_sensitive(available)
-        self.xtmapper.set_visible(external)
         self.xtmapper.set_sensitive(available)
         busy = external and self.window.xtmapper.busy
         if busy != (self.xtmapper.get_child() is self.xt_progress):
@@ -456,7 +504,7 @@ class EmulatorToolbar:
         if self.mapping.get_icon_name() != icon:
             self.mapping.set_icon_name(icon)
         self.sync_visibility()
-        if not editing and self.mapping.get_popover().get_visible():
+        if not editing and self.mapping_panel.popover.get_visible():
             self.mapping_panel.refresh()
 
     def _restore_input_after_menu(self, button):

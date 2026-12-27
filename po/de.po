@@ -2018,3 +2018,11 @@ msgstr "Tastenkürzel entfernen"
 #, python-format
 msgid "%(keys)s is bound to a control in “%(profile)s”"
 msgstr "%(keys)s ist in „%(profile)s“ bereits einem Steuerelement zugewiesen"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Add to title bar"
+msgstr "Zur Titelleiste hinzufügen"
+
+#: waydroid_helper/controller/app/emulator_titlebar.py
+msgid "Remove from title bar"
+msgstr "Aus der Titelleiste entfernen"

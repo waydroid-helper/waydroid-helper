@@ -21,6 +21,10 @@
     <key name="emulator-hint-opacity" type="d"><range min="0.0" max="1.0"/><default>1.0</default></key>
     <key name="emulator-remember-size" type="b"><default>true</default></key>
     <key name="emulator-window-width" type="i"><default>0</default></key>
+    <key name="emulator-titlebar-shortcuts" type="as">
+      <default>['mapping', 'xtmapper-edit']</default>
+      <summary>Shortcuts on the emulator title bar, in display order</summary>
+    </key>
     <key name="emulator-desktop-ime-enabled" type="b"><default>false</default></key>
     <key name="emulator-key-mapper" type="s">
       <choices>

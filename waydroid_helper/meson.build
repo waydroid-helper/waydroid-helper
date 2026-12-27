@@ -98,6 +98,7 @@ module_files = {
         'emulator_preferences.py',
         'emulator_tabs.py',
         'emulator_tasks.py',
+        'emulator_titlebar.py',
         'emulator_toolbar.py',
         'emulator_tools.py',
         'emulator_viewport.py',
