@@ -37,7 +37,7 @@ from waydroid_helper.controller.app.emulator_viewport import EmulatorViewport
 from waydroid_helper.controller.app.emulator_xtmapper import EmulatorMapperHost
 from waydroid_helper.controller.xtmapper.controller import XtMapperController
 from waydroid_helper.controller.app.window import MappingWindow
-from waydroid_helper.controller.shortcuts import Shortcut, XTMAPPER_SHORTCUTS
+from waydroid_helper.controller.shortcuts import ProfileShortcut, Shortcut, XTMAPPER_SHORTCUTS
 from waydroid_helper.compat_widget import ADW_VERSION, MessageDialog, ToolbarView
 from waydroid_helper.controller.core.event_bus import EventType
 from waydroid_helper.extensions.repository import ExtensionRepository
@@ -652,17 +652,23 @@ class EmulatorWindow(MappingWindow):
         self.select_input()
         return True
 
-    def cycle_profile(self, offset):
-        if self.profiles.edit:
-            return
+    def switch_profile(self, action):
         lib = self.profiles.library()
-        ids = [ident for ident, _, _ in lib.entries()]
-        if ids:
-            active = lib.active()
+        active = lib.active()
+        if isinstance(action, ProfileShortcut):
+            ident = action.ident
+        else:
+            ids = [ident for ident, _, _ in lib.entries()]
+            if not ids:
+                return
+            offset = 1 if action == Shortcut.NEXT else -1
             index = ids.index(active) if active in ids else (-1 if offset > 0 else 0)
             ident = ids[(index + offset) % len(ids)]
-            self.profiles.apply(ident)
-            self.show_notification(lib.read(ident)["profile"]["name"])
+        if ident != active:
+            try:
+                self.show_notification(self.profiles.apply(ident))
+            except (OSError, ValueError) as error:
+                self.show_notification(str(error))
 
     def task_action(self, action, task_id):
         if self.android_tasks and not self.editors.current:
@@ -756,10 +762,10 @@ class EmulatorWindow(MappingWindow):
                 self.edit_profile()
             else:
                 return False
-        elif action in (Shortcut.PREVIOUS, Shortcut.NEXT):
+        elif isinstance(action, ProfileShortcut) or action in (Shortcut.PREVIOUS, Shortcut.NEXT):
             if self.ime_visible:
                 return False
-            self.cycle_profile(1 if action == Shortcut.NEXT else -1)
+            self.switch_profile(action)
         elif action == Shortcut.SCREENSHOT:
             self.tools.screenshot()
         elif action == Shortcut.VOLUME:

@@ -2319,10 +2319,32 @@ msgstr "視窗快速鍵"
 msgid "Reset to defaults"
 msgstr "還原預設值"
 
-#: waydroid_helper/controller/app/emulator_device_settings.py
+#: waydroid_helper/controller/app/emulator_preferences.py
 msgid "Press a shortcut…"
 msgstr "請按下快速鍵…"
 
-#: waydroid_helper/controller/app/emulator_device_settings.py
+#: waydroid_helper/controller/app/emulator_preferences.py
 msgid "Press Esc to cancel."
 msgstr "按 Esc 取消。"
+
+#: waydroid_helper/controller/shortcuts.py
+#, python-format
+msgid "Switch to %s"
+msgstr "切換到%s"
+
+#: waydroid_helper/controller/app/emulator_preferences.py
+msgid "Set shortcut"
+msgstr "設定快速鍵"
+
+#: waydroid_helper/controller/app/mapping_profiles_dialog.py
+msgid "Switch to this profile"
+msgstr "切換到此設定檔"
+
+#: waydroid_helper/controller/app/mapping_profiles_dialog.py
+msgid "Clear shortcut"
+msgstr "清除快速鍵"
+
+#: waydroid_helper/controller/app/mapping_profiles.py
+#, python-format
+msgid "%(keys)s is bound to a control in “%(profile)s”"
+msgstr "%(keys)s 已綁定至“%(profile)s”設定檔中的控制項"

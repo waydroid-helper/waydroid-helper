@@ -78,6 +78,7 @@ waydroid_helper/controller/app/embedded_session.py
 waydroid_helper/controller/app/emulator_viewport.py
 waydroid_helper/controller/app/emulator_display.py
 waydroid_helper/controller/app/emulator_editor.py
+waydroid_helper/controller/app/emulator_preferences.py
 waydroid_helper/controller/app/emulator_device_settings.py
 waydroid_helper/controller/app/emulator_tools.py
 waydroid_helper/controller/app/emulator_location.py

@@ -158,7 +158,7 @@ def binding_conflicts(
             slot = index, row
             for combo in combos:
                 names = tuple(key.logical.name for key in combo)
-                if shortcuts and (reason := shortcuts.conflict(names)):
+                if shortcuts and (reason := shortcuts.conflict(names, unordered=combo.unordered)):
                     issues[slot] = reason
 
                 # A pre-1.4 array can complete in either order. Preserve

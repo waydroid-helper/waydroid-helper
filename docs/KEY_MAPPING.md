@@ -105,6 +105,19 @@ Many widgets offer additional configurations through their setting panel:
 - Use the resize handles to match widget sizes with in-game elements
 - Switch back to Edit Mode anytime you need to make adjustments
 
+### Switching Key Map Profiles Mid-Game
+
+In the embedded window, you can switch directly to a saved profile while playing. For example, assign one shortcut to your on-foot controls and another to your driving controls. Each profile starts without a shortcut.
+
+1. Open the game and choose **More → Manage profiles**.
+2. Expand a saved profile and click **Set shortcut** next to **Switch to this profile**.
+3. Press a single key or a key with modifiers. Press `Esc` to cancel. Use **Clear shortcut** to remove the assignment.
+4. Close the dialog and press the shortcut in mapping mode. The window shows the name of the profile you switched to.
+
+Shortcuts apply to the current Android app and input type. If a window command, another profile or a control in any profile for that app and input type uses the shortcut, the dialog identifies the conflict. Renaming a profile preserves its shortcut. Copies, imports and exported layouts omit it.
+
+**Edit controls** still responds on key press. **Previous profile** and **Next profile** still cycle through the list.
+
 ## Available Control Widgets
 
 ### 1. Single Click

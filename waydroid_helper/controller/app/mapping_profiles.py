@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from waydroid_helper.controller.bindings import binding_conflicts, encode_rows, layout_bindings
+from waydroid_helper.controller.shortcuts import ProfileShortcut
 from waydroid_helper.controller.widgets.spec import EditingContext, SPECS
 from waydroid_helper.build_features import GAMEPAD
 from waydroid_helper.util.log import logger
@@ -43,31 +44,62 @@ class ProfileLibrary:
             raise ValueError("Invalid profile identifier")
         return self.folder / (ident + ".json")
 
+    def _load(self, ident):
+        return json.loads(self.path(ident).read_text(encoding="utf-8"))
+
     def read(self, ident):
-        return self.validate(json.loads(self.path(ident).read_text(encoding="utf-8")))
+        return self.validate(self._load(ident))
 
     @staticmethod
     def validate(data):
         layout_bindings(data)
         return data
 
-    def entries(self):
-        entries = []
+    def _profiles(self):
         for path in self.folder.glob("*.json"):
             try:
-                data = self.read(path.stem)
+                data = self._load(path.stem)
+                rows = layout_bindings(data)
                 info = data["profile"]
                 if not isinstance(info["name"], str):
                     raise ValueError("Invalid profile name")
-                entries.append((path.stem, info["name"], bool(info.get("pinned"))))
             except (KeyError, ValueError, TypeError, OSError):
                 logger.warning("Unreadable mapping profile %s", path, exc_info=True)
+                continue
+            yield path.stem, info, rows
+
+    def entries(self, *, refresh_shortcuts=False):
+        entries = []
+        bindings = {}
+        for ident, info, _rows in self._profiles():
+            entries.append((ident, info["name"], bool(info.get("pinned"))))
+            keys = info.get("shortcut")
+            if isinstance(keys, list) and keys and all(isinstance(k, str) and k for k in keys):
+                bindings[ProfileShortcut(ident, info["name"])] = tuple(keys)
+        if refresh_shortcuts:
+            self.shortcuts.set_profiles(bindings)
         return sorted(entries, key=lambda p: (not p[2], p[1].casefold(), p[0]))
+
+    def assign_shortcut(self, action: ProfileShortcut, keys: tuple[str, ...]):
+        data = self.read(action.ident)
+        if keys:
+            if reason := self.shortcuts.assignment_conflict(action, keys):
+                raise ValueError(reason)
+            # A shortcut has to work from every profile in this app and input family.
+            for _ident, info, controls in self._profiles():
+                if self.shortcuts.used_by_control(keys, controls):
+                    raise ValueError(_("%(keys)s is bound to a control in “%(profile)s”") % {
+                        "keys": "+".join(keys), "profile": info["name"],
+                    })
+            data["profile"]["shortcut"] = keys
+        else:
+            data["profile"].pop("shortcut", None)
+        self.write(self.path(action.ident), data)
+        self.entries(refresh_shortcuts=True)
 
     def save(self, name, layout, ident=None, pinned=False):
         if not name.strip():
             raise ValueError(_("Enter a profile name"))
-        ident = ident or uuid4().hex
         rows = layout_bindings(layout)
         context = EditingContext(self.kind)
         for item, bindings in zip(layout["widgets"], rows):
@@ -85,6 +117,10 @@ class ProfileLibrary:
             pinned=bool(pinned),
             input=self.kind,
         )
+        if ident is None:
+            # Importing or duplicating a layout must not claim a local shortcut.
+            ident = uuid4().hex
+            info.pop("shortcut", None)
         data = dict(layout, profile=info)
         self.write(self.path(ident), data)
         return ident
@@ -174,6 +210,7 @@ class ProfileWorkspace:
 
     def load_initial(self):
         lib = self.library()
+        lib.entries(refresh_shortcuts=True)
         ident = lib.active()
         try:
             data = (
@@ -231,6 +268,7 @@ class ProfileWorkspace:
         except Exception:
             self.canvas.restore_layout(previous)
             raise
+        return data["profile"]["name"]
 
     def begin_edit(self, new=False, ident=None):
         if self.edit:
@@ -282,6 +320,8 @@ class ProfileWorkspace:
                     else:
                         lib.write(lib.path(ident), previous_file)
                     raise
+            if info.get("shortcut") and edit.name != edit.initial_name:
+                lib.entries(refresh_shortcuts=True)
         elif not save or not edit.ident:
             self.canvas.restore_layout(edit.previous)
         elif edit.ident:

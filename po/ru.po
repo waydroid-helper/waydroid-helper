@@ -2153,10 +2153,32 @@ msgstr "Сочетания клавиш окна"
 msgid "Reset to defaults"
 msgstr "Сбросить"
 
-#: waydroid_helper/controller/app/emulator_device_settings.py
+#: waydroid_helper/controller/app/emulator_preferences.py
 msgid "Press a shortcut…"
 msgstr "Нажмите сочетание…"
 
-#: waydroid_helper/controller/app/emulator_device_settings.py
+#: waydroid_helper/controller/app/emulator_preferences.py
 msgid "Press Esc to cancel."
 msgstr "Нажмите Esc для отмены."
+
+#: waydroid_helper/controller/shortcuts.py
+#, python-format
+msgid "Switch to %s"
+msgstr "Переключиться на %s"
+
+#: waydroid_helper/controller/app/emulator_preferences.py
+msgid "Set shortcut"
+msgstr "Назначить сочетание"
+
+#: waydroid_helper/controller/app/mapping_profiles_dialog.py
+msgid "Switch to this profile"
+msgstr "Переключиться на этот профиль"
+
+#: waydroid_helper/controller/app/mapping_profiles_dialog.py
+msgid "Clear shortcut"
+msgstr "Удалить сочетание клавиш"
+
+#: waydroid_helper/controller/app/mapping_profiles.py
+#, python-format
+msgid "%(keys)s is bound to a control in “%(profile)s”"
+msgstr "Сочетание %(keys)s уже назначено элементу управления в профиле «%(profile)s»"

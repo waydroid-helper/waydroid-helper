@@ -10,6 +10,7 @@ Waydroid Helper 是一个使用 Python 和 PyGObject 编写的图形用户界面
 - **按键映射系统**：为 Android 应用和游戏提供键盘和鼠标映射
   - 多种控制组件（按钮、方向键盘、瞄准控制、宏）
   - 可自定义的按键绑定和布局
+  - 在游戏中用自定义快捷键切换映射方案
   - 支持复杂的游戏场景（FPS、MOBA）
   - 查看[按键映射指南](docs/KEY_MAPPING_zh.md)获取详细说明
 - 为 Waydroid 安装扩展

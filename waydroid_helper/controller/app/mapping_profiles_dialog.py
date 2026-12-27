@@ -9,9 +9,11 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from waydroid_helper.compat_widget import MessageDialog
 from waydroid_helper.controller.app.emulator_preferences import (
     EmulatorPreferences,
+    ShortcutRow,
     add_hint_opacity,
 )
 from waydroid_helper.controller.app.mapping_profiles import layout_for_input
+from waydroid_helper.controller.shortcuts import ProfileShortcut
 from waydroid_helper.util.log import logger
 
 
@@ -186,7 +188,7 @@ class MappingProfilesDialog(EmulatorPreferences):
             self.list_group.remove(row)
         self.profile_rows.clear()
         lib = self.workspace.library(self.kind)
-        entries = lib.entries()
+        entries = lib.entries(refresh_shortcuts=True)
         if not entries:
             empty = Adw.ActionRow(title=_("No saved profiles"))
             self.list_group.add(empty)
@@ -209,6 +211,7 @@ class MappingProfilesDialog(EmulatorPreferences):
                 row.add_row(action)
 
             option(_("Apply"), "object-select-symbolic", self.apply)
+            self.add_shortcut(row, lib, ProfileShortcut(ident, name))
             option(
                 _("Edit controls"),
                 "document-edit-symbolic",
@@ -227,6 +230,33 @@ class MappingProfilesDialog(EmulatorPreferences):
                 ),
             )
             option(_("Delete"), "user-trash-symbolic", self.delete)
+
+    def add_shortcut(self, row, lib, action):
+        label = Gtk.Label()
+        label.add_css_class("dim-label")
+        row.add_suffix(label)
+        clear = Gtk.Button(
+            icon_name="edit-clear-symbolic", tooltip_text=_("Clear shortcut"),
+            valign=Gtk.Align.CENTER,
+        )
+        clear.add_css_class("flat")
+
+        def sync():
+            text = lib.shortcuts.label(action)
+            label.set_label(text)
+            label.set_visible(bool(text))
+            clear.set_sensitive(bool(text))
+
+        def assign(command, keys):
+            lib.assign_shortcut(command, keys)
+            sync()
+
+        shortcut = ShortcutRow(_("Switch to this profile"), lib.shortcuts, action, assign)
+        shortcut.add_prefix(Gtk.Image(icon_name="input-keyboard-symbolic"))
+        clear.connect("clicked", lambda *_: self.run(lambda: assign(action, ())))
+        shortcut.add_suffix(clear)
+        row.add_row(shortcut)
+        sync()
 
     def ask_name(self, title, initial, callback, field=None):
         def save(value):
@@ -346,6 +376,7 @@ class MappingProfilesDialog(EmulatorPreferences):
     def export_layout(self, ident):
         lib = self.workspace.library()
         data = lib.read(ident)
+        data["profile"].pop("shortcut", None)
 
         async def save(path):
             await asyncio.to_thread(lib.write, path, data)
