@@ -1,3 +1,13 @@
+waydroid-helper (0.3.6-1) unstable; urgency=medium
+
+  * Open the embedded window by default where supported.
+  * Add XtMapper 3.0.0 support and an editor for per-app profiles.
+  * Customize window shortcuts and switch profiles during gameplay.
+  * Support ordered key combinations and mouse Back and Forward buttons.
+  * Update the bundled scrcpy server to 5.2 and track display changes.
+
+ -- Rikka <ayasa0520@gmail.com>  Sun, 27 Dec 2026 12:03:28 +0800
+
 waydroid-helper (0.3.5-1) unstable; urgency=medium
 
   * Fix the disabled Save button in Extension Settings after changing a value.

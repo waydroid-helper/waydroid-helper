@@ -1,5 +1,5 @@
 Name:           waydroid-helper
-Version:        0.3.5
+Version:        0.3.6
 Release:        0.%(date +%%Y%%m%%d.%%H)%{?dist}
 Summary:        A GUI application for Waydroid configuration and extension installation
 
@@ -183,6 +183,13 @@ sh packaging/obs/install-subproject-license.sh libmanette %{buildroot}%{_datadir
 %{_prefix}/lib/systemd/user/waydroid-monitor.service
 
 %changelog
+* Sun Dec 27 2026 Rikka <ayasa0520@gmail.com> - 0.3.6-1
+- Open the embedded window by default where supported.
+- Add XtMapper 3.0.0 support and an editor for per-app profiles.
+- Customize window shortcuts and switch profiles during gameplay.
+- Support ordered key combinations and mouse Back and Forward buttons.
+- Update the bundled scrcpy server to 5.2 and track display changes.
+
 * Sun Dec 20 2026 Rikka <ayasa0520@gmail.com> - 0.3.5-1
 - Fix the disabled Save button in Extension Settings after changing a value.
 - Keep GTK signal handlers active while dialogs and pages are open.
