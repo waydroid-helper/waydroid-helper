@@ -82,7 +82,7 @@ class Server:
         self.confirm_touch_end = False
         self._pending_touch_ends = 0
         self._sequence = 0
-        self._replies: dict[int, tuple[int, asyncio.TimerHandle, Callable[[bool], None]]] = {}
+        self._replies: dict[int, tuple[int, asyncio.Task[None], Callable[[bool], None]]] = {}
         self._last_reset: asyncio.Future[bool] | None = None
 
     async def listen(self, scid: str) -> int:
@@ -262,11 +262,18 @@ class Server:
         entry = self._replies.pop(sequence, None)
         if entry is not None:
             _, timer, callback = entry
-            timer.cancel()
+            if timer is not asyncio.current_task():
+                timer.cancel()
             try:
                 callback(ok)
             except Exception:
                 logger.exception("Control reply callback failed")
+
+    async def _expire_reply(self, sequence: int):
+        # Resume alongside the stream reader after a slow GTK frame. A direct
+        # timer callback can fire before the reader processes a buffered reply.
+        await asyncio.sleep(REPLY_TIMEOUT)
+        self._complete_reply(sequence, False)
 
     def _request(self, kind: int, callback: Callable[[bool], None]) -> bool:
         loop = asyncio.get_running_loop()
@@ -275,7 +282,7 @@ class Server:
         payload = struct.pack(">BQ", kind, sequence)
         if not self._enqueue(PendingControl(payload, len(payload), loop.time())):
             return False
-        timer = loop.call_later(REPLY_TIMEOUT, self._complete_reply, sequence, False)
+        timer = loop.create_task(self._expire_reply(sequence))
         self._replies[sequence] = (kind, timer, callback)
         return True
 
