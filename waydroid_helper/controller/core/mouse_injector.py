@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from waydroid_helper.controller.android.input import AMotionEventAction
 from waydroid_helper.controller.core.control_msg import (
+    MOUSE_CONTACT_BUTTONS,
     InjectScrollEventMsg,
     InjectTouchEventMsg,
     PointerId,
@@ -47,13 +48,13 @@ class MouseInjector:
 
     def motion(self, buttons: int) -> bool:
         x, y = self._current_x, self._current_y
-        buttons_state = self._buttons
-        if buttons_state == 0 and (self._zoom_source is not None or buttons):
+        if not self._buttons and (self._zoom_source is not None or buttons):
             return True
 
-        if not self.mouse_hover and buttons_state == 0:
+        dragging = self._buttons & MOUSE_CONTACT_BUTTONS
+        if not self.mouse_hover and not dragging:
             return False
-        action = AMotionEventAction.MOVE if buttons_state != 0 else AMotionEventAction.HOVER_MOVE
+        action = AMotionEventAction.MOVE if dragging else AMotionEventAction.HOVER_MOVE
         w, h = self.screen_geometry.get_host_resolution()
         msg = InjectTouchEventMsg(
             action=action,
@@ -62,7 +63,7 @@ class MouseInjector:
             device_resolution=self.screen_geometry.get_device_resolution_for_client(w, h),
             pressure=1.0,
             action_button=0,
-            buttons=buttons_state,
+            buttons=self._buttons,
         )
         self.event_bus.emit(Event(EventType.CONTROL_MSG, self, msg, replaceable=True))
         return True

@@ -569,10 +569,10 @@ index a18a2e5..2a3ea2f 100644
          }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java b/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java
 new file mode 100644
-index 0000000..4f14a8d
+index 0000000..bbcae26
 --- /dev/null
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/MappingInput.java
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,358 @@
 +package com.genymobile.scrcpy.control;
 +
 +import com.genymobile.scrcpy.device.Device;
@@ -592,6 +592,7 @@ index 0000000..4f14a8d
 +/** Android input state submitted by this control connection. */
 +final class MappingInput {
 +    private static final long MOUSE = -1;
++    private static final int CONTACT_BUTTONS = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY;
 +
 +    private final Map<Integer, KeyEvent> keys = new LinkedHashMap<>();
 +    private final PointersState fingers = new PointersState();
@@ -602,7 +603,6 @@ index 0000000..4f14a8d
 +    private final MotionEvent.PointerCoords[] scrollCoords = coordinates(1);
 +    private long fingerDownTime;
 +    private long mouseDownTime;
-+    private int mouseButtons;
 +    private boolean mouseSuppressed;
 +    private Point mousePoint = new Point(0, 0);
 +    private int ignoredContacts;
@@ -626,10 +626,14 @@ index 0000000..4f14a8d
 +    }
 +
 +    boolean key(int action, int keyCode, int repeat, int meta, int display) {
++        return key(action, keyCode, repeat, meta, InputDevice.SOURCE_KEYBOARD, display);
++    }
++
++    private boolean key(int action, int keyCode, int repeat, int meta, int source, int display) {
 +        long now = SystemClock.uptimeMillis();
 +        KeyEvent previous = keys.get(keyCode);
 +        KeyEvent event = new KeyEvent(previous != null ? previous.getDownTime() : now, now, action, keyCode, repeat,
-+                meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
++                meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source);
 +        return key(event, display);
 +    }
 +
@@ -660,18 +664,22 @@ index 0000000..4f14a8d
 +            }
 +            return finger(action, id, point, pressure, display);
 +        }
++        if (button == MotionEvent.BUTTON_BACK || button == MotionEvent.BUTTON_FORWARD) {
++            return navigationButton(action, point, button, buttons, display);
++        }
++        int contacts = buttons & CONTACT_BUTTONS;
 +        if (fingers.indexOf(MOUSE) >= 0) {
-+            // A primary-button contact stays a finger until the last button is released.
-+            if ((action == MotionEvent.ACTION_UP && buttons != 0) || action == MotionEvent.ACTION_DOWN) {
++            // A primary-button contact stays a finger until the last contact button is released.
++            if ((action == MotionEvent.ACTION_UP && contacts != 0) || action == MotionEvent.ACTION_DOWN) {
 +                return true;
 +            }
 +            return finger(action, id, point, pressure, display);
 +        }
 +        if (mouseSuppressed) {
-+            mouseSuppressed = buttons != 0;
++            mouseSuppressed = contacts != 0;
 +            return true;
 +        }
-+        if (mouseDownTime == 0 && action == MotionEvent.ACTION_DOWN && buttons == MotionEvent.BUTTON_PRIMARY) {
++        if (mouseDownTime == 0 && action == MotionEvent.ACTION_DOWN && contacts == MotionEvent.BUTTON_PRIMARY) {
 +            return finger(action, id, point, pressure, display);
 +        }
 +        // InputDispatcher routes SDK-injected pointer sources through one
@@ -682,7 +690,7 @@ index 0000000..4f14a8d
 +            }
 +            return true;
 +        }
-+        return mouse(action, point, button, display);
++        return mouse(action, point, button, buttons, display);
 +    }
 +
 +    private boolean finger(int action, long id, Point point, float pressure, int display) {
@@ -765,38 +773,57 @@ index 0000000..4f14a8d
 +                0, 0, InputDevice.SOURCE_TOUCHSCREEN, display);
 +    }
 +
-+    private boolean mouse(int action, Point point, int button, int display) {
++    // Like Android's cursor mapper, emit navigation keys without starting a pointer contact.
++    private boolean navigationButton(int action, Point point, int button, int buttons, int display) {
++        int code = button == MotionEvent.BUTTON_BACK ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_FORWARD;
++        boolean pressed = action == MotionEvent.ACTION_DOWN;
++        boolean ok = true;
++        if (pressed) {
++            ok = key(KeyEvent.ACTION_DOWN, code, 0, 0, InputDevice.SOURCE_MOUSE, display);
++        }
++        if (mouseDownTime != 0) {
++            long now = SystemClock.uptimeMillis();
++            position(mouseCoords[0], point, 1f);
++            int motion = pressed ? MotionEvent.ACTION_BUTTON_PRESS : MotionEvent.ACTION_BUTTON_RELEASE;
++            ok &= sendMouse(mouseDownTime, now, motion, button, buttons, display);
++        } else if (fingers.size() == 0 && !mouseSuppressed) {
++            // Without a drag Android dispatches the button state as hover.
++            ok &= mouse(MotionEvent.ACTION_HOVER_MOVE, point, 0, buttons, display);
++        }
++        if (!pressed) {
++            ok &= key(KeyEvent.ACTION_UP, code, 0, 0, InputDevice.SOURCE_MOUSE, display);
++        }
++        return ok;
++    }
++
++    private boolean mouse(int action, Point point, int button, int buttons, int display) {
 +        long now = SystemClock.uptimeMillis();
 +        position(mouseCoords[0], point, 1f);
 +        switch (action) {
 +            case MotionEvent.ACTION_HOVER_MOVE:
-+                return mouseDownTime != 0 || sendMouse(now, now, action, 0, 0, display);
++                return mouseDownTime != 0 || sendMouse(now, now, action, 0, buttons, display);
 +            case MotionEvent.ACTION_DOWN:
-+                int pressed = mouseButtons | button;
 +                if (mouseDownTime == 0) {
-+                    if (!sendMouse(now, now, MotionEvent.ACTION_DOWN, 0, pressed, display)) {
++                    if (!sendMouse(now, now, MotionEvent.ACTION_DOWN, 0, buttons, display)) {
 +                        return false;
 +                    }
 +                    mouseDownTime = now;
 +                    mousePoint = point;
 +                }
-+                if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_PRESS, button, pressed, display)) {
++                if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_PRESS, button, buttons, display)) {
 +                    return false;
 +                }
-+                mouseButtons = pressed;
 +                break;
 +            case MotionEvent.ACTION_UP:
-+                if ((mouseButtons & button) == 0) {
++                if (mouseDownTime == 0) {
 +                    return true;
 +                }
-+                int remaining = mouseButtons & ~button;
-+                if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_RELEASE, button, remaining, display)) {
++                if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_RELEASE, button, buttons, display)) {
 +                    return false;
 +                }
-+                mouseButtons = remaining;
 +                mousePoint = point;
-+                if (remaining == 0) {
-+                    if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_UP, 0, 0, display)) {
++                if ((buttons & CONTACT_BUTTONS) == 0) {
++                    if (!sendMouse(mouseDownTime, now, MotionEvent.ACTION_UP, 0, buttons, display)) {
 +                        return false;
 +                    }
 +                    mouseDownTime = 0;
@@ -806,7 +833,7 @@ index 0000000..4f14a8d
 +                if (mouseDownTime == 0) {
 +                    return true;
 +                }
-+                if (!sendMouse(mouseDownTime, now, action, 0, mouseButtons, display)) {
++                if (!sendMouse(mouseDownTime, now, action, 0, buttons, display)) {
 +                    return false;
 +                }
 +                break;
@@ -868,7 +895,6 @@ index 0000000..4f14a8d
 +        boolean accepted = sendMouse(mouseDownTime, now, MotionEvent.ACTION_CANCEL, 0, 0, display);
 +        if (accepted) {
 +            mouseDownTime = 0;
-+            mouseButtons = 0;
 +        }
 +        return accepted;
 +    }
@@ -898,7 +924,6 @@ index 0000000..4f14a8d
 +        keys.clear();
 +        fingers.clear();
 +        mouseDownTime = 0;
-+        mouseButtons = 0;
 +        mouseSuppressed = false;
 +    }
 +

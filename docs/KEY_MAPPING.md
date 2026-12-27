@@ -80,6 +80,8 @@ Combinations from older layouts still work in either order. If the first key has
 
 With passthrough enabled in the embedded window, an empty profile sends keyboard, mouse and wheel input to Android through Wayland. Profiles with bindings use scrcpy for left clicks so the mouse and mapped controls can share a touch gesture. You can start dragging before or after pressing `W` and release either input independently. Mouse motion and scrolling stay on the same route until the last finger lifts. Recording temporarily uses scrcpy.
 
+With passthrough on or off, the Back and Forward mouse buttons send Android's Back and Forward key events. The app decides how to handle them. When a side button matches a binding, only the mapped action runs.
+
 ### Advanced Widget Configuration
 
 Many widgets offer additional configurations through their setting panel:

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from waydroid_helper.controller.android.input import AMotionEventAction as Motion, AMotionEventButtons
 from waydroid_helper.controller.core.control_msg import (
-    ControlMsg, InjectScrollEventMsg, InjectTouchEventMsg, PointerId,
+    MOUSE_CONTACT_BUTTONS, ControlMsg, InjectScrollEventMsg, InjectTouchEventMsg, PointerId,
     TouchDownGroup, TouchMoveFrame,
 )
 from waydroid_helper.controller.core.event_bus import Event, EventBus, EventType
@@ -419,10 +419,14 @@ class Server:
 
     def _admit_touch(self, msg: InjectTouchEventMsg) -> bool:
         id = msg.pointer_id
-        if id == PointerId.MOUSE and id not in self._touch_ids and (
-            msg.action != Motion.DOWN or msg.buttons != AMotionEventButtons.PRIMARY
-        ):
-            return True
+        if id == PointerId.MOUSE:
+            contacts = msg.buttons & MOUSE_CONTACT_BUTTONS
+            if id not in self._touch_ids and (
+                msg.action != Motion.DOWN or contacts != AMotionEventButtons.PRIMARY
+            ):
+                return True
+            if msg.action == Motion.UP and contacts:
+                return True
         if msg.action == Motion.CANCEL:
             self._touch_ids.clear()
         elif msg.action == Motion.DOWN and id not in self._touch_ids:
@@ -431,6 +435,6 @@ class Server:
             self._touch_ids.add(id)
         elif id not in self._touch_ids:
             return False
-        elif msg.action == Motion.UP and (id != PointerId.MOUSE or msg.buttons == 0):
+        elif msg.action == Motion.UP:
             self._touch_ids.discard(id)
         return True

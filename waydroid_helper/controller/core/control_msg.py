@@ -11,6 +11,11 @@ from waydroid_helper.controller.android import (AKeyCode, AKeyEventAction,
                                                 AMetaState, AMotionEventAction,
                                                 AMotionEventButtons)
 
+# Android reports back/forward in the button state without starting a drag.
+MOUSE_CONTACT_BUTTONS = (
+    AMotionEventButtons.PRIMARY | AMotionEventButtons.SECONDARY | AMotionEventButtons.TERTIARY
+)
+
 
 def scale_coordinates(
     client_x: int,
