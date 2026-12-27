@@ -8,7 +8,7 @@ from gettext import gettext as _
 from waydroid_helper.util.adb_helper import device_command
 from waydroid_helper.util.log import logger
 
-PACKAGE = "xtr.keymapper.debug"
+PACKAGE = "xtr.keymapper"
 APK = "/system/app/XtMapper/XtMapper.apk"
 SERVICE = "wdh_xtmapper"
 CONTROL = "debug.wdh.xtmapper"
@@ -100,7 +100,8 @@ class XtMapperService:
             services = await self._shell(
                 "dumpsys", "activity", "services", "--user", str(user), PACKAGE
             )
-            if "xtr.keymapper.TouchPointer" in services:
+            # dumpsys can abbreviate the class when it shares the package namespace.
+            if f"{PACKAGE}/.TouchPointer" in services or f"{PACKAGE}.TouchPointer" in services:
                 return True
             await asyncio.sleep(0.12)
         return False
