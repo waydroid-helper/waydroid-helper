@@ -198,6 +198,14 @@ class EmulatorWindow(MappingWindow):
             .emulator-header windowcontrols button { min-width: 28px; min-height: 26px; padding: 2px 4px; }
             .emulator-header headerbar.compact .emulator-tool > button,
             .emulator-header headerbar.compact windowcontrols button { padding-left: 0; padding-right: 0; }
+            .emulator-more-menu modelbutton arrow {
+                -gtk-icon-source: -gtk-icontheme("emulator-submenu-arrow-symbolic");
+                opacity: 0.55;
+            }
+            .emulator-more-menu modelbutton arrow.left { -gtk-icon-transform: rotate(180deg); }
+            @media (prefers-contrast: more) {
+                .emulator-more-menu modelbutton arrow { opacity: 1; }
+            }
             .emulator-status { color: white; background: alpha(black, .75); }
             .emulator-status { padding: 8px 14px; border-radius: 8px; }
 

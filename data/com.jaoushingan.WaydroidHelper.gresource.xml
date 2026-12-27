@@ -33,6 +33,18 @@
   </gresource>
   <gresource prefix="/com/jaoushingan/WaydroidHelper/mapping-icons/scalable/actions">
     <file alias="android-back-symbolic.svg">icons/mapping/android-back-symbolic.svg</file>
+    <file alias="emulator-android-navigation-symbolic.svg">icons/emulator/android-navigation-symbolic.svg</file>
+    <file alias="emulator-window-management-symbolic.svg">icons/emulator/window-management-symbolic.svg</file>
+    <file alias="emulator-key-mapping-symbolic.svg">icons/emulator/key-mapping-symbolic.svg</file>
+    <file alias="emulator-desktop-ime-symbolic.svg">icons/emulator/desktop-ime-symbolic.svg</file>
+    <file alias="emulator-manage-profiles-symbolic.svg">icons/emulator/manage-profiles-symbolic.svg</file>
+    <file alias="emulator-input-recording-symbolic.svg">icons/emulator/input-recording-symbolic.svg</file>
+    <file alias="emulator-virtual-location-symbolic.svg">icons/emulator/virtual-location-symbolic.svg</file>
+    <file alias="emulator-more-tools-symbolic.svg">icons/emulator/more-tools-symbolic.svg</file>
+    <file alias="emulator-device-settings-symbolic.svg">icons/emulator/device-settings-symbolic.svg</file>
+    <file alias="emulator-help-center-symbolic.svg">icons/emulator/help-center-symbolic.svg</file>
+    <file alias="emulator-restart-device-symbolic.svg">icons/emulator/restart-device-symbolic.svg</file>
+    <file alias="emulator-submenu-arrow-symbolic.svg">icons/emulator/submenu-arrow-symbolic.svg</file>
     <file alias="mapping-keyboard-symbolic.svg">icons/mapping/keyboard-symbolic.svg</file>
     <file alias="mapping-gamepad-symbolic.svg">icons/mapping/gamepad-symbolic.svg</file>
     <file alias="mapping-tap-symbolic.svg">icons/mapping/tap-symbolic.svg</file>
